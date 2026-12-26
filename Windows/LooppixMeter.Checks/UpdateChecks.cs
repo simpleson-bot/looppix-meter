@@ -5,6 +5,15 @@ using System.Text.Json;
 
 static class UpdateChecks {
     internal static async Task Run(string temp,Action<bool,string> check){
+        byte[] PublicKey(string id){
+            var spki=Convert.FromBase64String(UpdateManifest.Keys[id]);
+            using var key=ECDsa.Create();
+            key.ImportSubjectPublicKeyInfo(spki,out var read);
+            check(read==spki.Length&&key.ExportParameters(false).Curve.Oid.Value==ECCurve.NamedCurves.nistP256.Oid.Value,
+                id+" update public key is P-256");
+            return key.ExportSubjectPublicKeyInfo();
+        }
+        check(!PublicKey("primary").SequenceEqual(PublicKey("backup")),"independent update public keys");
         using var main=ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var reserve=ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var keys=new Dictionary<string,string>{
@@ -67,9 +76,28 @@ static class UpdateChecks {
             return Task.CompletedTask;
         }
         var prefs=new Preferences();
-        await using(var disabled=new UpdateService(prefs,()=>{},Launch,new UpdateClient(new FakeHandler(Server),new Dictionary<string,string>()),dir)){
-            disabled.Start(true,false);await disabled.CheckAsync();await disabled.InstallAsync();
+        await using(var preview=new UpdateService(prefs,()=>{},Launch,preview:true)){
+            check(!preview.Enabled,"preview has no update keys even when production keys are set");
+            preview.Simulate(UpdateState.Available,release:release);
+            check(preview.ShouldNotify&&preview.Release==release,"preview can simulate an available update");
+        }
+        var emptyKeys=new Dictionary<string,string>{["primary"]="",["backup"]=""};
+        await using(var disabled=new UpdateService(prefs,()=>{},Launch,new UpdateClient(new FakeHandler(Server),emptyKeys),dir)){
+            disabled.Start(true,false);await disabled.CheckAsync(true);await disabled.CheckAsync();await disabled.InstallAsync();
             check(calls==0&&disabled.State==UpdateState.Disabled,"no key means no network");
+        }
+        int requests=0;
+        var missing=new FakeHandler((_,_)=>{
+            requests++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+        await using(var unpublished=new UpdateService(prefs,()=>{},Launch,new UpdateClient(missing),dir)){
+            await unpublished.CheckAsync(true);
+            check(requests==1&&unpublished.State==UpdateState.Idle&&!unpublished.ShouldNotify&&unpublished.Message=="",
+                "automatic 404 stays quiet without an update dot");
+            await unpublished.CheckAsync();
+            check(requests==2&&unpublished.State==UpdateState.Failed&&!unpublished.ShouldNotify&&
+                unpublished.Message=="暂时找不到更新信息，请稍后再试。","manual 404 explains the missing update");
         }
         await using var service=new UpdateService(prefs,()=>saves++,Launch,new UpdateClient(new FakeHandler(Server),keys),dir);
         service.SetAutoCheck(false);await service.CheckAsync(true);check(calls==0,"disable automatic checks");
@@ -121,13 +149,13 @@ static class UpdateChecks {
     }
     // Slow downloads finish, silent ones stop; leftovers of a killed program are removed.
     static async Task Transfers(string temp,Dictionary<string,string> keys,UpdateRelease release,Func<UpdateRelease,byte[]> sign,byte[] content,Action<bool,string> check){
-        using(var client=new UpdateClient())check(client.Stall==TimeSpan.FromSeconds(30)&&UpdateService.DownloadLimit==TimeSpan.FromMinutes(60),"30 seconds of silence, 60 minutes in total");
         var dir=Path.Combine(temp,"transfers");int hang=0;var launched=0;var stall=TimeSpan.FromSeconds(1);bool headers=false;
         async Task<HttpResponseMessage> Server(HttpRequestMessage req,CancellationToken ct){
             if(req.RequestUri==UpdateManifest.Sources[0])return new(HttpStatusCode.OK){Content=new ByteArrayContent(sign(release))};
             if(headers)await Task.Delay(Timeout.Infinite,ct);
             return new(HttpStatusCode.OK){Content=new StreamContent(new SlowStream(content,hang))};
         }
+        using(var client=new UpdateClient(new FakeHandler(Server),keys))check(client.Stall==TimeSpan.FromSeconds(30)&&UpdateService.DownloadLimit==TimeSpan.FromMinutes(60),"30 seconds of silence, 60 minutes in total");
         await using var service=new UpdateService(new Preferences(),()=>{},(_,_,_)=>{launched++;return Task.CompletedTask;},new UpdateClient(new FakeHandler(Server),keys,stall),dir);
         await service.CheckAsync();
         foreach(var silentHeaders in new[]{false,true}){

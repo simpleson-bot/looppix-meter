@@ -30,7 +30,10 @@ internal sealed record Envelope(string KeyId,byte[] Payload,byte[] Signature);
 
 internal static class UpdateManifest {
     // Only Base64 SubjectPublicKeyInfo, never a private key. Empty slots are disabled.
-    internal static readonly Dictionary<string,string> Keys=new() {["primary"]="",["backup"]=""};
+    internal static readonly Dictionary<string,string> Keys=new() {
+        ["primary"]="MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAENUoN+KjXHuaeegV/VFoV+eLOGJJJvDxbOdzEofqwSD4YWd35gs069R36kGtsKhOH29/157XAfMdMPOzr8HhhJA==",
+        ["backup"]="MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEYsuQ+rvdtIlxM+xj1agKeSCgswyXTotSnWZ4L78ULEPbQ9lSRlPKZonj1zkKCOa8IeU7P0G16FiNIzmeeYXfWg=="
+    };
     internal static readonly Uri[] Sources=[
         new("https://github.com/simpleson-bot/looppix-meter/releases/download/update-channel/update-v1.json")
     ];

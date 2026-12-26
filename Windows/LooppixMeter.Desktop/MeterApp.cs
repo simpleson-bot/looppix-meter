@@ -108,7 +108,7 @@ public sealed class MeterController: IAsyncDisposable {
         this.saveAction=saveAction;
         Prefs=initialPrefs??(preview?new():Preferences.Load());
         Updates=new UpdateService(Prefs,()=>Save(),(path,build,ct)=>OperatingSystem.IsWindows()
-            ?UpdateInstaller.Launch(path,build,ct):throw new PlatformNotSupportedException(),preview);
+            ?UpdateInstaller.Launch(path,build,ct):throw new PlatformNotSupportedException(),preview:preview||Program.VisualTesting);
         Service=codexService??(preview?new(Demo.Quota()):new(ct=>CodexLocator.FindAsync(Prefs.CodexPath,ct)));
         if(preview){
             Antigravity=simulated??new AntigravityService(demo:Demo.Antigravity());

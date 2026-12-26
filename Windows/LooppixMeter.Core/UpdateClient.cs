@@ -12,13 +12,14 @@ internal sealed class UpdateClient(HttpMessageHandler? handler=null,IReadOnlyDic
     readonly IReadOnlyDictionary<string,string> trusted=keys??UpdateManifest.Keys;
     internal bool Enabled=>trusted.Values.Any(x=>!string.IsNullOrWhiteSpace(x));
 
-    async Task<HttpResponseMessage> Get(Uri url,CancellationToken token,Action? waiting=null){
+    async Task<HttpResponseMessage> Get(Uri url,CancellationToken token,string notFound,Action? waiting=null){
         for(int hops=0;hops<=5;hops++){
             UpdateManifest.CheckUrl(url);
             waiting?.Invoke();
             var response=await http.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,token);
             if(response.StatusCode==HttpStatusCode.OK)return response;
             using(response){
+                if(response.StatusCode==HttpStatusCode.NotFound)throw new UpdateError(notFound);
                 if((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308)||response.Headers.Location is not {} next)
                     throw new UpdateError($"更新服务器返回异常（{(int)response.StatusCode}）。");
                 url=new Uri(url,next);
@@ -31,7 +32,7 @@ internal sealed class UpdateClient(HttpMessageHandler? handler=null,IReadOnlyDic
         if(!Enabled)return null;
         foreach(var url in UpdateManifest.Sources){
             try{
-                using var response=await Get(url,token);
+                using var response=await Get(url,token,"暂时找不到更新信息，请稍后再试。");
                 if(response.Content.Headers.ContentLength>UpdateManifest.MaxBytes)throw new UpdateError("更新清单过大。");
                 using var source=await response.Content.ReadAsStreamAsync(token);
                 var bytes=new byte[UpdateManifest.MaxBytes+1];
@@ -52,7 +53,7 @@ internal sealed class UpdateClient(HttpMessageHandler? handler=null,IReadOnlyDic
     }
 
     async Task Receive(UpdatePackage package,string path,Action<long> progress,CancellationTokenSource silence,CancellationToken token){
-        using var response=await Get(package.Url,silence.Token,()=>silence.CancelAfter(Stall));
+        using var response=await Get(package.Url,silence.Token,"找不到安装包，请重新检查更新。",()=>silence.CancelAfter(Stall));
         if(response.Content.Headers.ContentLength is long length&&length!=package.Bytes)throw new UpdateError("安装包大小不符。");
         using var source=await response.Content.ReadAsStreamAsync(silence.Token);
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
