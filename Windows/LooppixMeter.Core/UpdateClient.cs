@@ -3,16 +3,19 @@ using System.Security.Cryptography;
 
 namespace LooppixMeter.Core;
 
-internal sealed class UpdateClient(HttpMessageHandler? handler=null,IReadOnlyDictionary<string,string>? keys=null):IDisposable {
+internal sealed class UpdateClient(HttpMessageHandler? handler=null,IReadOnlyDictionary<string,string>? keys=null,TimeSpan? stall=null):IDisposable {
+    // Slow is fine, silent is not: the wait starts again with every piece of data.
+    internal readonly TimeSpan Stall=stall??TimeSpan.FromSeconds(30);
     readonly HttpClient http=new(handler??new SocketsHttpHandler{
         AllowAutoRedirect=false,UseCookies=false,Credentials=null,ActivityHeadersPropagator=null
     }){Timeout=Timeout.InfiniteTimeSpan};
     readonly IReadOnlyDictionary<string,string> trusted=keys??UpdateManifest.Keys;
     internal bool Enabled=>trusted.Values.Any(x=>!string.IsNullOrWhiteSpace(x));
 
-    async Task<HttpResponseMessage> Get(Uri url,CancellationToken token){
+    async Task<HttpResponseMessage> Get(Uri url,CancellationToken token,Action? waiting=null){
         for(int hops=0;hops<=5;hops++){
             UpdateManifest.CheckUrl(url);
+            waiting?.Invoke();
             var response=await http.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,token);
             if(response.StatusCode==HttpStatusCode.OK)return response;
             using(response){
@@ -41,15 +44,26 @@ internal sealed class UpdateClient(HttpMessageHandler? handler=null,IReadOnlyDic
     }
 
     internal async Task Download(UpdatePackage package,string path,Action<long> progress,CancellationToken token){
-        using var response=await Get(package.Url,token);
+        using var silence=CancellationTokenSource.CreateLinkedTokenSource(token);
+        try{await Receive(package,path,progress,silence,token);}
+        catch(OperationCanceledException)when(silence.IsCancellationRequested&&!token.IsCancellationRequested){
+            throw new UpdateError("长时间没有收到数据，下载已停止。请检查网络后重试。");
+        }
+    }
+
+    async Task Receive(UpdatePackage package,string path,Action<long> progress,CancellationTokenSource silence,CancellationToken token){
+        using var response=await Get(package.Url,silence.Token,()=>silence.CancelAfter(Stall));
         if(response.Content.Headers.ContentLength is long length&&length!=package.Bytes)throw new UpdateError("安装包大小不符。");
-        using var source=await response.Content.ReadAsStreamAsync(token);
+        using var source=await response.Content.ReadAsStreamAsync(silence.Token);
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         using var target=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,FileOptions.Asynchronous);
         var buffer=new byte[65536];
         long total=0;
         while(true){
-            int n=await source.ReadAsync(buffer,token);
+            silence.CancelAfter(Stall);
+            int n=await source.ReadAsync(buffer,silence.Token);
+            // Writing to a slow disk is not waiting for the network.
+            silence.CancelAfter(Timeout.InfiniteTimeSpan);
             if(n==0)break;
             total+=n;
             if(total>package.Bytes)throw new UpdateError("安装包超过预期大小。");

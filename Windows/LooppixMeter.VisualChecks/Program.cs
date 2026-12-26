@@ -19,6 +19,7 @@ var app=(MeterApp)Application.Current!;app.PrepareVisualCheck();
 string? Option(string name){var at=Array.IndexOf(args,name);return at>=0&&at+1<args.Length?args[at+1]:null;}
 // --theme light|dark renders one half, so both halves can run side by side; --owner <folder> exports the review images only.
 if(Option("--owner") is {} ownerFolder)return OwnerPreview.Export(app,Path.GetFullPath(ownerFolder));
+if(Option("--update-shots") is {} shotFolder)return OwnerPreview.ExportUpdates(app,Path.GetFullPath(shotFolder));
 var onlyTheme=Option("--theme");
 var folder=Path.GetFullPath(args.Length>0&&!args[0].StartsWith("--")?args[0]:"Windows/Docs/previews");Directory.CreateDirectory(folder);
 var metrics=new Dictionary<string,object>();int checks=0;
@@ -46,7 +47,7 @@ foreach(var theme in new[]{"light","dark"}.Where(x=>onlyTheme is null||x==onlyTh
  app.Controller.Prefs.UsagePalette="green";app.Controller.Prefs.CustomColors=LooppixMeter.Core.Palette.GreenLight.ToArray();app.Controller.Prefs.Theme=theme;app.ApplyTheme();Dispatcher.UIThread.RunJobs();
  foreach(var size in new[]{"small","standard","large","extraLarge"}){app.Controller.Prefs.FontSize=size;app.Controller.Prefs.Background="solid";var panel=new MeterWindow(app);panel.Refresh();Render(panel,theme+"-main-"+size);if(Math.Abs(panel.Bounds.Width-340)>1)throw new Exception("Panel width changed");checks++;var analysis=new AnalysisWindow(app);analysis.Select(null,null);Render(analysis,theme+"-analysis-"+size);Render(new SettingsWindow(app),theme+"-settings-"+size);
   foreach(var (name,open) in Scenes.All(app)){var window=open();Render(window,theme+"-"+name+"-"+size,w=>{foreach(var problem in Layout.Problems(w))errors.Add(theme+"-"+name+"-"+size+": "+problem);checks++;if(name.StartsWith("purity-"))Score(w,theme+"-"+name+"-"+size);});if(name=="antigravity"&&Math.Abs(window.Bounds.Height-(agyHeight??=window.Bounds.Height))>1)errors.Add("Panel height changes with font size "+size);if(window is MeterWindow&&Math.Abs(window.Bounds.Width-340)>1)errors.Add("Panel width changed "+name);}
-  Heights(theme+"-"+size);TopOfSettings(theme+"-"+size);
+  Heights(theme+"-"+size);Notice(theme+"-"+size);TopOfSettings(theme+"-"+size);
   if(size=="extraLarge")foreach(var background in new[]{"translucent","frosted"}){app.Controller.Prefs.Background=background;foreach(var name in new[]{"antigravity","purity-high-details","settings-full"}){var tag=theme+"-"+name+"-"+background;Render(Scenes.All(app).First(x=>x.Name==name).Open(),tag,w=>{foreach(var problem in Layout.Problems(w))errors.Add(tag+": "+problem);checks++;});}app.Controller.Prefs.Background="solid";}
   Appearance(theme,size);}
  app.Controller.Prefs.FontSize="standard";var editorOwner=new SettingsWindow(app);Render(editorOwner.CreateColorEditor("Token 分布 · 第1项颜色",LooppixMeter.Core.Palette.Colors(app.Controller.Prefs,theme=="dark")[0],_=>{}),theme+"-color-editor");
@@ -87,6 +88,32 @@ void Heights(string tag){
  var codex=Now();w.SelectTool(QuotaToolId.Antigravity);Same(codex,Now(),"panel jumps between tools");w.SelectTool(QuotaToolId.Codex);Same(codex,Now(),"panel jumps back");
  w.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetName(b)=="任务").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));Same(codex,Now(),"panel jumps between projects and tasks");
  w.Close();prefs.SelectedTool=old;Dispatcher.UIThread.RunJobs();
+}
+// The dot for a new version: same panel size, everything else in the same place, and spoken.
+void Notice(string tag){
+ void Expect(bool ok,string what){checks++;if(!ok)errors.Add(tag+" notice: "+what);}
+ var updates=app.Controller.Updates;var prefs=app.Controller.Prefs;
+ foreach(var tool in new[]{"codex","antigravity"}){
+  prefs.SelectedTool=tool;var old=prefs.SkippedUpdateBuild;
+  (Size Panel,string Places,Rect Button) Look(string scene,bool dot){
+   Demo.Update(updates,scene);var w=new MeterWindow(app);w.Refresh();w.Show();Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();
+   Rect Box(Visual v)=>new Rect(v.Bounds.Size).TransformToAABB(v.TransformToVisual(w)!.Value);
+   var places=string.Join('|',w.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsEffectivelyVisible).Select(t=>t.Text+Box(t).Position));
+   var button=w.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetAutomationId(b)=="settings-open");var mark=w.GetVisualDescendants().OfType<Border>().FirstOrDefault(b=>AutomationProperties.GetAutomationId(b)=="update-dot");
+   Expect((mark is not null)==dot,scene+" dot");Expect(AutomationProperties.GetName(button)==(dot?"设置，有新版本":"☷ 设置"),scene+" spoken as "+AutomationProperties.GetName(button));
+   if(mark is not null){
+    using var shot=w.CaptureRenderedFrame()!;var at=Box(mark);if(tool=="codex")shot.Save(Path.Combine(folder,tag.Replace("-","-main-dot-")+".png"),PngBitmapEncoderOptions.Default);
+    Expect(Layout.Contrast(Pixels.At(shot,at.Center.X,at.Center.Y),Pixels.At(shot,at.Right+5,at.Center.Y))>=3,"dot is visible");
+    var word=Box(button.GetVisualDescendants().OfType<TextBlock>().First());Expect(at.X>=word.Right+2&&at.X<=word.Right+12&&Math.Abs(at.Center.Y-word.Center.Y)<=1.5,"dot sits beside the word");
+   }
+   foreach(var problem in Layout.Problems(w))errors.Add(tag+" notice "+scene+": "+problem);checks++;
+   var result=(w.Bounds.Size,places,Box(button));w.Close();Dispatcher.UIThread.RunJobs();return result;
+  }
+  var without=Look("disabled",false);var with=Look("available",true);
+  Expect(without.Panel==with.Panel&&without.Button==with.Button,"panel or button size changes");Expect(without.Places==with.Places,"text moves");
+  prefs.SkippedUpdateBuild=updates.Release!.Build;Look("available",false);prefs.SkippedUpdateBuild=old;
+ }
+ Demo.Update(updates,"disabled");prefs.SelectedTool="codex";
 }
 // What the owner sees on opening settings, at the real window height.
 void TopOfSettings(string tag){
@@ -131,7 +158,7 @@ void Appearance(string theme,string size){
   Expect(Math.Abs(high.Right-box.Right)<=1&&high.X>low.X+box.Width/2,$"right label spans {high.X-box.X:F0} to {high.Right-box.X:F0} of {box.Width:F0}, not at the right end");
   Expect(!texts.Any(t=>t.IsEffectivelyVisible&&t.Text?.Length>0&&Box(t).Intersect(box) is {Width:>1,Height:>1}),"slider focus frame stays clear of text");
   Border Group(string title)=>w.GetVisualDescendants().OfType<Border>().First(b=>AutomationProperties.GetAutomationId(b)=="group-"+title);var frame=Box(Group("外观"));
-  foreach(var title in new[]{"常用","Codex","Antigravity","网络纯净度"}){var section=Box(Group(title));Expect(Math.Abs(frame.X-section.X)<=.5&&Math.Abs(frame.Right-section.Right)<=.5,$"box {frame.Width:F0} wide, {title} {section.Width:F0}");}
+  foreach(var title in new[]{"常用","Codex","Antigravity","网络纯净度","软件更新"}){var section=Box(Group(title));Expect(Math.Abs(frame.X-section.X)<=.5&&Math.Abs(frame.Right-section.Right)<=.5,$"box {frame.Width:F0} wide, {title} {section.Width:F0}");}
   w.Close();Dispatcher.UIThread.RunJobs();
  }
  (prefs.Background,prefs.Transparency)=(oldBackground,oldValue);
@@ -316,6 +343,7 @@ void Interactions(){
  var signedOut=new AntigravityService(_=>Task.FromResult<string?>("agy.exe"),(_,_)=>throw new ReaderException(MeterState.Login));signedOut.Refresh();Scenes.Until(()=>!signedOut.Busy);
  app.PrepareVisualCheck(signedOut);app.Controller.Prefs.SelectedTool="antigravity";w=new MeterWindow(app);w.Refresh();w.Show();Jobs();Check(Texts(w).Contains("请先登录 Antigravity"),"signed-out antigravity page");w.Close();
  SettingsPage();
+ Updates();
  // Demo data covers all five grades, and a blue quota colour never turns a clean result blue.
  app.PrepareVisualCheck();app.Controller.Prefs.Accent="#3478F6";
  foreach(var (scene,grade) in new[]{("purity-very-clean",PurityGrade.VeryClean),("purity-clean",PurityGrade.Clean),("purity-moderate",PurityGrade.Moderate),("purity-elevated",PurityGrade.Elevated),("purity-high",PurityGrade.HighRisk)}){
@@ -331,7 +359,7 @@ void SettingsPage(){
  void Key1(Window w,Control c,Key key,PhysicalKey physical){c.Focus(NavigationMethod.Tab);w.KeyPress(key,RawInputModifiers.None,physical,null);w.KeyRelease(key,RawInputModifiers.None,physical,null);Jobs();}
  app.PrepareVisualCheck();var s=new SettingsWindow(app);s.Show();Jobs();
  var titles=s.GetVisualDescendants().OfType<Border>().Select(b=>AutomationProperties.GetAutomationId(b)).Where(x=>x?.StartsWith("group-")==true).ToArray();
- Check(titles.SequenceEqual(["group-常用","group-外观","group-Codex","group-Antigravity","group-网络纯净度"]),"settings groups "+string.Join(",",titles));
+ Check(titles.SequenceEqual(["group-常用","group-外观","group-Codex","group-Antigravity","group-网络纯净度","group-软件更新"]),"settings groups "+string.Join(",",titles));
  Check(!s.IsOpen("Codex")&&!s.IsOpen("Antigravity")&&!By<Button>(s,"codex-pick").IsEffectivelyVisible&&!By<Button>(s,"records-pick").IsEffectivelyVisible&&!By<Button>(s,"agy-pick").IsEffectivelyVisible,"advanced choices start folded");
  var more=By<Button>(s,"more-Codex");Check(AutomationProperties.GetName(more)=="Codex 高级选项，已收起","folded state is spoken");
  Key1(s,more,Key.Enter,PhysicalKey.Enter);Check(s.IsOpen("Codex")&&new[]{"codex-pick","codex-auto","records-pick","records-auto"}.All(id=>By<Button>(s,id).IsEffectivelyVisible)&&AutomationProperties.GetName(more)=="Codex 高级选项，已展开"&&more.IsFocused,"advanced opens by keyboard and keeps focus");
@@ -351,6 +379,78 @@ void SettingsPage(){
  s.SetOpen("Codex",false);s.RefreshStatus();Jobs();Check(!s.IsOpen("Codex"),"a part the user folded stays folded");s.Close();
  app.PrepareVisualCheck(codex:Failing(MeterState.Unavailable));s=new SettingsWindow(app);s.Show();Jobs();Check(!s.IsOpen("Codex"),"ordinary read failure keeps it folded");s.Close();
  app.PrepareVisualCheck(new AntigravityService(demo:null));s=new SettingsWindow(app);s.Show();Jobs();Check(s.IsOpen("Antigravity")&&!s.IsOpen("Codex"),"missing Antigravity opens its advanced part only");s.Close();
+ app.PrepareVisualCheck();
+}
+
+// The update group: every state, every button, and what happens while the window is closed. Nothing leaves the machine.
+void Updates(){
+ void Jobs()=>Dispatcher.UIThread.RunJobs();
+ var saves=0;app.PrepareVisualCheck(saveAction:_=>saves++);var u=app.Controller.Updates;var p=app.Controller.Prefs;
+ IEnumerable<string> Texts(Window w)=>w.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsEffectivelyVisible).Select(t=>t.Text??"");
+ T? Maybe<T>(Window w,string id) where T:Control=>w.GetVisualDescendants().OfType<T>().FirstOrDefault(b=>AutomationProperties.GetAutomationId(b)==id&&b.IsEffectivelyVisible);
+ string? Said(Window w,string id)=>Maybe<TextBlock>(w,id)?.Text;
+ bool Has(Window w,params string[] ids)=>ids.All(id=>Maybe<Button>(w,id) is {IsEffectivelyEnabled:true});
+ bool Lacks(Window w,params string[] ids)=>ids.All(id=>Maybe<Button>(w,id) is null);
+ void Press(Window w,string id){Maybe<Button>(w,id)!.Focus(NavigationMethod.Tab);w.KeyPress(Key.Enter,RawInputModifiers.None,PhysicalKey.Enter,null);w.KeyRelease(Key.Enter,RawInputModifiers.None,PhysicalKey.Enter,null);Jobs();}
+ string? Focus(Window w)=>w.FocusManager?.GetFocusedElement() is Control f?AutomationProperties.GetAutomationId(f):null;
+ string?[] Tray()=>app.TrayMenu().Items.Select(i=>i is NativeMenuItemSeparator?"-":((NativeMenuItem)i).Header).ToArray();
+ string?[] plain=["打开面板","用量分析…","设置…","-","退出"];
+ SettingsWindow Open(){var w=new SettingsWindow(app);w.Show();Jobs();return w;}
+ string[] actions=["update-install","update-later","update-skip","update-cancel","update-retry","update-web","update-show"];
+ // No key: nothing to press and nothing that suggests otherwise.
+ var s=Open();
+ Check(!u.Enabled&&Said(s,"update-status")=="更新功能尚未启用"&&!Maybe<Button>(s,"update-check")!.IsEnabled&&Maybe<CheckBox>(s,"update-auto") is {IsEnabled:false,IsChecked:false}&&Lacks(s,actions),"updates not enabled");
+ Check(Tray().SequenceEqual(plain)&&app.UpdateNotice is null&&p.AutoCheckUpdates&&saves==0,"no notice and no saved choice without a key");
+ Check(Texts(s).Contains("启动后和每天各检查一次，不会自动安装。")&&Texts(s).Contains("当前版本")&&Texts(s).Contains(MeterVersion.Name),"explanation and current version");
+ // Everything below happens in the same open window, driven only by the service.
+ Demo.Update(u,"idle");Jobs();Check(Has(s,"update-check")&&Said(s,"update-status")=="本次启动后还没有检查"&&Maybe<CheckBox>(s,"update-auto") is {IsEnabled:true,IsChecked:true},"enabled but not checked yet");
+ Maybe<CheckBox>(s,"update-auto")!.IsChecked=false;Jobs();Check(!p.AutoCheckUpdates&&saves==1,"automatic check switched off and saved once");
+ Maybe<CheckBox>(s,"update-auto")!.IsChecked=true;Jobs();Check(p.AutoCheckUpdates&&saves==2,"automatic check switched on again");
+ Demo.Update(u,"checking");Jobs();Check(Said(s,"update-status")=="正在检查更新…","checking");
+ Demo.Update(u,"current");Jobs();Check(Said(s,"update-status")=="已是最新版本 · 上次检查：今天 10:20"&&Lacks(s,actions),"up to date with time");
+ Check(SettingsWindow.When(DateTime.Today.AddDays(-1).AddHours(9))=="昨天 09:00"&&SettingsWindow.When(new DateTime(2020,3,5,8,1,0))=="3月5日 08:01","older check times");
+ Demo.Update(u,"available");Jobs();
+ Check(Said(s,"update-title")=="新版本 1.0.0"&&Texts(s).Contains("大小约 49 MB")&&Said(s,"update-notes")=="新增软件内更新\n网络纯净度检测更快\n修复几处显示问题"&&Has(s,"update-install","update-later","update-skip")&&Lacks(s,"update-cancel","update-retry","update-show"),"new version details");
+ Check(Tray().SequenceEqual(["打开面板","用量分析…","设置…","有新版本 1.0.0","-","退出"]),"tray offers the new version");
+ var before=saves;Press(s,"update-later");
+ Check(Lacks(s,"update-install","update-skip")&&Has(s,"update-show")&&saves==before&&p.SkippedUpdateBuild==0&&u.ShouldNotify,"later folds without skipping");
+ Check(Focus(s)=="update-check","focus stays in the group and off the install button");
+ Press(s,"update-show");Check(Has(s,"update-install"),"folded version opens again");
+ Press(s,"update-later");Press(s,"update-check");Check(Has(s,"update-install"),"checking by hand shows it again");
+ Press(s,"update-install");Check(u.State==UpdateState.Downloading&&Said(s,"update-title")=="正在下载 1.0.0"&&Texts(s).Contains("42%")&&Texts(s).Contains("21 / 49 MB")&&Has(s,"update-cancel")&&Lacks(s,"update-install","update-skip","update-later")&&!Maybe<Button>(s,"update-check")!.IsEnabled&&Focus(s)=="update-cancel","downloading shows progress and cancel");
+ // More data moves the numbers but keeps the same button and its focus.
+ var cancel=Maybe<Button>(s,"update-cancel");u.Simulate(UpdateState.Downloading,"正在下载安装包…",u.Release,u.Release!.Package.Bytes*3/4,install:true);Jobs();
+ Check(ReferenceEquals(cancel,Maybe<Button>(s,"update-cancel"))&&cancel!.IsFocused&&Texts(s).Any(t=>t is "74%" or "75%"),"progress updates in place");
+ // Closing leaves the download alone; the closed window hears nothing more; a new one shows the present state.
+ var stale=Said(s,"update-title");var closed=s.GetVisualDescendants().OfType<TextBlock>().First(t=>AutomationProperties.GetAutomationId(t)=="update-title");
+ int Listeners()=>((Delegate?)typeof(UpdateService).GetField("Changed",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(u))?.GetInvocationList().Length??0;
+ var listening=Listeners();s.Close();Jobs();Check(Listeners()==listening-1&&u.State==UpdateState.Downloading,"closing settings unsubscribes and keeps downloading");
+ Demo.Update(u,"preparing");Jobs();Check(closed.Text==stale,"closed window is left alone");
+ s=Open();Check(Said(s,"update-title")=="正在准备安装 1.0.0"&&Has(s,"update-cancel"),"reopened window shows the present state");
+ Demo.Update(u,"installing");Jobs();Check(Said(s,"update-title")=="正在安装 1.0.0"&&Lacks(s,actions),"no cancel once the installer runs");
+ Demo.Update(u,"downloading");Jobs();Press(s,"update-cancel");Check(u.State==UpdateState.Cancelled&&Said(s,"update-status")!.StartsWith("已取消")&&Has(s,"update-install")&&Focus(s)=="update-check","cancel returns to the version, focus off the install button");
+ foreach(var scene in new[]{"failed","interrupted"}){
+  Demo.Update(u,scene);Jobs();Check(Said(s,"update-title")=="没有更新成功"&&Said(s,"update-reason")!.Contains("网络")&&Said(s,"update-reason")!.EndsWith("现在的 "+MeterVersion.Name+" 不受影响。")&&Has(s,"update-retry","update-web"),scene+" explains itself");
+  Press(s,"update-retry");Check(u.State==UpdateState.Downloading,scene+" retries the installation");
+ }
+ Demo.Update(u,"check-failed");Jobs();Check(Said(s,"update-title")=="没能检查更新"&&Has(s,"update-retry","update-web"),"failed check");
+ Press(s,"update-retry");Check(u.State==UpdateState.Current,"a failed check only checks again");
+ Demo.Update(u,"failed");u.Simulate(UpdateState.Failed,"更新请求超时，请重试。",u.Release);Jobs();Press(s,"update-retry");Check(u.State==UpdateState.Available,"a failed check never installs, even with a known version");
+ Demo.Update(u,"restored");Jobs();Check(Said(s,"update-title")=="没有更新成功"&&Said(s,"update-reason")!.Contains("已保留原版本")&&Has(s,"update-retry","update-web"),"rolled-back installation is reported");
+ u.Simulate(UpdateState.Available,"可更新到 1.0.0",Scenes.Release(app),previousFailure:true);Jobs();Check(Said(s,"update-restored")?.Contains("已还原")==true&&Has(s,"update-install"),"rollback stays visible after the next check");
+ // A long description scrolls inside its own box.
+ Demo.Update(u,"long-notes");Jobs();var notes=s.GetVisualDescendants().OfType<ScrollViewer>().First(v=>AutomationProperties.GetName(v)=="更新说明");
+ Check(notes.Bounds.Height<=170.5&&notes.Extent.Height>notes.Viewport.Height&&Has(s,"update-install"),"long notes stay in their box, and new notes for the same build appear");
+ // A rebuild (theme or colour change) keeps the folded state.
+ Demo.Update(u,"available");Jobs();Press(s,"update-later");s.RefreshColors();Jobs();Check(Has(s,"update-show")&&Lacks(s,"update-install"),"folded state survives a rebuild");
+ Press(s,"update-show");before=saves;Press(s,"update-skip");
+ Check(p.SkippedUpdateBuild==MeterVersion.Build+1&&saves==before+1&&!u.ShouldNotify&&Lacks(s,actions)&&Said(s,"update-status")!.StartsWith("已跳过此版本")&&Tray().SequenceEqual(plain),"skip is saved and silences the notice");
+ p.SkippedUpdateBuild=0;s.Close();
+ // The tray entry opens settings at the group.
+ Demo.Update(u,"available");app.ShowUpdate();Jobs();Jobs();s=app.Settings!;
+ var group=s.GetVisualDescendants().OfType<Border>().First(b=>AutomationProperties.GetAutomationId(b)=="group-软件更新");var box=new Rect(group.Bounds.Size).TransformToAABB(group.TransformToVisual(s)!.Value);
+ Check(box.Y>=0&&box.Bottom<=s.Bounds.Height+.5,$"tray entry shows the whole group, {box.Y:F0} to {box.Bottom:F0}");
+ Press(s,"update-later");app.ShowUpdate();Jobs();Check(ReferenceEquals(s,app.Settings)&&Has(s,"update-install"),"tray entry unfolds the open window");s.Close();Jobs();
  app.PrepareVisualCheck();
 }
 
@@ -419,6 +519,8 @@ static class Scenes {
  // Shows the whole page at once, so nothing is skipped for being below the fold.
  public static void Stretch(Window w){w.MaxHeight=double.PositiveInfinity;w.Height=((Control)w.GetVisualDescendants().OfType<ScrollViewer>().First().Content!).DesiredSize.Height;Dispatcher.UIThread.RunJobs();}
  static MeterWindow Details(MeterWindow w){w.TogglePurityDetails();return w;}
+ public static UpdateRelease Release(MeterApp app){Demo.Update(app.Controller.Updates,"available");return app.Controller.Updates.Release!;}
+ public static SettingsWindow Update(MeterApp app,string scene){Demo.Update(app.Controller.Updates,"disabled");if(scene!="disabled")Demo.Update(app.Controller.Updates,scene);var w=new SettingsWindow(app);w.Closed+=(_,_)=>Fresh(app);return w;}
  static SettingsWindow Advanced(MeterApp app){var w=new SettingsWindow(app);w.SetOpen("Codex",true);w.SetOpen("Antigravity",true);return w;}
  public static IEnumerable<(string Name,Func<Window> Open)> All(MeterApp app)=>[
   ("antigravity",()=>Panel(app,tool:"antigravity")),
@@ -451,7 +553,8 @@ static class Scenes {
   ("settings-tools",()=>new SettingsWindow(app)),
   ("settings-full",()=>new SettingsWindow(app)),
   ("settings-full-advanced",()=>Advanced(app)),
-  ("settings-save-failed",()=>{Fresh(app,_=>throw new IOException("simulated"));app.Controller.Save();var w=new SettingsWindow(app);w.Closed+=(_,_)=>Fresh(app);return w;})
+  ("settings-save-failed",()=>{Fresh(app,_=>throw new IOException("simulated"));app.Controller.Save();var w=new SettingsWindow(app);w.Closed+=(_,_)=>Fresh(app);return w;}),
+  ..Demo.UpdateScenes.Select(scene=>("settings-full-update-"+scene,(Func<Window>)(()=>Update(app,scene))))
  ];
 }
 
@@ -508,6 +611,17 @@ static class OwnerPreview {
     var path=Path.Combine(folder,"purity-grade5-"+name+"-"+theme+".png");window.CaptureRenderedFrame()!.Save(path,PngBitmapEncoderOptions.Default);Console.WriteLine(path);window.Close();Dispatcher.UIThread.RunJobs();
    }
    Overview(shots,theme=="dark",Path.Combine(folder,"overview-"+theme+".png"));
+  }
+  return 0;
+ }
+ // The update group as it appears in the settings window, and the panel with its dot.
+ public static int ExportUpdates(MeterApp app,string folder){
+  Directory.CreateDirectory(folder);
+  foreach(var theme in new[]{"dark","light"})foreach(var size in new[]{"standard","extraLarge"}){
+   void Shoot(Window window,string name){window.SetRenderScaling(2);window.Show();Dispatcher.UIThread.RunJobs();if(window is SettingsWindow s){s.FocusUpdate();Dispatcher.UIThread.RunJobs();}AvaloniaHeadlessPlatform.ForceRenderTimerTick(20);Dispatcher.UIThread.RunJobs();var path=Path.Combine(folder,theme+"-"+name+(size=="standard"?"":"-"+size)+".png");window.CaptureRenderedFrame()!.Save(path,PngBitmapEncoderOptions.Default);Console.WriteLine(path);window.Close();Dispatcher.UIThread.RunJobs();}
+   void Setup(){var p=app.Controller.Prefs;p.Theme=theme;p.FontSize=size;p.Background="solid";app.ApplyTheme();Dispatcher.UIThread.RunJobs();}
+   foreach(var scene in Demo.UpdateScenes){Setup();Shoot(Scenes.Update(app,scene),"update-"+scene);}
+   Setup();Demo.Update(app.Controller.Updates,"available");Shoot(CodexPanel(app),"panel-dot");
   }
   return 0;
  }

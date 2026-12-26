@@ -30,7 +30,7 @@
 
 ## 界面与设置
 
-设置分为常用、外观、Codex、Antigravity、网络纯净度五组。选择程序、恢复自动查找和任务记录目录收在 Codex、Antigravity 各自的“高级”里，平时收起，找不到程序或所选目录没有记录时自动展开。“外观”集中提供四档字号、充足状态色、Token 分布色板、系统／浅色／深色、三种背景及透明度滑块。字号不改变主面板宽度，透明度只影响背景。背景磨砂采用操作系统材质，系统关闭透明或不支持材质时回退实色，无法与 macOS 像素完全相同。
+设置分为常用、外观、Codex、Antigravity、网络纯净度、软件更新六组。选择程序、恢复自动查找和任务记录目录收在 Codex、Antigravity 各自的“高级”里，平时收起，找不到程序或所选目录没有记录时自动展开。“外观”集中提供四档字号、充足状态色、Token 分布色板、系统／浅色／深色、三种背景及透明度滑块。字号不改变主面板宽度，透明度只影响背景。背景磨砂采用操作系统材质，系统关闭透明或不支持材质时回退实色，无法与 macOS 像素完全相同。
 
 托盘区域与 Mac 菜单栏不同：常显数值绘制在图标内（最多一位小数，省略 % 以适应固定图标槽），悬停可读完整百分比、状态及额度周期。登录时启动默认关闭。
 
@@ -41,6 +41,8 @@
 Windows 与 WSL 的登录／历史目录可能不同，本版默认当前 Windows 用户的 CODEX_HOME 或 `.codex`，不会自动读取 WSL 或其他用户的登录凭据。可手选已授权访问的任务记录目录；记录解析兼容性取决于 Codex 本机日志实际格式。
 
 ## 退出、更新和卸载
+
+设置最下面的“软件更新”可以查看当前版本、手动检查和关闭自动检查。有新版本时，面板底部“设置”旁边亮一个小圆点，托盘右键菜单多一项“有新版本”，点它们都会打开这一组。只有点“更新并重新打开”才会下载安装。当前测试版还没有启用这项功能，仍需手动下载安装包。
 
 右键托盘图标，或在设置页最底部，点“退出”。安装更新前先退出旧版；通过 Windows“已安装的应用”卸载。卸载会移除启动项和程序，保留当前用户的设置、统计缓存；不会删除 Codex 或原始历史。便携 ZIP 解压到固定位置后运行 `LooppixMeter.exe`，不要只拖出单个 EXE。
 
@@ -57,4 +59,5 @@ Windows 与 WSL 的登录／历史目录可能不同，本版默认当前 Window
 - 核心检查：`dotnet run --project Windows/LooppixMeter.Checks -c Release`；子进程模拟检查需要 Python 3。
 - 离屏界面检查：`dotnet run --project Windows/LooppixMeter.VisualChecks -c Release -- .build/visual-checks`。此检查不连接真实账号、不保存偏好，不代表 Windows 实机通过。
 - 离屏检查可分深浅色并行：先编译，再分别加 `--theme light` 和 `--theme dark`。加 `--owner .build/owner-preview` 只导出 2 倍清晰度的评审图。
+- 更新界面的模拟状态：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --update available`，不联网、不保存设置。可选状态见 `MeterApp.cs` 里的 `UpdateScenes`。离屏检查加 `--update-shots <目录>` 只导出这些状态的图。
 - 包检查：`python3 Windows/Scripts/verify-packages.py`（需要 7-Zip）。

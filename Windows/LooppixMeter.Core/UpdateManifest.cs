@@ -6,6 +6,8 @@ using System.Text.Json.Serialization;
 
 [assembly:InternalsVisibleTo("LooppixMeter.Checks")]
 [assembly:InternalsVisibleTo("LooppixMeter.Sign")]
+[assembly:InternalsVisibleTo("LooppixMeter")]
+[assembly:InternalsVisibleTo("LooppixMeter.VisualChecks")]
 namespace LooppixMeter.Core;
 
 public static class MeterVersion {

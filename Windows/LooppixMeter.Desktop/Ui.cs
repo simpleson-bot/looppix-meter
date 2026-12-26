@@ -33,6 +33,13 @@ static class Ui {
         var (fill,edge,hover,pressed)=app.Dark?("#34363A","#5F6167","#45484E","#2C2E31"):("#F3F3F0","#BDBEC3","#E6E7E3","#DADBD7");
         b.Background=Brush(fill);b.BorderBrush=Brush(edge);States(b,Brush(hover),Brush(pressed),Brush(edge));AutomationProperties.SetAutomationId(b,id);return b;
     }
+    // Marks that stand for "good" or "new", readable on both surfaces.
+    public static string Good(bool dark)=>dark?"#3DB37C":"#157F50";
+    // The one recommended choice of a group.
+    public static Button Accented(MeterApp app,string text,string id,Action action){
+        var b=Outlined(app,text,id,action);b.Background=b.BorderBrush=Brush("#157F50");States(b,Brush("#0F6640"),Brush("#0A4A2E"),Brush("#0F6640"));
+        if(b.Content is TextBlock t){t.Foreground=Brushes.White;t.FontWeight=FontWeight.SemiBold;}return b;
+    }
     // The theme swaps a button's own colours for its grey ones on hover; these keep them.
     static void States(Button b,IBrush hover,IBrush pressed,IBrush edge){b.Resources["ButtonBackgroundPointerOver"]=hover;b.Resources["ButtonBackgroundPressed"]=pressed;b.Resources["ButtonBorderBrushPointerOver"]=b.Resources["ButtonBorderBrushPressed"]=edge;}
     // Round colour choice. Selected is shown by a ring and a tick, never by the colour alone.

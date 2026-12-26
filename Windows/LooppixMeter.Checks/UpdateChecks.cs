@@ -107,6 +107,7 @@ static class UpdateChecks {
         service.Network(false);
         await interrupted.WaitAsync(TimeSpan.FromSeconds(3));
         check(service.State==UpdateState.Cancelled&&launches==0,"offline cancels an active transfer");
+        check(service.Interrupted&&service.LastWasInstall,"lost network is not a user's cancel");
         service.Network(true);
         var replaced=Path.Combine(temp,"replaced.exe");
         File.WriteAllBytes(replaced,new byte[content.Length]);
@@ -114,7 +115,49 @@ static class UpdateChecks {
         catch(UpdateError){check(launches==0,"recheck before launch");}
         mode="ok";bool exit=false;service.ExitRequested+=()=>exit=true;
         await service.InstallAsync();
+        check(service.LastWasInstall&&!service.Interrupted,"retry knows an installation was tried");
         check(exit&&launches==1&&service.DownloadedBytes==package.Bytes,"successful handoff requests exit only once");
+        await Transfers(temp,keys,release,Signed,content,check);
+    }
+    // Slow downloads finish, silent ones stop; leftovers of a killed program are removed.
+    static async Task Transfers(string temp,Dictionary<string,string> keys,UpdateRelease release,Func<UpdateRelease,byte[]> sign,byte[] content,Action<bool,string> check){
+        using(var client=new UpdateClient())check(client.Stall==TimeSpan.FromSeconds(30)&&UpdateService.DownloadLimit==TimeSpan.FromMinutes(60),"30 seconds of silence, 60 minutes in total");
+        var dir=Path.Combine(temp,"transfers");int hang=0;var launched=0;var stall=TimeSpan.FromSeconds(1);bool headers=false;
+        async Task<HttpResponseMessage> Server(HttpRequestMessage req,CancellationToken ct){
+            if(req.RequestUri==UpdateManifest.Sources[0])return new(HttpStatusCode.OK){Content=new ByteArrayContent(sign(release))};
+            if(headers)await Task.Delay(Timeout.Infinite,ct);
+            return new(HttpStatusCode.OK){Content=new StreamContent(new SlowStream(content,hang))};
+        }
+        await using var service=new UpdateService(new Preferences(),()=>{},(_,_,_)=>{launched++;return Task.CompletedTask;},new UpdateClient(new FakeHandler(Server),keys,stall),dir);
+        await service.CheckAsync();
+        foreach(var silentHeaders in new[]{false,true}){
+            hang=5;headers=silentHeaders;await service.InstallAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            check(service.State==UpdateState.Failed&&service.Message.Contains("没有收到数据")&&launched==0&&!Directory.EnumerateFiles(dir).Any(),"silent download stops and cleans up, headers "+silentHeaders);
+        }
+        headers=false;
+        var own=new[]{".exe",".part"}.Select(x=>Path.Combine(dir,Guid.NewGuid().ToString("N")+x)).ToArray();
+        var other=new[]{"notes.part","setup.exe",Guid.NewGuid().ToString("D")+".part",Guid.NewGuid().ToString("N")+".txt",Guid.NewGuid().ToString("N")+".part.bak"}.Select(x=>Path.Combine(dir,x)).ToArray();
+        foreach(var path in own.Concat(other))File.WriteAllText(path,"simulated");
+        service.Clean();
+        check(!own.Any(File.Exists),"leftover packages and partial downloads removed");
+        check(other.All(File.Exists),"files with other names stay");
+        hang=0;var watch=System.Diagnostics.Stopwatch.StartNew();
+        var install=service.InstallAsync();
+        await Task.Delay(300);service.Clean();
+        await install.WaitAsync(TimeSpan.FromSeconds(30));
+        check(service.State==UpdateState.Installing&&launched==1&&watch.Elapsed>stall,"slow but steady download outlives the silence limit "+service.Message);
+        try{service.Simulate(UpdateState.Available);check(false,"service with keys refuses simulated states");}
+        catch(InvalidOperationException){check(true,"service with keys refuses simulated states");}
+    }
+    // One byte at a time; optionally never answers again after some bytes.
+    sealed class SlowStream(byte[] data,int hangAfter):MemoryStream {
+        int at;
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer,CancellationToken token=default){
+            if(hangAfter>0&&at==hangAfter)await Task.Delay(Timeout.Infinite,token);
+            if(at==data.Length)return 0;
+            await Task.Delay(120,token);buffer.Span[0]=data[at++];return 1;
+        }
+        public override bool CanSeek=>false;
     }
     sealed class InterruptedStream:MemoryStream {
         int reads;

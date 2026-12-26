@@ -4,6 +4,7 @@ public enum UpdateState { Disabled,Idle,Checking,Current,Available,Downloading,P
 
 /// <summary>Call on the UI thread. Only InstallAsync may start a downloaded installer.</summary>
 public sealed class UpdateService:IAsyncDisposable {
+    internal static readonly TimeSpan CheckLimit=TimeSpan.FromSeconds(20),DownloadLimit=TimeSpan.FromMinutes(60);
     readonly Preferences prefs;
     readonly Action save;
     readonly UpdateClient client;
@@ -12,7 +13,7 @@ public sealed class UpdateService:IAsyncDisposable {
     readonly CancellationTokenSource lifetime=new();
     CancellationTokenSource? active;
     Task? running;
-    bool online=true,sleeping,automatic,disposed;
+    bool online=true,sleeping,automatic,disposed,demo;
     DateTimeOffset due;
 
     public UpdateState State {get;private set;}
@@ -21,9 +22,14 @@ public sealed class UpdateService:IAsyncDisposable {
     public long DownloadedBytes {get;private set;}
     public DateTimeOffset? LastChecked {get;private set;}
     public bool PreviousInstallFailed {get;private set;}
+    /// <summary>What a retry has to repeat: the installation, or only the check.</summary>
+    public bool LastWasInstall {get;private set;}
+    /// <summary>Cancelled by a lost network or sleep, not by the user.</summary>
+    public bool Interrupted {get;private set;}
+    public bool Enabled=>client.Enabled||demo;
     public bool AutoCheck=>prefs.AutoCheckUpdates;
     public bool ShouldNotify=>Release is {} r&&r.Build!=prefs.SkippedUpdateBuild;
-    public bool Busy=>active!=null||State==UpdateState.Installing;
+    public bool Busy=>active!=null||State==UpdateState.Installing||demo&&State is (UpdateState.Checking or UpdateState.Downloading or UpdateState.Preparing);
     public event Action? Changed;
     public event Action? ExitRequested;
 
@@ -47,17 +53,33 @@ public sealed class UpdateService:IAsyncDisposable {
             due=DateTimeOffset.UtcNow.AddSeconds(30);
             // The NSIS process still held its executable on the last exit.
             await Task.Delay(TimeSpan.FromSeconds(5),lifetime.Token);
-            try{
-                if(Directory.Exists(directory))foreach(string path in Directory.EnumerateFiles(directory,"*.exe")){
-                    if(Guid.TryParseExact(Path.GetFileNameWithoutExtension(path),"N",out _)&&!Busy)Remove(path);
-                }
-            }catch(IOException){}catch(UnauthorizedAccessException){}
+            Clean();
             while(!disposed){
                 await Task.Delay(TimeSpan.FromSeconds(25),lifetime.Token);
                 if(!Busy&&online&&!sleeping&&AutoCheck&&DateTimeOffset.UtcNow>=due)
                     await CheckAsync(true);
             }
         }catch(OperationCanceledException){}
+    }
+    // Finished packages, and partial ones left when the program was killed. Only names this service creates.
+    internal void Clean(){
+        try{
+            if(Directory.Exists(directory))foreach(string path in Directory.EnumerateFiles(directory)){
+                if(Path.GetExtension(path) is (".exe" or ".part")&&Guid.TryParseExact(Path.GetFileNameWithoutExtension(path),"N",out _)&&!Busy)Remove(path);
+            }
+        }catch(IOException){}catch(UnauthorizedAccessException){}
+    }
+    // Previews only: shows a state without network, files or an installer. A service with real keys refuses it.
+    internal void Simulate(UpdateState? state,string message="",UpdateRelease? release=null,long bytes=0,bool install=false,bool interrupted=false,bool previousFailure=false,DateTimeOffset? checkedAt=null){
+        if(client.Enabled)throw new InvalidOperationException();
+        demo=state is not null;Release=release;DownloadedBytes=bytes;LastWasInstall=install;Interrupted=interrupted;PreviousInstallFailed=previousFailure;LastChecked=checkedAt;
+        Set(state??UpdateState.Disabled,message);
+    }
+    Task SimulateRun(bool install){
+        LastWasInstall=install;Interrupted=false;
+        if(install){DownloadedBytes=Release!.Package.Bytes*43/100;Set(UpdateState.Downloading,"正在下载安装包…");}
+        else{LastChecked=DateTimeOffset.Now;if(Release is null)Set(UpdateState.Current,"已是最新版本。");else Set(UpdateState.Available,"可更新到 "+Release.Version);}
+        return Task.CompletedTask;
     }
     public void Network(bool available){online=available;if(!online)Cancel();}
     public void Sleep(bool value){sleeping=value;if(value)Cancel();}
@@ -71,22 +93,27 @@ public sealed class UpdateService:IAsyncDisposable {
         prefs.SkippedUpdateBuild=Release.Build;Release=null;
         save();Set(UpdateState.Idle,"已跳过此版本。");
     }
-    public void Cancel()=>active?.Cancel();
+    public void Cancel(){
+        if(demo&&State is (UpdateState.Checking or UpdateState.Downloading or UpdateState.Preparing))Set(UpdateState.Cancelled,"已取消。");
+        active?.Cancel();
+    }
     public Task CheckAsync()=>CheckAsync(false);
     internal Task CheckAsync(bool auto){
         if(Busy||disposed||auto&&!AutoCheck)return Task.CompletedTask;
+        if(demo)return SimulateRun(false);
         if(!client.Enabled){Set(UpdateState.Disabled,"更新功能尚未启用。");return Task.CompletedTask;}
         return running=Run(auto,null);
     }
-    public Task InstallAsync()=>Busy||disposed||Release is null?Task.CompletedTask:running=Run(false,Release);
+    public Task InstallAsync()=>Busy||disposed||Release is null?Task.CompletedTask:demo?SimulateRun(true):running=Run(false,Release);
     async Task Run(bool auto,UpdateRelease? install){
+        if(!auto){LastWasInstall=install!=null;Interrupted=false;}
         if(!online||sleeping){if(!auto)Set(UpdateState.Failed,"网络不可用，请稍后重试。");return;}
         automatic=auto;
         var previous=(State,Message);
         using var cts=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         active=cts;
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(install is null?20:600));
+        deadline.CancelAfter(install is null?CheckLimit:DownloadLimit);
         var token=deadline.Token;
         string? file=null;
         try{
@@ -118,7 +145,7 @@ public sealed class UpdateService:IAsyncDisposable {
             }
         }catch(Exception ex){
             if(auto){(State,Message)=previous;if(cts.IsCancellationRequested)due=DateTimeOffset.UtcNow;}
-            else if(cts.IsCancellationRequested)Set(UpdateState.Cancelled,online&&!sleeping?"已取消。":"网络中断或电脑休眠，已停止更新。");
+            else if(cts.IsCancellationRequested){Interrupted=!online||sleeping;Set(UpdateState.Cancelled,Interrupted?"网络中断或电脑休眠，已停止更新。":"已取消。");}
             else Set(UpdateState.Failed,ex switch {
                 UpdateError=>ex.Message,
                 OperationCanceledException=>"更新请求超时，请重试。",

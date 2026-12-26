@@ -5,6 +5,8 @@ static class Program {
     static Mutex? mutex;
     internal static bool VisualTesting;
     public static bool Preview=>VisualTesting||!OperatingSystem.IsWindows()||Environment.GetCommandLineArgs().Contains("--preview");
+    // --preview --update <state> shows one simulated update state.
+    internal static string? PreviewUpdate{get{var a=Environment.GetCommandLineArgs();var i=Array.IndexOf(a,"--update");return i>=0&&i+1<a.Length?a[i+1]:null;}}
     [STAThread] public static int Main(string[] args) {
         if(OperatingSystem.IsWindows()&&!Preview){
             if(args is ["--apply-update"])return UpdateInstaller.Apply();

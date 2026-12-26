@@ -19,7 +19,7 @@ public sealed class MeterApp:Application {
         // Ticks, sliders, focus and selection follow the Looppix greens instead of the system blue.
         [ThemeVariant.Light]=new ColorPaletteResources{Accent=Color.Parse("#157F50")},[ThemeVariant.Dark]=new ColorPaletteResources{Accent=Color.Parse("#2B9B66")}}});Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude(new Uri("avares://LooppixMeter/")){Source=new Uri("avares://Avalonia.Controls.ColorPicker/Themes/Fluent/Fluent.xaml")});}
     public override void OnFrameworkInitializationCompleted(){if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop){
-        Controller=new MeterController(Program.Preview);Controller.Changed+=Changed;Controller.Updates.ExitRequested+=Exit;
+        Controller=new MeterController(Program.Preview);Controller.Changed+=Changed;Controller.Updates.ExitRequested+=Exit;Controller.Updates.Changed+=UpdatesChanged;
         ApplyTheme();ActualThemeVariantChanged+=(_,_)=>{panel?.Refresh();analysis?.Refresh();settings?.RefreshColors();UpdateTray();};
         tray=new TrayIcon{ToolTipText="Looppix Meter · 正在连接",Icon=Brand.Tray("#999999"),Command=new ActionCommand(ShowPanel)};
         tray.Menu=TrayMenu();TrayIcon.SetIcons(this,[tray]);UpdateTray();
@@ -28,10 +28,18 @@ public sealed class MeterApp:Application {
         if(Program.Preview||Environment.GetCommandLineArgs().Contains("--show"))ShowPanel();
         if(OperatingSystem.IsWindows()&&!Program.Preview)UpdateInstaller.ConfirmStartup();
         _=Controller.StartAsync();
+        if(Program.Preview&&Program.PreviewUpdate is {} scene)Demo.Update(Controller.Updates,scene);
     }base.OnFrameworkInitializationCompleted();}
     internal NativeMenu TrayMenu(){
         var menu=new NativeMenu();void Item(string title,Action action){var item=new NativeMenuItem(title);item.Click+=(_,_)=>action();menu.Add(item);}
-        Item("打开面板",ShowPanel);Item("用量分析…",()=>ShowAnalysis());Item("设置…",ShowSettings);menu.Add(new NativeMenuItemSeparator());Item("退出",Exit);return menu;
+        Item("打开面板",ShowPanel);Item("用量分析…",()=>ShowAnalysis());Item("设置…",ShowSettings);if(UpdateNotice is {} notice)Item(notice,ShowUpdate);menu.Add(new NativeMenuItemSeparator());Item("退出",Exit);return menu;
+    }
+    internal string? UpdateNotice=>Controller.Updates is {ShouldNotify:true,Release:{} r}?"有新版本 "+r.Version:null;
+    string? shownNotice;
+    // Download progress also lands here; only a changed notice touches the tray menu and the panel.
+    void UpdatesChanged(){
+        if(exiting||UpdateNotice==shownNotice)return;
+        shownNotice=UpdateNotice;if(tray is not null)tray.Menu=TrayMenu();panel?.Refresh();
     }
     internal void PrepareVisualCheck(AntigravityService? antigravity=null,IPurityKeyStore? keyStore=null,Action<Preferences>? saveAction=null,MeterService? codex=null){Controller=new MeterController(true,antigravity,saveAction:saveAction,purityKeyStore:keyStore,codexService:codex);Controller.Changed+=()=>settings?.RefreshStatus();Controller.StartAsync().GetAwaiter().GetResult();ApplyTheme();}
     public bool Dark=>ActualThemeVariant==ThemeVariant.Dark;
@@ -46,6 +54,7 @@ public sealed class MeterApp:Application {
     public void ShowSettings()=>ShowSettings(false);
     internal SettingsWindow? Settings=>settings;
     public void ShowSettings(bool focusKey){panel?.Hide();if(settings is null){settings=new SettingsWindow(this);settings.Closed+=(_,_)=>settings=null;}settings.Show();settings.Activate();if(focusKey)settings.FocusKey();}
+    public void ShowUpdate(){ShowSettings(false);settings?.FocusUpdate();}
     public async void ShowAbout(){var w=Ui.Dialog(this,"关于 Looppix Meter",new TextBlock{Text=AboutText,TextWrapping=TextWrapping.Wrap,Foreground=Ui.Brush(Ui.Ink(Dark))});w.Show();await Task.CompletedTask;}
     internal static readonly string AboutText=MeterVersion.Name+" Windows 测试版 · LOOPPIX STUDIO\n\n读取 Codex 和 Antigravity 两个工具的剩余额度，平时每五分钟更新一次。Antigravity 可在设置里关闭。\nToken 分布只统计本机 Codex 的输入＋输出（含缓存），不等于会员额度扣减。\n网络纯净度只在你点“检测”时联网，会把出口地址发给 ipify.org 和 proxycheck.io，结果不保存。\n不上传对话，不读取登录凭据，不使用重置机会。\n\n非 OpenAI、Google 官方产品。\n当前版本未进行 Windows 代码签名。";
     bool exiting;internal bool Exiting=>exiting;
@@ -190,6 +199,31 @@ public sealed class MeterController: IAsyncDisposable {
     public async Task OpenCodex(){if(Program.Preview)return;try{var path=await CodexLocator.FindAsync(Prefs.CodexPath);if(path is not null){var parent=Path.GetDirectoryName(path)!;for(int i=0;i<4&&parent.Length>3;i++){var app=Path.Combine(parent,"Codex.exe");var chat=Path.Combine(parent,"ChatGPT.exe");if(File.Exists(app)&&!string.Equals(app,path,StringComparison.OrdinalIgnoreCase)){System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(app){UseShellExecute=true});return;}if(File.Exists(chat)){System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(chat){UseShellExecute=true});return;}parent=Path.GetDirectoryName(parent)??"";}}}catch{}Ui.OpenUrl("https://learn.chatgpt.com/docs/app/windows");}
 }
 static class Demo {
+    internal static readonly string[] UpdateScenes=["disabled","idle","checking","current","available","downloading","preparing","installing","failed","check-failed","interrupted","restored","cancelled","long-notes"];
+    static UpdateRelease Release(string notes="新增软件内更新\n网络纯净度检测更快\n修复几处显示问题"){
+        var package=new UpdatePackage(new("https://github.com/example/setup.exe"),51_312_172,new('0',64));
+        return new(1,"beta","1.0.0",MeterVersion.Build+1,DateTimeOffset.Now,notes,new("https://github.com/example/release"),package,package);
+    }
+    // Pictures of every update state. Nothing is fetched, installed or written to the real settings.
+    internal static void Update(UpdateService u,string scene){
+        var at=(DateTimeOffset)DateTime.Today.AddHours(10).AddMinutes(20);var r=Release();var size=r.Package.Bytes;
+        switch(scene){
+            case "disabled":u.Simulate(null);break;
+            case "idle":u.Simulate(UpdateState.Idle);break;
+            case "checking":u.Simulate(UpdateState.Checking,"正在检查更新…",checkedAt:at);break;
+            case "current":u.Simulate(UpdateState.Current,"已是最新版本。",checkedAt:at);break;
+            case "available":u.Simulate(UpdateState.Available,"可更新到 1.0.0",r,checkedAt:at);break;
+            case "long-notes":u.Simulate(UpdateState.Available,"可更新到 1.0.0",Release(string.Join("\n",Enumerable.Range(1,30).Select(i=>$"第 {i} 项改动：这是一条比较长的模拟说明，用来检查换行和滚动"))),checkedAt:at);break;
+            case "downloading":u.Simulate(UpdateState.Downloading,"正在下载安装包…",r,size*43/100,install:true,checkedAt:at);break;
+            case "preparing":u.Simulate(UpdateState.Preparing,"正在核对并准备安装…",r,size,install:true,checkedAt:at);break;
+            case "installing":u.Simulate(UpdateState.Installing,"正在退出并安装更新…",r,size,install:true,checkedAt:at);break;
+            case "failed":u.Simulate(UpdateState.Failed,"连接更新服务器失败，请检查网络。",r,size/5,install:true,checkedAt:at);break;
+            case "check-failed":u.Simulate(UpdateState.Failed,"更新请求超时，请重试。");break;
+            case "interrupted":u.Simulate(UpdateState.Cancelled,"网络中断或电脑休眠，已停止更新。",r,size/5,install:true,interrupted:true,checkedAt:at);break;
+            case "restored":u.Simulate(UpdateState.Failed,"上次安装失败，已保留原版本。请检查磁盘空间和文件占用。",previousFailure:true);break;
+            case "cancelled":u.Simulate(UpdateState.Cancelled,"已取消。",r,install:true,checkedAt:at);break;
+        }
+    }
     public static IndexResult Tasks(){var now=DateTimeOffset.Now;var names=new[]{"修复 Codex 识别","制作品牌首页","调整磨砂透明度","检查断网恢复","修改字体大小","整理设计资源"};var amounts=new[]{420000,200000,180000,120000,100000,80000};return new(names.Select((n,i)=>new SettledTask("sample"+i,"demo",i%2==0?@"C:\Projects\Looppix Meter":@"C:\Projects\品牌官网",now.AddHours(-i-2),now.AddHours(-i-1),new(amounts[i]*9/10,amounts[i]/2,amounts[i]/10),Instruction:Instruction.From("请"+n+"，完成后检查结果。"))).ToList(),3,1,0,0,0);}
     public static Snapshot Antigravity()=>new([
         new("gemini-weekly","Gemini Models","Gemini Models",88,10080,DateTimeOffset.Now.AddDays(5)),new("gemini-5h","Gemini Models","Gemini Models",100,300,null),

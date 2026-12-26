@@ -40,8 +40,14 @@ sealed partial class MeterWindow:Window {
         var right=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8,Children={shield,refresh}};if(!TabsVisible)right.Children.Insert(0,Ui.Text(app,"CODEX",9.5,true,color:Ui.Secondary(app.Dark)));
         brand.VerticalAlignment=VerticalAlignment.Center;right.VerticalAlignment=VerticalAlignment.Center;var header=Ui.Row(brand,right);header.Height=48;header.Margin=new Thickness(22,0);root.Children.Add(header);if(TabsVisible)root.Children.Add(Tabs());
         root.Children.Add(Body());
-        var footer=Ui.Row(Ui.Button(app,"☷ 设置",app.ShowSettings,10.5),Ui.Button(app,"关于",app.ShowAbout,10.5));footer.Height=38;footer.Margin=new Thickness(22,0);root.Children.Add(footer);
+        var footer=Ui.Row(SettingsButton(),Ui.Button(app,"关于",app.ShowAbout,10.5));footer.Height=38;footer.Margin=new Thickness(22,0);root.Children.Add(footer);
         Present(root,background);
+    }
+    // A new version adds a small dot and nothing else, so the panel keeps its size and layout.
+    Button SettingsButton(){
+        var notice=app.UpdateNotice;var b=Ui.Button(app,"☷ 设置",notice is null?app.ShowSettings:app.ShowUpdate,10.5);AutomationProperties.SetAutomationId(b,"settings-open");if(notice is null)return b;
+        var label=(Control)b.Content!;b.Content=null;var dot=Ui.Dot(Ui.Good(app.Dark));AutomationProperties.SetAutomationId(dot,"update-dot");
+        b.Content=new StackPanel{Orientation=Orientation.Horizontal,Spacing=6,Children={label,dot}};AutomationProperties.SetName(b,"设置，有新版本");ToolTip.SetTip(b,notice);return b;
     }
     // Both tools get the height of the taller one, shared out between the sections, so switching never moves the panel.
     // Sign-in, missing and error pages carry different content and keep their own height.

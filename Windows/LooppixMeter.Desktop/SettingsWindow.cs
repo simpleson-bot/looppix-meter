@@ -9,9 +9,9 @@ using Avalonia.VisualTree;
 using LooppixMeter.Core;
 using Microsoft.Win32;
 namespace LooppixMeter.Desktop;
-sealed class SettingsWindow:Window {
+sealed partial class SettingsWindow:Window {
     readonly MeterApp app;Preferences P=>app.Controller.Prefs;Border root=null!;
-    public SettingsWindow(MeterApp app){this.app=app;Title="Looppix Meter · 设置";Width=420;Height=620;CanResize=false;WindowStartupLocation=WindowStartupLocation.CenterScreen;Ui.Fit(this);KeyDown+=(_,e)=>{if(e.Key==Key.Escape)Close();};Build();}
+    public SettingsWindow(MeterApp app){this.app=app;Title="Looppix Meter · 设置";Width=420;Height=620;CanResize=false;WindowStartupLocation=WindowStartupLocation.CenterScreen;Ui.Fit(this);KeyDown+=(_,e)=>{if(e.Key==Key.Escape)Close();};WatchUpdates();Build();}
     public void RefreshColors(){if(root is not null)Build();}
     TextBlock? agyStatus,keyStatus,keyNotice,saveStatus;TextBox? keyInput;Button? keyClear;string? keyError;CheckBox? agyOn;bool syncing;
     // Less-used choices, folded away until asked for or until the program they point to cannot be found.
@@ -37,7 +37,7 @@ sealed class SettingsWindow:Window {
         // Showing the real state is not a choice by the user, so it must not save anything.
         if(agyOn is not null){syncing=true;try{agyOn.IsChecked=app.Controller.Antigravity.Enabled;}finally{syncing=false;}}
         if(saveStatus is not null){saveStatus.Text=app.Controller.SaveError??"";saveStatus.IsVisible=app.Controller.SaveError is not null;}
-        ShowKeyStatus();
+        ShowKeyStatus();ShowUpdates();
     }
     public void FocusKey()=>Avalonia.Threading.Dispatcher.UIThread.Post(()=>{keyInput?.BringIntoView();keyInput?.Focus();},Avalonia.Threading.DispatcherPriority.Loaded);
     string AgyStatus{get{var agy=app.Controller.Antigravity.Status;return "当前状态："+agy.StatusTitle+(agy.State==MeterState.Missing?"。"+agy.StatusDetail:"");}}
@@ -96,7 +96,7 @@ sealed class SettingsWindow:Window {
         AutomationProperties.SetAutomationId(show,"tray-percent");AutomationProperties.SetAutomationId(login,"login-start");
         body.Children.Add(Section("常用",new StackPanel{Margin=new Thickness(0,-4),Children={show,login}}));
         body.Children.Add(Section("外观",Appearance()));
-        body.Children.Add(CodexSection());body.Children.Add(AntigravitySection());body.Children.Add(PuritySection());
+        body.Children.Add(CodexSection());body.Children.Add(AntigravitySection());body.Children.Add(PuritySection());body.Children.Add(UpdateSection());
         body.Children.Add(Wide(Ui.Outlined(app,"退出 Looppix Meter","app-exit",app.Exit)));
         body.Children.Add(Ui.Wrapped(app,MeterVersion.Name+" Windows 测试版 · 非 OpenAI、Google 官方产品",10,Ui.Secondary(app.Dark)));
         if(!string.IsNullOrEmpty(typed))keyInput!.Text=typed;
