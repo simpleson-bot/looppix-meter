@@ -111,7 +111,9 @@ public sealed class MeterController: IAsyncDisposable {
         this.saveAction=saveAction;
         Prefs=initialPrefs??(preview?new():Preferences.Load());
         Updates=new UpdateService(Prefs,()=>Save(),(path,build,ct)=>OperatingSystem.IsWindows()
-            ?UpdateInstaller.Launch(path,build,ct):throw new PlatformNotSupportedException(),preview:preview||Program.VisualTesting);
+            ?UpdateInstaller.Launch(path,build,ct):throw new PlatformNotSupportedException(),preview:preview||Program.VisualTesting){
+                CheckInstall=()=>OperatingSystem.IsWindows()&&!preview&&!Program.VisualTesting?UpdateInstaller.InstallRestriction():null
+            };
         Service=codexService??(preview?new(Demo.Quota()):new(ct=>CodexLocator.FindAsync(Prefs.CodexPath,ct)));
         if(preview){
             Antigravity=simulated??new AntigravityService(demo:Demo.Antigravity());
@@ -208,7 +210,7 @@ public sealed class MeterController: IAsyncDisposable {
     public async Task OpenCodex(){if(Program.Preview)return;try{var path=await CodexLocator.FindAsync(Prefs.CodexPath);if(path is not null){var parent=Path.GetDirectoryName(path)!;for(int i=0;i<4&&parent.Length>3;i++){var app=Path.Combine(parent,"Codex.exe");var chat=Path.Combine(parent,"ChatGPT.exe");if(File.Exists(app)&&!string.Equals(app,path,StringComparison.OrdinalIgnoreCase)){System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(app){UseShellExecute=true});return;}if(File.Exists(chat)){System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(chat){UseShellExecute=true});return;}parent=Path.GetDirectoryName(parent)??"";}}}catch{}Ui.OpenUrl("https://learn.chatgpt.com/docs/app/windows");}
 }
 static class Demo {
-    internal static readonly string[] UpdateScenes=["disabled","idle","checking","current","available","downloading","preparing","installing","failed","check-failed","interrupted","restored","cancelled","long-notes"];
+    internal static readonly string[] UpdateScenes=["disabled","idle","checking","current","available","portable","downloading","preparing","installing","failed","check-failed","interrupted","restored","cancelled","long-notes"];
     static UpdateRelease Release(string notes="新增软件内更新\n网络纯净度检测更快\n修复几处显示问题"){
         var package=new UpdatePackage(new("https://github.com/example/setup.exe"),51_312_172,new('0',64));
         return new(1,"beta","1.0.0",MeterVersion.Build+1,DateTimeOffset.Now,notes,new("https://github.com/example/release"),package,package);
@@ -221,6 +223,7 @@ static class Demo {
             case "idle":u.Simulate(UpdateState.Idle);break;
             case "checking":u.Simulate(UpdateState.Checking,"正在检查更新…",checkedAt:at);break;
             case "current":u.Simulate(UpdateState.Current,"已是最新版本。",checkedAt:at);break;
+            case "portable":u.Simulate(UpdateState.Available,"可更新到 1.0.0",r,checkedAt:at,restriction:"此版本未登记安装，请到发布页下载安装包。");break;
             case "available":u.Simulate(UpdateState.Available,"可更新到 1.0.0",r,checkedAt:at);break;
             case "long-notes":u.Simulate(UpdateState.Available,"可更新到 1.0.0",Release(string.Join("\n",Enumerable.Range(1,30).Select(i=>$"第 {i} 项改动：这是一条比较长的模拟说明，用来检查换行和滚动"))),checkedAt:at);break;
             case "downloading":u.Simulate(UpdateState.Downloading,"正在下载安装包…",r,size*43/100,install:true,checkedAt:at);break;

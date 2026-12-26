@@ -45,7 +45,7 @@ sealed partial class SettingsWindow {
         updateNote!.Text="上次更新没有装好，已还原到现在的 "+MeterVersion.Name+"，可以照常使用。";updateNote.IsVisible=updates.PreviousInstallFailed&&(!on||!UpdateRunning&&!UpdateFailed);
         var view=!on?"":UpdateRunning?"run":UpdateFailed?"failed":updates.Release is null?"":updateLater?"later":"release";
         // Progress arrives often; the controls are only replaced when there is something else to show.
-        var key=(view,updates.Release,view is "run" or "failed"?updates.State+updates.Message:"");
+        var key=(view,updates.Release,view is "run" or "failed"?updates.State+updates.Message:updates.InstallRestriction??"");
         if(key!=updateShown){
             updateShown=key;
             var focused=FocusManager?.GetFocusedElement() as Control;var had=focused is not null&&updateDetail.IsVisualAncestorOf(focused);var ring=had&&((IPseudoClasses)focused!.Classes).Contains(":focus-visible");
@@ -79,8 +79,10 @@ sealed partial class SettingsWindow {
         var text=Ui.Wrapped(app,r.Notes.Trim(),11,Ui.Ink(app.Dark));AutomationProperties.SetAutomationId(text,"update-notes");
         // Long notes scroll on their own so the choices below stay close.
         var notes=new ScrollViewer{Content=text,MaxHeight=170,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,Focusable=true};AutomationProperties.SetName(notes,"更新说明");
-        return [Divider(),Heading("新版本 "+r.Version),Note("大小约 "+Megabytes(r.Package.Bytes)+" MB"),Ui.Text(app,"更新了什么",11,true),notes,
-            Ui.Accented(app,"更新并重新打开","update-install",()=>{_=updates.InstallAsync();ShowUpdates();}),
+        Control[] action=updates.InstallRestriction is {} reason
+            ?[Note(reason),Ui.Accented(app,"去网页下载 ↗","update-web",()=>Ui.OpenUrl(r.ReleasePageUrl.AbsoluteUri))]
+            :[Ui.Accented(app,"更新并重新打开","update-install",()=>{_=updates.InstallAsync();ShowUpdates();})];
+        return [Divider(),Heading("新版本 "+r.Version),Note("大小约 "+Megabytes(r.Package.Bytes)+" MB"),Ui.Text(app,"更新了什么",11,true),notes,..action,
             Pair(Ui.Outlined(app,"以后再说","update-later",()=>{updateLater=true;ShowUpdates();},"先收起，不会跳过这个版本"),Ui.Outlined(app,"跳过这个版本","update-skip",updates.Skip,"不再提醒这个版本，有更新的版本时再提醒"))];
     }
     Control[] Progress(){

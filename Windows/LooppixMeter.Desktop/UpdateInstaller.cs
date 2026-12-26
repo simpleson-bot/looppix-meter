@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -21,7 +24,21 @@ internal static class UpdateInstaller {
         if(key?.GetValue("UninstallString") is not string command||
            !command.Equals("\""+Path.Combine(root,"Uninstall.exe")+"\"",StringComparison.OrdinalIgnoreCase)||
            !File.Exists(Path.Combine(root,Index)))
-            throw new UpdateError("当前目录不是已登记的安装版本，请从发布页手动安装。");
+            throw new UpdateError("此版本未登记安装，请到发布页下载安装包。");
+    }
+
+    internal static string? InstallRestriction(){
+        try{
+            using var key=Registration();
+            ValidateInstall(key,AppContext.BaseDirectory);
+            using var index=File.OpenHandle(Path.Combine(AppContext.BaseDirectory,Index));
+            const uint supportsTransactions=0x00200000;
+            if(!GetVolumeInformationByHandleW(index,0,0,0,0,out var flags,0,0)||(flags&supportsTransactions)==0)
+                return "安装盘不支持安全替换文件，请到发布页下载安装包。";
+            using var probe=Begin();
+            return null;
+        }catch(UpdateError e){return e.Message;}
+        catch{return "无法确认安装目录或文件事务支持，请到发布页下载安装包。";}
     }
 
     // Parent keeps the verified EXE open. Closing either event before commit
@@ -32,19 +49,30 @@ internal static class UpdateInstaller {
         string id=Guid.NewGuid().ToString("N");
         using var ready=new EventWaitHandle(false,EventResetMode.ManualReset,id);
         using var commit=new EventWaitHandle(false,EventResetMode.ManualReset,id+"-commit");
+        using var abort=new EventWaitHandle(false,EventResetMode.ManualReset,id+"-abort");
+        token.ThrowIfCancellationRequested();
         var start=new ProcessStartInfo(path,"/S"){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(path)!};
         start.Environment[Session]=$"{id} {Environment.ProcessId} {build}";
         using var installer=Process.Start(start)??throw new UpdateError("安装程序未能启动。");
-        while(!ready.WaitOne(0)){
-            if(installer.HasExited)throw new UpdateError(installer.ExitCode switch {
-                12=>"安装目录中有同名文件或链接，请检查后重试。",
-                13=>"安装所需磁盘空间不足。",
-                _=>"准备安装失败，请检查磁盘空间、目录权限和安装包版本。"
-            });
-            await Task.Delay(100,token);
+        // This method is the only writer of either outcome. After commit there
+        // are no further cancellation points and the parent must finish exiting.
+        try{
+            while(!ready.WaitOne(0)){
+                if(installer.HasExited)throw new UpdateError(installer.ExitCode switch {
+                    12=>"安装目录中有同名文件或链接，请检查后重试。",
+                    13=>"安装所需磁盘空间不足。",
+                    _=>"准备安装失败，请检查磁盘空间、目录权限和安装包版本。"
+                });
+                await Task.Delay(50,token);
+            }
+            token.ThrowIfCancellationRequested();
+            commit.Set();
+        }catch{
+            abort.Set();
+            // Do not return a retryable state while the old helper owns the gate.
+            await installer.WaitForExitAsync();
+            throw;
         }
-        token.ThrowIfCancellationRequested();
-        commit.Set();
     }
 
     // Executed only from the NSIS private directory. Never accept a destination
@@ -56,6 +84,7 @@ internal static class UpdateInstaller {
             if(parts.Length!=3||!Guid.TryParseExact(parts[0],"N",out _)||int.Parse(parts[2])!=MeterVersion.Build)return 10;
             using var ready=EventWaitHandle.OpenExisting(parts[0]);
             using var commit=EventWaitHandle.OpenExisting(parts[0]+"-commit");
+            using var abort=EventWaitHandle.OpenExisting(parts[0]+"-abort");
             using var parent=Process.GetProcessById(int.Parse(parts[1]));
             string exe=parent.MainModule!.FileName,root=Path.GetDirectoryName(exe)!;
             if(!Path.GetFileName(exe).Equals(Program.ProductId+".exe",StringComparison.OrdinalIgnoreCase)||
@@ -65,10 +94,18 @@ internal static class UpdateInstaller {
             using var gate=new Mutex(true,Gate,out var first);
             if(!first)return 10;
             using var files=new Replacement(root);
-            files.Prepare();
+            void CheckAbort(){
+                if(abort.WaitOne(0)||parent.HasExited)throw new OperationCanceledException();
+            }
+            files.Prepare(CheckAbort);
             var oldVersion=registration!.GetValue("DisplayVersion") as string;
             ready.Set();
-            if(!commit.WaitOne(15000)||!parent.WaitForExit(15000))return 11;
+            var timeout=Stopwatch.StartNew();
+            while(!commit.WaitOne(25)){
+                if(abort.WaitOne(0)||timeout.ElapsedMilliseconds>=15000)return 11;
+                if(parent.HasExited&&!commit.WaitOne(0))return 11;
+            }
+            if(!parent.WaitForExit(15000))return 11;
             bool changed=false;
             try{
                 files.Install();
@@ -83,7 +120,8 @@ internal static class UpdateInstaller {
                 Start(exe,"--update-failed");
                 return 14;
             }
-        }catch(InvalidDataException){return 12;}
+        }catch(OperationCanceledException){return 11;}
+        catch(InvalidDataException){return 12;}
         catch(IOException e)when((e.HResult&65535) is 112 or 39){return 13;}
         catch{return 10;}
     }
@@ -109,15 +147,44 @@ internal static class UpdateInstaller {
         throw new TimeoutException();
     }
 
-    // All copies and hashes finish on the destination volume before exit.
-    // Commit/undo are same-volume renames. Never recursively remove the installation.
+    // One transaction for the whole switch, including deletions. A crash
+    // closes the last handle, so the OS undoes even the rename of the EXE.
+    // Never fall back to a sequence of non-transactional moves.
+    [DllImport("kernel32.dll",ExactSpelling=true)]
+    static extern bool GetVolumeInformationByHandleW(SafeFileHandle file,nint name,uint size,nint serial,nint max,out uint flags,nint fs,uint length);
+    [DllImport("KtmW32.dll",SetLastError=true)]
+    static extern SafeFileHandle CreateTransaction(nint attributes,nint uow,uint options,uint isolation,uint flags,uint timeout,nint description);
+    [DllImport("KtmW32.dll",SetLastError=true)]
+    static extern bool CommitTransaction(SafeFileHandle transaction);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true,ExactSpelling=true)]
+    static extern bool MoveFileTransactedW(string from,string to,nint progress,nint data,uint flags,SafeFileHandle transaction);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true,ExactSpelling=true)]
+    static extern SafeFileHandle CreateFileTransactedW(string path,uint access,uint share,nint security,uint disposition,uint flags,
+        nint template,SafeFileHandle transaction,nint miniVersion,nint extended);
+    static SafeFileHandle Begin(){
+        var tx=CreateTransaction(0,0,0,0,0,0,0);
+        if(tx.IsInvalid)throw new Win32Exception();
+        return tx;
+    }
+    static void Move(SafeFileHandle tx,string from,string to){
+        if(!MoveFileTransactedW(from,to,0,0,0,tx))throw new Win32Exception();
+    }
+    static string Hash(SafeFileHandle tx,string path){
+        using var handle=CreateFileTransactedW(path,0x80000000,1,0,3,0,0,tx,0,0);
+        if(handle.IsInvalid)throw new Win32Exception();
+        using var stream=new FileStream(handle,FileAccess.Read);
+        return Convert.ToHexString(SHA256.HashData(stream));
+    }
+
     sealed class Replacement(string root):IDisposable {
         readonly string work=Path.Combine(root,".meter-"+Guid.NewGuid().ToString("N"));
-        readonly List<(string Target,string New,string Backup,bool Owned)> entries=[];
+        record Entry(string Target,string Temp,bool Owned,bool Remove,string Hash);
+        readonly List<Entry> entries=[];
         readonly Stack<(string From,string To)> undo=new();
-        bool keep;
-        static Dictionary<string,string> Read(string dir)=>JsonSerializer.Deserialize<Dictionary<string,string>>(
-            File.ReadAllBytes(Path.Combine(dir,Index)))??throw new InvalidDataException();
+        bool committed;
+        static Dictionary<string,string> Read(string dir)=>new(
+            JsonSerializer.Deserialize<Dictionary<string,string>>(File.ReadAllBytes(Path.Combine(dir,Index)))??throw new InvalidDataException(),
+            StringComparer.OrdinalIgnoreCase);
         string Target(string relative){
             if(relative.Contains('\\')||relative.Contains(':')||relative.Split('/').Any(p=>p is "" or "." or ".."))
                 throw new InvalidDataException();
@@ -129,52 +196,101 @@ internal static class UpdateInstaller {
             }
             return path;
         }
-        internal void Prepare(){
+        static int Order(string name){
+            if(name.Equals(Index,StringComparison.OrdinalIgnoreCase))return 3;
+            if(name.Equals(Program.ProductId+".exe",StringComparison.OrdinalIgnoreCase))return 2;
+            if(name.Equals(Program.ProductId+".Core.dll",StringComparison.OrdinalIgnoreCase))return 1;
+            return 0;
+        }
+        string Temp()=>Path.Combine(work,entries.Count+".new");
+        internal void Prepare(Action checkAbort){
+            checkAbort();
             var prior=Read(root);
             var next=Read(AppContext.BaseDirectory);
             if(!next.ContainsKey(Program.ProductId+".exe"))throw new InvalidDataException();
             Directory.CreateDirectory(work);
-            foreach(var name in next.Keys.Append(Index).Append("Uninstall.exe")){
+            foreach(var (name,hash) in prior){
+                if(!next.ContainsKey(name))entries.Add(new(Target(name),Temp(),true,true,hash));
+            }
+            foreach(var name in next.Keys.Append(Index).Append("Uninstall.exe").OrderBy(Order)){
+                checkAbort();
                 var target=Target(name);
                 bool owned=prior.ContainsKey(name)||name is Index or "Uninstall.exe";
                 if(!owned&&File.Exists(target))throw new InvalidDataException();
-                string temp=Path.Combine(work,entries.Count+".new");
-                entries.Add((target,temp,temp+".bak",owned));
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Copy(Path.Combine(AppContext.BaseDirectory,name),temp);
-                if(next.TryGetValue(name,out var expected)){
-                    using var stream=File.OpenRead(temp);
-                    if(!Convert.ToHexString(SHA256.HashData(stream)).Equals(expected,StringComparison.OrdinalIgnoreCase))
-                        throw new IOException();
+                string temp=Temp();
+                using var source=File.OpenRead(Path.Combine(AppContext.BaseDirectory,name));
+                using var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write);
+                using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                var buffer=new byte[65536];
+                int n;
+                while((n=source.Read(buffer))>0){
+                    checkAbort();
+                    hash.AppendData(buffer,0,n);
+                    output.Write(buffer,0,n);
                 }
+                output.Flush(true);
+                var digest=Convert.ToHexString(hash.GetHashAndReset());
+                if(next.TryGetValue(name,out var expected)&&!digest.Equals(expected,StringComparison.OrdinalIgnoreCase))
+                    throw new IOException();
+                entries.Add(new(target,temp,owned,false,digest));
             }
+            checkAbort();
         }
         internal void Install(){
-            foreach(var (target,temp,backup,owned) in entries){
-                Target(Path.GetRelativePath(root,target).Replace('\\','/'));
+            using var tx=Begin();
+            foreach(var entry in entries){
+                string target=Target(Path.GetRelativePath(root,entry.Target).Replace('\\','/'));
                 if(File.Exists(target)){
-                    if(!owned)throw new InvalidDataException();
-                    File.Move(target,backup);
+                    if(!entry.Owned)throw new InvalidDataException();
+                    if(entry.Remove&&!Hash(tx,target).Equals(entry.Hash,StringComparison.OrdinalIgnoreCase))continue;
+                    string backup=entry.Temp+".bak";
+                    Move(tx,target,backup);
                     undo.Push((backup,target));
                 }
-                File.Move(temp,target);
-                undo.Push((target,temp));
+                if(entry.Remove)continue;
+                Move(tx,entry.Temp,target);
+                undo.Push((target,entry.Temp));
+                if(Hash(tx,target)!=entry.Hash)throw new InvalidDataException();
             }
+            if(!CommitTransaction(tx))throw new Win32Exception();
+            committed=true;
         }
-        internal void Complete()=>undo.Clear();
-        internal void Rollback(){
-            while(undo.TryPop(out var step)){
-                for(int attempt=0;;attempt++){
-                    try{File.Move(step.From,step.To);break;}
-                    catch when(attempt<9){Thread.Sleep(100);}
-                    catch{keep=true;break;}
+        internal void Complete(){
+            committed=false;
+            // Only after a confirmed start. Unknown names, subdirectories
+            // and links are never followed or removed.
+            try{
+                foreach(string dir in Directory.EnumerateDirectories(root,".meter-*")){
+                    if(Guid.TryParseExact(Path.GetFileName(dir)[7..],"N",out _))Clean(dir);
                 }
+            }catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+        internal void Rollback(){
+            if(!committed)return;
+            for(int attempt=0;;attempt++){
+                try{
+                    using var tx=Begin();
+                    foreach(var step in undo)Move(tx,step.From,step.To);
+                    if(!CommitTransaction(tx))throw new Win32Exception();
+                    committed=false;
+                    return;
+                }catch when(attempt<9){Thread.Sleep(100);}
             }
         }
-        public void Dispose(){
-            if(keep||undo.Count>0)return;
-            foreach(var entry in entries)try{File.Delete(entry.New);File.Delete(entry.Backup);}catch{}
-            try{Directory.Delete(work);}catch{}
+        static void Clean(string dir){
+            try{
+                if(File.GetAttributes(dir).HasFlag(FileAttributes.ReparsePoint))return;
+                foreach(var file in Directory.EnumerateFiles(dir)){
+                    string name=Path.GetFileName(file);
+                    int dot=name.IndexOf('.');
+                    if(dot<=0||name[dot..] is not (".new" or ".new.bak")||
+                       !name[..dot].All(char.IsAsciiDigit)||File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint))continue;
+                    File.Delete(file);
+                }
+                Directory.Delete(dir);
+            }catch(IOException){}catch(UnauthorizedAccessException){}
         }
+        public void Dispose(){if(!committed)Clean(work);}
     }
 }

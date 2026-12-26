@@ -20,6 +20,21 @@ def inventory(folder):
              for p in sorted(folder.rglob('*')) if p.is_file() and p!=index}
     index.write_text(json.dumps(entries,indent=2),encoding='utf-8')
 
+def extraction_script(folder,output):
+    # Check cancellation between files instead of one uninterrupted File /r.
+    lines=[]
+    parent=None
+    for file in sorted(p for p in folder.rglob('*') if p.is_file()):
+        relative=str(file.relative_to(folder)).replace('/','\\').replace('$','$$')
+        if parent!=file.parent:
+            parent=file.parent
+            path=relative.rpartition('\\')[0]
+            lines.append('SetOutPath "$INSTDIR'+('\\'+path if path else '')+'"')
+        lines.extend(['!insertmacro UpdateCheckpoint', 'File "${PAYLOAD}\\'+relative+'"'])
+    lines.append('SetOutPath "$INSTDIR"')
+    output.write_text('\n'.join(lines)+'\n',encoding='utf-8-sig')
+    return str(output)
+
 def package(arch):
     folder=ROOT/f'.build/windows-publish/win-{arch}'
     assert (folder/'LooppixMeter.exe').is_file()
@@ -38,7 +53,8 @@ def package(arch):
     with zipfile.ZipFile(ROOT/f'dist/Looppix-Meter-{VERSION}-beta-windows-{arch}-portable.zip','w',zipfile.ZIP_DEFLATED) as z:
         for p in files:z.write(p,'Looppix Meter/'+str(p.relative_to(folder)))
     prefix='/' if os.name=='nt' else '-'
-    result=subprocess.run([*NSIS,prefix+'V2',prefix+'WX',prefix+f'DARCH={arch}',prefix+f'DPAYLOAD={folder}',str(ROOT/'Windows/Scripts/installer.nsi')],cwd=ROOT,capture_output=True,encoding='utf-8')
+    extract=extraction_script(folder,ROOT/f'.build/extract-{arch}.nsh')
+    result=subprocess.run([*NSIS,prefix+f'DEXTRACT={extract}',prefix+'V2',prefix+'WX',prefix+f'DARCH={arch}',prefix+f'DPAYLOAD={folder}',str(ROOT/'Windows/Scripts/installer.nsi')],cwd=ROOT,capture_output=True,encoding='utf-8')
     (ROOT/f'Windows/Docs/installer-{arch}.log').write_text(result.stdout+result.stderr,encoding='utf-8')
     result.check_returncode()
     return arch

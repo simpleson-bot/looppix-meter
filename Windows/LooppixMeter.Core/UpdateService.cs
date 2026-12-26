@@ -26,6 +26,8 @@ public sealed class UpdateService:IAsyncDisposable {
     public bool LastWasInstall {get;private set;}
     /// <summary>Cancelled by a lost network or sleep, not by the user.</summary>
     public bool Interrupted {get;private set;}
+    internal Func<string?>? CheckInstall {get;init;}
+    public string? InstallRestriction {get;private set;}
     public bool Enabled=>client.Enabled||demo;
     public bool AutoCheck=>prefs.AutoCheckUpdates;
     public bool ShouldNotify=>Release is {} r&&r.Build!=prefs.SkippedUpdateBuild;
@@ -70,8 +72,9 @@ public sealed class UpdateService:IAsyncDisposable {
         }catch(IOException){}catch(UnauthorizedAccessException){}
     }
     // Previews only: shows a state without network, files or an installer. A service with real keys refuses it.
-    internal void Simulate(UpdateState? state,string message="",UpdateRelease? release=null,long bytes=0,bool install=false,bool interrupted=false,bool previousFailure=false,DateTimeOffset? checkedAt=null){
+    internal void Simulate(UpdateState? state,string message="",UpdateRelease? release=null,long bytes=0,bool install=false,bool interrupted=false,bool previousFailure=false,DateTimeOffset? checkedAt=null,string? restriction=null){
         if(client.Enabled)throw new InvalidOperationException();
+        InstallRestriction=restriction;
         demo=state is not null;Release=release;DownloadedBytes=bytes;LastWasInstall=install;Interrupted=interrupted;PreviousInstallFailed=previousFailure;LastChecked=checkedAt;
         Set(state??UpdateState.Disabled,message);
     }
@@ -104,7 +107,7 @@ public sealed class UpdateService:IAsyncDisposable {
         if(!client.Enabled){Set(UpdateState.Disabled,"更新功能尚未启用。");return Task.CompletedTask;}
         return running=Run(auto,null);
     }
-    public Task InstallAsync()=>Busy||disposed||Release is null?Task.CompletedTask:demo?SimulateRun(true):running=Run(false,Release);
+    public Task InstallAsync()=>Busy||disposed||Release is null||InstallRestriction!=null?Task.CompletedTask:demo?SimulateRun(true):running=Run(false,Release);
     async Task Run(bool auto,UpdateRelease? install){
         if(!auto){LastWasInstall=install!=null;Interrupted=false;}
         if(!online||sleeping){if(!auto)Set(UpdateState.Failed,"网络不可用，请稍后重试。");return;}
@@ -124,10 +127,13 @@ public sealed class UpdateService:IAsyncDisposable {
                 token.ThrowIfCancellationRequested();
                 LastChecked=DateTimeOffset.Now;
                 Release=auto&&release?.Build==prefs.SkippedUpdateBuild?null:release;
+                InstallRestriction=Release is null?null:CheckInstall?.Invoke();
                 if(Release!=null)Set(UpdateState.Available,"可更新到 "+Release.Version);
                 else if(auto)Set(UpdateState.Idle,"");
                 else Set(UpdateState.Current,"已是最新版本。");
             }else{
+                InstallRestriction=CheckInstall?.Invoke();
+                if(InstallRestriction!=null){Set(UpdateState.Available,"可更新到 "+install.Version);return;}
                 DownloadedBytes=0;
                 Set(UpdateState.Downloading,"正在下载安装包…");
                 Directory.CreateDirectory(directory);

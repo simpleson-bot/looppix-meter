@@ -521,6 +521,8 @@ void Updates(){
  Demo.Update(u,"checking");Jobs();Check(Said(s,"update-status")=="正在检查更新…","checking");
  Demo.Update(u,"current");Jobs();Check(Said(s,"update-status")=="已是最新版本 · 上次检查：今天 10:20"&&Lacks(s,actions),"up to date with time");
  Check(SettingsWindow.When(DateTime.Today.AddDays(-1).AddHours(9))=="昨天 09:00"&&SettingsWindow.When(new DateTime(2020,3,5,8,1,0))=="3月5日 08:01","older check times");
+ Demo.Update(u,"portable");Jobs();
+ Check(Texts(s).Contains("此版本未登记安装，请到发布页下载安装包。")&&Has(s,"update-web","update-skip")&&Lacks(s,"update-install","update-retry"),"portable release only offers web download");
  Demo.Update(u,"available");Jobs();
  Check(Said(s,"update-title")=="新版本 1.0.0"&&Texts(s).Contains("大小约 49 MB")&&Said(s,"update-notes")=="新增软件内更新\n网络纯净度检测更快\n修复几处显示问题"&&Has(s,"update-install","update-later","update-skip")&&Lacks(s,"update-cancel","update-retry","update-show"),"new version details");
  Check(Tray().SequenceEqual(["打开面板","用量分析…","设置…","有新版本 1.0.0","-","退出"]),"tray offers the new version");

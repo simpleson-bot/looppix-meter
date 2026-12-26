@@ -99,6 +99,43 @@ static class UpdateChecks {
             check(requests==2&&unpublished.State==UpdateState.Failed&&!unpublished.ShouldNotify&&
                 unpublished.Message=="暂时找不到更新信息，请稍后再试。","manual 404 explains the missing update");
         }
+        int downloads=0;
+        var portableHandler=new FakeHandler((req,_)=>{
+            if(req.RequestUri!=UpdateManifest.Sources[0])downloads++;
+            return Task.FromResult(Ok(manifest));
+        });
+        string? restriction="未登记";
+        await using(var portable=new UpdateService(prefs,()=>{},Launch,new UpdateClient(portableHandler,keys),dir){CheckInstall=()=>restriction}){
+            await portable.CheckAsync();
+            await portable.InstallAsync();
+            check(portable.ShouldNotify&&portable.InstallRestriction!=null&&downloads==0&&launches==0,"portable update never downloads");
+            restriction=null;await portable.CheckAsync();restriction="登记已变更";
+            await portable.InstallAsync();
+            check(portable.InstallRestriction==restriction&&downloads==0&&launches==0,"recheck registration before download");
+        }
+        foreach(string stop in new[]{"cancel","offline","sleep","exit"}){
+            var preparing=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task Hold(string path,int build,CancellationToken token){
+                preparing.SetResult();
+                return Task.Delay(Timeout.Infinite,token);
+            }
+            var handler=new FakeHandler((req,_)=>Task.FromResult(Ok(req.RequestUri==UpdateManifest.Sources[0]?manifest:content)));
+            await using var pending=new UpdateService(prefs,()=>{},Hold,new UpdateClient(handler,keys),dir);
+            bool requestedExit=false;
+            pending.ExitRequested+=()=>requestedExit=true;
+            await pending.CheckAsync();
+            var attempt=pending.InstallAsync();
+            await preparing.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            switch(stop){
+                case "offline":pending.Network(false);break;
+                case "sleep":pending.Sleep(true);break;
+                case "exit":await pending.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));break;
+                default:pending.Cancel();break;
+            }
+            await attempt.WaitAsync(TimeSpan.FromSeconds(3));
+            check(!requestedExit&&pending.State==UpdateState.Cancelled&&!Directory.EnumerateFiles(dir).Any(),
+                "stop during installer preparation: "+stop);
+        }
         await using var service=new UpdateService(prefs,()=>saves++,Launch,new UpdateClient(new FakeHandler(Server),keys),dir);
         service.SetAutoCheck(false);await service.CheckAsync(true);check(calls==0,"disable automatic checks");
         service.SetAutoCheck(true);service.Network(false);await service.CheckAsync();

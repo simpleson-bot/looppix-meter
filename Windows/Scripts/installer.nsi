@@ -79,16 +79,31 @@ Function .onInit
   ${EndIf}
 !endif
 FunctionEnd
+!macro UpdateCheckpoint
+  ${If} $R5 != ""
+    IfErrors stageFailed
+    ; Reopen on each check. If the parent died, its event is gone too.
+    System::Call 'kernel32::OpenEventW(i 0x100000, i 0, w "$R5-abort") p.r2'
+    StrCmp $2 0 stageFailed
+    System::Call 'kernel32::WaitForSingleObject(p r2, i 0) i.r3'
+    System::Call 'kernel32::CloseHandle(p r2)'
+    StrCmp $3 258 +2
+    Goto stageFailed
+  ${EndIf}
+!macroend
 Section "Looppix Meter"
+  StrCpy $R5 ""
   ; An in-app update only extracts to NSIS's private temporary directory.
   ; The staged process prepares and validates files before requesting exit.
   ${If} ${Silent}
     ReadEnvStr $0 "METER_UPDATE_SESSION"
     ${If} $0 != ""
+      StrCpy $R5 $0 32
       ClearErrors
       InitPluginsDir
       IfErrors stageFailed
-      SetOutPath "$PLUGINSDIR\app"
+      StrCpy $INSTDIR "$PLUGINSDIR\app"
+      SetOutPath "$INSTDIR"
       IfErrors stageFailed
       Goto extract
     ${EndIf}
@@ -115,7 +130,11 @@ extract:
     Abort
   ${EndIf}
 !else
+!ifdef EXTRACT
+  !include "${EXTRACT}"
+!else
   File /r "${PAYLOAD}\*.*"
+!endif
 !endif
   File /oname=使用说明.md "..\README.md"
   File /oname=隐私说明.md "..\Docs\隐私说明.md"
@@ -127,9 +146,11 @@ extract:
       IfErrors stageFailed
       ExecWait '"$PLUGINSDIR\app\LooppixMeter.exe" --apply-update' $0
       IfErrors stageFailed
+      SetOutPath "$TEMP"
       SetErrorLevel $0
       Quit
 stageFailed:
+      SetOutPath "$TEMP"
       SetErrorLevel 10
       Quit
     ${EndIf}
