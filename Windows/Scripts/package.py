@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Package already-published Windows payloads; never requires a Windows VM."""
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+import hashlib,json,os,shutil,struct,subprocess,zipfile
+ROOT=Path(__file__).resolve().parents[2]
+# Windows NSIS defaults to the local ANSI code page. Unix NSIS uses UTF-8.
+NSIS=['makensis','/INPUTCHARSET','UTF8','/OUTPUTCHARSET','UTF8'] if os.name=='nt' else ['makensis']
+
+def package(arch):
+    folder=ROOT/f'.build/windows-publish/win-{arch}'
+    assert (folder/'LooppixMeter.exe').is_file()
+    shutil.copy2(ROOT/'Windows/README.md',folder/'使用说明.md')
+    shutil.copy2(ROOT/'Windows/Docs/隐私说明.md',folder/'隐私说明.md')
+    shutil.copytree(ROOT/'Windows/Assets/Notices',folder/'Notices',dirs_exist_ok=True)
+    files=sorted(p for p in folder.rglob('*') if p.is_file())
+    lines=['; Generated from the exact payload. Do not remove unrelated user files.']
+    for p in files:
+        rel=str(p.relative_to(folder)).replace('/','\\').replace('$','$$')
+        lines.append('Delete "$INSTDIR\\'+rel+'"')
+    for p in sorted((p for p in folder.rglob('*') if p.is_dir()),key=lambda p:len(p.parts),reverse=True):
+        lines.append('RMDir "$INSTDIR\\'+str(p.relative_to(folder)).replace('/','\\')+'"')
+    (ROOT/f'Windows/Scripts/uninstall-files-{arch}.nsh').write_text('\n'.join(lines)+'\n',encoding='utf-8')
+    with zipfile.ZipFile(ROOT/f'dist/Looppix-Meter-0.9.5-beta-windows-{arch}-portable.zip','w',zipfile.ZIP_DEFLATED) as z:
+        for p in files:z.write(p,'Looppix Meter/'+str(p.relative_to(folder)))
+    prefix='/' if os.name=='nt' else '-'
+    result=subprocess.run([*NSIS,prefix+'V2',prefix+'WX',prefix+f'DARCH={arch}',prefix+f'DPAYLOAD={folder}',str(ROOT/'Windows/Scripts/installer.nsi')],cwd=ROOT,capture_output=True,encoding='utf-8')
+    (ROOT/f'Windows/Docs/installer-{arch}.log').write_text(result.stdout+result.stderr,encoding='utf-8')
+    result.check_returncode()
+    return arch
+
+def package_universal():
+    """One native-architecture branch per install; keep old released packages intact."""
+    stages={}
+    shipped_files=set()
+    shipped_dirs=set()
+    for arch,machine in [('x64',0x8664),('arm64',0xaa64)]:
+        source=ROOT/f'.build/windows-publish/win-{arch}'
+        folder=ROOT/f'.build/windows-universal-publish/win-{arch}'
+        for name in ['LooppixMeter.exe','coreclr.dll','clrjit.dll','e_sqlite3.dll','libSkiaSharp.dll','libHarfBuzzSharp.dll']:
+            data=(source/name).read_bytes()
+            offset=struct.unpack_from('<I',data,0x3c)[0]
+            assert data[:2]==b'MZ' and data[offset:offset+4]==b'PE\0\0'
+            assert struct.unpack_from('<H',data,offset+4)[0]==machine,(arch,name)
+        if folder.exists():shutil.rmtree(folder)
+        shutil.copytree(source,folder)
+        shutil.copy2(ROOT/'Windows/README.md',folder/'使用说明.md')
+        shutil.copy2(ROOT/'Windows/Docs/隐私说明.md',folder/'隐私说明.md')
+        shutil.copytree(ROOT/'Windows/Assets/Notices',folder/'Notices',dirs_exist_ok=True)
+        stages[arch]=folder
+        shipped_files.update(p.relative_to(folder) for p in folder.rglob('*') if p.is_file())
+        shipped_dirs.update(p.relative_to(folder) for p in folder.rglob('*') if p.is_dir())
+    lines=['; Union of both published manifests; remove only product-owned files.']
+    for rel in sorted(shipped_files):
+        lines.append('Delete "$INSTDIR\\'+str(rel).replace('/','\\').replace('$','$$')+'"')
+    for rel in sorted(shipped_dirs,key=lambda p:(len(p.parts),str(p)),reverse=True):
+        lines.append('RMDir "$INSTDIR\\'+str(rel).replace('/','\\').replace('$','$$')+'"')
+    (ROOT/'Windows/Scripts/uninstall-files-universal.nsh').write_text('\n'.join(lines)+'\n',encoding='utf-8')
+    prefix='/' if os.name=='nt' else '-'
+    command=[*NSIS,prefix+'V2',prefix+'WX',prefix+'DARCH=universal',prefix+f'DPAYLOAD_X64={stages["x64"]}',prefix+f'DPAYLOAD_ARM64={stages["arm64"]}',str(ROOT/'Windows/Scripts/installer.nsi')]
+    result=subprocess.run(command,cwd=ROOT,capture_output=True,encoding='utf-8')
+    (ROOT/'Windows/Docs/installer-universal.log').write_text(result.stdout+result.stderr,encoding='utf-8')
+    result.check_returncode()
+    return 'universal'
+
+def source_and_hashes(universal=True):
+    source_name='Looppix-Meter-0.9.5-windows-universal-source.zip' if universal else 'Looppix-Meter-0.9.5-windows-source.zip'
+    with zipfile.ZipFile(ROOT/'dist'/source_name,'w',zipfile.ZIP_DEFLATED) as z:
+        for p in sorted((ROOT/'Windows').rglob('*')):
+            rel=p.relative_to(ROOT)
+            if p.is_file() and p.name!='package-check.json' and not any(x in {'bin','obj','.DS_Store','__pycache__'} for x in rel.parts):z.write(p,rel)
+        for p in [ROOT/'Assets/looppix-mark.svg',ROOT/'Assets/mark-paths.json',ROOT/'Tests/MeterCoreTests/Fixtures/quota-cases.json']:z.write(p,p.relative_to(ROOT))
+    files=sorted(p for p in (ROOT/'dist').glob('Looppix-Meter-0.9.5-*') if 'windows' in p.name)
+    result={p.name:{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in files}
+    (ROOT/'dist/WINDOWS-SHA256SUMS.txt').write_text('\n'.join(v['sha256']+'  '+name for name,v in result.items())+'\n',encoding='utf-8')
+    (ROOT/'Windows/Docs/package-check.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
+    return result
+
+if __name__=='__main__':
+    import sys
+    (ROOT/'dist').mkdir(exist_ok=True)
+    universal='--single-arch' not in sys.argv
+    if '--source-only' not in sys.argv:
+        if universal:
+            print('Packaged:',package_universal())
+        else:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                print('Packaged:',list(pool.map(package,['x64','arm64'])))
+    print(json.dumps(source_and_hashes(universal),indent=2))

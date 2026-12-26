@@ -1,0 +1,79 @@
+import Foundation
+
+/// A bounded, locally processed excerpt of the user's instruction. No model call; titles use conservative local phrase rules.
+public struct TaskInstruction: Codable, Equatable {
+    public let text: String
+    public let truncated: Bool
+    public static let characterLimit = 1200
+    public init?(_ raw: String) {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let range = value.range(of: "## My request:", options: .backwards) { value = String(value[range.upperBound...]) }
+        else if let range = value.range(of: "## 我的请求：", options: .backwards) { value = String(value[range.upperBound...]) }
+        for tag in ["in-app-browser-context", "external_codex_apps_open_page", "environment_context"] {
+            value = value.replacingOccurrences(of: "(?s)<" + tag + "\\b[^>]*>.*?</" + tag + ">", with: "", options: .regularExpression)
+        }
+        value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, !value.hasPrefix("# AGENTS.md"), !value.hasPrefix("<INSTRUCTIONS>"), !value.hasPrefix("<permissions instructions>"), !value.hasPrefix("<system_reminder>"), !value.hasPrefix("<turn_aborted>") else { return nil }
+        if value.hasPrefix("<send_user_message_question_reply>") {
+            let json = value.replacingOccurrences(of: "<send_user_message_question_reply>", with: "").replacingOccurrences(of: "</send_user_message_question_reply>", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let data = json.data(using: .utf8), let replies = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return nil }
+            let answers = replies.compactMap { $0["answer"] as? String }.filter { !$0.isEmpty }
+            guard !answers.isEmpty else { return nil }
+            if let question = replies.compactMap({ $0["question"] as? String }).first, !question.isEmpty {
+                value = "确认：" + question + "\n答复：" + answers.joined(separator: "；")
+            } else { value = "补充确认：" + answers.joined(separator: "；") }
+        }
+        // Redact common credential-shaped strings and links before retaining any excerpt.
+        for pattern in ["(?i)\\bsk-[a-z0-9_-]{8,}\\b", "(?i)Bearer\\s+[^\\s,;]+", "(?i)(?:api[_ -]?key|password|密码|cookie|access[_ -]?token|refresh[_ -]?token|token)\\s*[:=：]\\s*[\\\"']?[^\\s\\\"',;，；]+", "https?://[^\\s<>]+"] {
+            value = value.replacingOccurrences(of: pattern, with: "[已隐藏]", options: .regularExpression)
+        }
+        self.truncated = value.count > Self.characterLimit
+        self.text = String(value.prefix(Self.characterLimit))
+    }
+    private init(text: String, truncated: Bool) { self.text = text; self.truncated = truncated }
+    public func merging(_ other: TaskInstruction) -> TaskInstruction {
+        if text.contains(other.text) { return self }
+        let joined = text + "\n补充：" + other.text
+        return TaskInstruction(text: String(joined.prefix(Self.characterLimit)), truncated: truncated || other.truncated || joined.count > Self.characterLimit)
+    }
+    public var title: String {
+        var source = text.replacingOccurrences(of: "(?m)^\\s*\\[@?[^\\]]+\\]\\(plugin://[^)]+\\)\\s*$", with: "", options: .regularExpression)
+        source = source.replacingOccurrences(of: "\\[@?([^\\]]+)\\]\\([^)]+\\)", with: "$1", options: .regularExpression)
+        let lines = source.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let ignored = ["PLEASE IMPLEMENT THIS PLAN:", "My request:", "我的请求："]
+        var line = lines.first { !$0.isEmpty && !ignored.contains($0) && !$0.hasPrefix("# Files mentioned") } ?? text
+        line = line.replacingOccurrences(of: "^[#>*\\-\\s]+", with: "", options: .regularExpression)
+        for _ in 0..<5 {
+            let cleaned = line.replacingOccurrences(of: "^(?:那你再|然后|另外|还有|现在|那|你再|请你|麻烦你|能帮我|我还想|我想要|我想|我希望|能不能|可不可以|能否|帮我|请)[，,：: ]*", with: "", options: .regularExpression)
+            if cleaned == line || cleaned.isEmpty { break }; line = cleaned
+        }
+        line = line.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard line.rangeOfCharacter(from: .alphanumerics) != nil else { return "" }
+        if text.hasPrefix("PLEASE IMPLEMENT THIS PLAN:"), let name = line.components(separatedBy: CharacterSet(charactersIn: "：:")).first { line = "实现 " + name }
+        // Keep the primary request separate from later steering. The original excerpt
+        // remains available in the detail view; the title is only a navigation label.
+        let primary = line.components(separatedBy: "补充：")[0]
+        let clause = primary.components(separatedBy: CharacterSet(charactersIn: "，。！？；,;!?"))[0]
+        var short = clause.isEmpty ? primary : clause
+        // Never turn a prohibition into a positive action.
+        if !short.contains("不要") && !short.replacingOccurrences(of: "能不能", with: "").contains("不能") && !short.hasPrefix("别") && !short.hasPrefix("先别") {
+            if short.contains("磨砂") && (short.contains("调整") || short.contains("调节") || short.contains("再透明") || short.contains("透明一点") || short.contains("淡一点")) && !short.contains("滑块") {
+                short = "调整磨砂透明度"
+            } else if short.contains("透明度滑块") && (short.contains("加") || short.contains("添加")) {
+                short = "添加透明度滑块"
+            } else if short.contains("重置") && (short.contains("大一点") || short.contains("明显") || short.contains("放大")) {
+                short = "调整重置次数显示"
+            } else if short.localizedCaseInsensitiveContains("Codex") && (short.contains("识别") || short.contains("未找到")) && (short.contains("修") || short.contains("检查") || short.contains("解决")) {
+                short = (short.contains("修") || short.contains("解决") ? "修复" : "检查") + " Codex 识别"
+            } else {
+                short = short.replacingOccurrences(of: "^在.{1,16}?(?:里面|中|里)(?=(?:加|添加|增加|设置|调整))", with: "", options: .regularExpression)
+                short = short.replacingOccurrences(of: "^(?:加入|增加|加上|加)(?:一个|一下)?", with: "添加", options: .regularExpression)
+                short = short.replacingOccurrences(of: "^把(.{2,18}?)(?:调大|变大|缩小|改小|放大).*$", with: "调整$1", options: .regularExpression)
+                short = short.replacingOccurrences(of: "^(?:再把|把)(.{2,22}?)(?:也)?实际测试一下$", with: "测试$1", options: .regularExpression)
+                short = short.replacingOccurrences(of: "(?:一下|一点点|一点|可以吗|好吗|吧)$", with: "", options: .regularExpression)
+            }
+        }
+        short = short.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(short.prefix(20)) + (short.count > 20 ? "…" : "")
+    }
+}

@@ -1,0 +1,42 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using LooppixMeter.Core;
+namespace LooppixMeter.Desktop;
+sealed class AnalysisWindow:Window {
+    internal ScrollViewer? RankScroll {get;private set;}
+    readonly MeterApp app;int days=7;string? project,detail;bool conversations,resetScroll;
+    public AnalysisWindow(MeterApp app){this.app=app;Title="Looppix Meter · 用量分析";Width=740;Height=600;CanResize=false;WindowStartupLocation=WindowStartupLocation.CenterScreen;Ui.Fit(this);KeyDown+=(_,e)=>{if(e.Key==Key.Escape){if(detail is not null){detail=null;Refresh();}else Close();}if(e.Key==Key.W&&e.KeyModifiers.HasFlag(KeyModifiers.Control))Close();};}
+    public void Select(string? project,string? task){resetScroll=true;days=7;conversations=false;this.project=project;detail=task;Refresh();}
+    public void Refresh(){var previousOffset=resetScroll?Vector.Zero:RankScroll?.Offset??Vector.Zero;resetScroll=false;var m=app.Controller;Background=Ui.Brush(Ui.Surface(app.Dark));var recent=UsageSummary.Filter(m.Usage.Tasks,days,DateTimeOffset.Now);var all=recent.Sum(x=>x.Tokens.Total);var selected=recent.Where(x=>project is null||x.Project==project).ToList();var total=selected.Sum(x=>x.Tokens.Total);
+        var root=new Grid{RowDefinitions=new RowDefinitions("78,*,76")};
+        var filter=new ComboBox{ItemsSource=new[]{"今天","近 7 天","近 30 天","全部"},SelectedIndex=days switch{1=>0,30=>2,0=>3,_=>1},Width=112,Height=30,FontSize=11*m.Prefs.FontScale};
+        filter.SelectionChanged+=(_,_)=>{var next=new[]{1,7,30,0}[Math.Max(0,filter.SelectedIndex)];if(next==days)return;resetScroll=true;days=next;project=null;detail=null;Refresh();};
+        var heading=Ui.Row(Ui.Column(Ui.Text(app,"用量分析",20,true),Ui.Text(app,"按每次具体任务查看 Token",11,color:Ui.Secondary(app.Dark))),filter);heading.Margin=new Thickness(22,16);root.Children.Add(heading);
+        var split=new Grid{ColumnDefinitions=new ColumnDefinitions("200,*")};Grid.SetRow(split,1);root.Children.Add(split);
+        var projects=new StackPanel{Spacing=8,Margin=new Thickness(12,10)};projects.Children.Add(Ui.Text(app,"项目占比",11,true,color:Ui.Secondary(app.Dark)));
+        var allButton=ProjectButton("全部项目",null,all,null,selected.Count);projects.Children.Add(allButton);
+        foreach(var part in UsageSummary.Projects(recent))projects.Children.Add(ProjectButton(part.Title,part.Id,part.Total,UsageSummary.Percentage(part.Total,all),recent.Count(x=>x.Project==part.Id)));
+        split.Children.Add(new ScrollViewer{Content=projects,Background=Ui.Brush(app.Dark?"#242528":"#EEEEF0")});
+        var right=new Grid{RowDefinitions=new RowDefinitions("76,22,*,Auto")};Grid.SetColumn(right,1);split.Children.Add(right);
+        var modes=new StackPanel{Orientation=Orientation.Horizontal,Children={Ui.Button(app,conversations?"按任务":"✓ 按任务",()=>{conversations=false;resetScroll=true;detail=null;Refresh();}),Ui.Button(app,conversations?"✓ 按对话":"按对话",()=>{conversations=true;resetScroll=true;detail=null;Refresh();})}};
+        var summary=Ui.Row(Ui.Column(Ui.Text(app,project is null?"全部项目":UsageSummary.ProjectName(project),17,true),Ui.Text(app,total.ToString("N0")+" Token · "+selected.Count+" 次任务已结算",11,color:Ui.Secondary(app.Dark))),modes);summary.Margin=new Thickness(20,12);right.Children.Add(summary);
+        var denominator=Ui.Row(Ui.Text(app,"按用量从高到低",10,color:Ui.Secondary(app.Dark)),Ui.Text(app,project is null?"占全部项目 Token":"占当前项目 Token",10,color:Ui.Secondary(app.Dark)));denominator.Margin=new Thickness(20,0,20,4);Grid.SetRow(denominator,1);right.Children.Add(denominator);
+        var ranks=new List<(string Id,string Title,string Detail,Tokens Tokens,Instruction? Instruction,bool Partial)>();
+        if(conversations){foreach(var group in selected.GroupBy(x=>x.Conversation)){var tokens=group.Aggregate(new Tokens(),(a,b)=>a+b.Tokens);ranks.Add((group.Key,m.Titles.GetValueOrDefault(group.Key,"未命名对话"),group.Count()+" 次任务 · "+UsageSummary.ProjectName(group.First().Project),tokens,null,group.Any(x=>x.Partial)));}}
+        else foreach(var t in selected)ranks.Add((t.Id,t.Title,m.Titles.GetValueOrDefault(t.Conversation,"未命名对话")+" · "+t.Completed.ToLocalTime().ToString("M月d日 HH:mm")+" · "+UsageSummary.ProjectName(t.Project),t.Tokens,t.Instruction,t.Partial));
+        ranks=ranks.OrderByDescending(x=>x.Tokens.Total).ThenBy(x=>x.Id,StringComparer.Ordinal).ToList();var items=new StackPanel{Spacing=8,Margin=new Thickness(8,0,8,8)};var colors=Palette.Colors(m.Prefs,app.Dark);
+        foreach(var (rank,index) in ranks.Select((r,i)=>(r,i))){var top=Ui.Row(Ui.Text(app,$"{index+1:00}   {rank.Title}",13,true),Ui.Text(app,rank.Partial&&rank.Tokens.Total==0?"—":UsageSummary.Percentage(rank.Tokens.Total,total),16,true));
+            var card=new StackPanel{Spacing=7,Children={top,Ui.Text(app,rank.Detail+(rank.Partial?" · 记录不完整":""),10.5,color:Ui.Secondary(app.Dark)),Ui.Row(Ui.Text(app,rank.Tokens.Total.ToString("N0")+" Token",10.5,color:Ui.Secondary(app.Dark)),Ui.Text(app,"含缓存 "+UsageSummary.Share(rank.Tokens.Cached,rank.Tokens.Total).ToString("F0")+"%",10.5,color:Ui.Secondary(app.Dark))),Ui.Bar(app,UsageSummary.Share(rank.Tokens.Total,total),colors[Math.Min(3,index)])}};
+            var row=new Button{Content=card,Padding=new Thickness(10),Margin=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Stretch,Background=Ui.Brush(app.Dark?"#232427":"#FFFFFF"),CornerRadius=new CornerRadius(8),BorderThickness=new Thickness(0)};
+            Avalonia.Automation.AutomationProperties.SetName(row,rank.Title+"，"+UsageSummary.Percentage(rank.Tokens.Total,total));row.HorizontalAlignment=HorizontalAlignment.Stretch;var id=rank.Id;row.Click+=(_,_)=>{detail=detail==id?null:id;Refresh();};ToolTip.SetTip(row,rank.Title+"\n"+(rank.Instruction?.Text??"切换按任务可查看具体指令；旧记录可能未保存关联。"));items.Children.Add(row);
+        }
+        if(ranks.Count==0)items.Children.Add(Ui.Text(app,m.IndexedAt is null?"首次整理本机记录…":"暂无已结算任务，可切换时间范围。",13));var scroller=new ScrollViewer{Content=items};RankScroll=scroller;scroller.AttachedToVisualTree+=(_,_)=>Avalonia.Threading.Dispatcher.UIThread.Post(()=>scroller.Offset=previousOffset,Avalonia.Threading.DispatcherPriority.Loaded);Grid.SetRow(scroller,2);right.Children.Add(scroller);
+        if(detail is not null&&ranks.Any(x=>x.Id==detail)){var r=ranks.First(x=>x.Id==detail);var close=Ui.Button(app,"收起",()=>{detail=null;Refresh();});var block=new StackPanel{Spacing=7,Children={Ui.Row(Ui.Text(app,conversations?"对话用量明细":"本次指令节选 · 仅在本机处理",10.5,true),close),Ui.Text(app,$"输入 {r.Tokens.Input:N0} · 输出 {r.Tokens.Output:N0} · 缓存 {r.Tokens.Cached:N0}（已含在输入中）",10,color:Ui.Secondary(app.Dark)),new ScrollViewer{Height=78,Content=new SelectableTextBlock{Text=r.Instruction is {} instruction?instruction.Text+(instruction.Truncated?"\n（仅保留前 1200 字）":""):(conversations?"切换“按任务”查看每次具体指令。":"旧记录没有可可靠关联的指令，不推测任务内容。"),TextWrapping=TextWrapping.Wrap,FontSize=11*m.Prefs.FontScale,Foreground=Ui.Brush(Ui.Ink(app.Dark))}}}};var detailCard=new Border{Padding=new Thickness(20,8),Height=142,Child=block};Grid.SetRow(detailCard,3);right.Children.Add(detailCard);}
+        var footer=new StackPanel{Spacing=6,Margin=new Thickness(22,8),Children={Ui.Row(Ui.Text(app,m.IndexedAt is {} date?"更新于 "+date.ToLocalTime().ToString("HH:mm:ss"):"正在整理本机记录…",10.5,color:Ui.Secondary(app.Dark)),Ui.Text(app,m.Usage.Active>0?$"{m.Usage.Active} 个任务待结算":"任务结束后自动结算",10.5,color:Ui.Secondary(app.Dark))),Ui.Text(app,"本机输入＋输出 Token（含缓存），不等于会员额度扣减。悬停看指令，点击展开详情。",10.5,color:Ui.Secondary(app.Dark))}};
+        if(selected.Any(x=>x.Partial)||m.Usage.Unreadable>0||m.Usage.Skipped>0)footer.Children.Add(Ui.Text(app,"部分任务记录不完整，仅统计已知用量。",10.5,color:Ui.Secondary(app.Dark)));Grid.SetRow(footer,2);root.Children.Add(footer);Content=root;
+    }
+    Button ProjectButton(string name,string? id,long tokens,string? share,int count){var c=Ui.Column(Ui.Row(Ui.Text(app,name,12,true),Ui.Text(app,share??"",10.5)),Ui.Text(app,id is null?"按 Codex 工作目录":count+" 次任务",10.5,color:Ui.Secondary(app.Dark)),Ui.Text(app,tokens.ToString("N0")+" Token",10.5,color:Ui.Secondary(app.Dark)));c.Spacing=6;var b=new Button{Content=c,HorizontalAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(4,10),HorizontalContentAlignment=HorizontalAlignment.Stretch,Background=project==id?Ui.Brush(app.Dark?"#3B3D42":"#D9DBDF"):Brushes.Transparent,BorderThickness=new Thickness(0)};b.Click+=(_,_)=>{project=id;resetScroll=true;detail=null;Refresh();};if(id is not null)ToolTip.SetTip(b,id);return b;}
+}

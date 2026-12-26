@@ -1,0 +1,1 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup><ItemGroup><ProjectReference Include="../LooppixMeter.Desktop/LooppixMeter.Desktop.csproj"/><PackageReference Include="Avalonia.Headless" Version="12.1.4"/></ItemGroup></Project>

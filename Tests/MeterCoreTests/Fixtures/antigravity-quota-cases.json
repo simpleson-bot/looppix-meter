@@ -1,0 +1,442 @@
+[
+  {
+    "name": "two-groups-normal",
+    "response": {
+      "status": "SUCCESS",
+      "command": {
+        "data": {
+          "groups": [
+            {
+              "name": "Gemini Models",
+              "description": "Gemini model family",
+              "buckets": [
+                {
+                  "id": "gemini-weekly",
+                  "name": "Weekly",
+                  "window": "weekly",
+                  "remaining_fraction": 0.85,
+                  "description": "Weekly Gemini quota",
+                  "reset_time": "2026-01-08T00:00:00Z"
+                },
+                {
+                  "id": "gemini-5h",
+                  "name": "5-hour",
+                  "window": "5h",
+                  "remaining_fraction": 0.72,
+                  "reset_time": "2026-01-01T05:00:00Z"
+                }
+              ]
+            },
+            {
+              "name": "Claude and GPT models",
+              "description": "Third-party models",
+              "buckets": [
+                {
+                  "id": "3p-weekly",
+                  "name": "Weekly",
+                  "window": "weekly",
+                  "remaining_fraction": 0.9,
+                  "reset_time": "2026-01-08T00:00:00Z"
+                },
+                {
+                  "id": "3p-5h",
+                  "name": "5-hour",
+                  "window": "5h",
+                  "remaining_fraction": 0.65,
+                  "reset_time": "2026-01-01T05:00:00Z"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "state": "yellow",
+    "windowCount": 4,
+    "tightestRemaining": 65.0
+  },
+  {
+    "name": "integer-and-decimal-fractions",
+    "response": {
+      "status": "SUCCESS",
+      "command": {
+        "data": {
+          "groups": [
+            {
+              "name": "Gemini Models",
+              "buckets": [
+                {
+                  "id": "gemini-weekly",
+                  "name": "Weekly",
+                  "window": "weekly",
+                  "remaining_fraction": 1
+                },
+                {
+                  "id": "gemini-5h",
+                  "name": "5-hour",
+                  "window": "5h",
+                  "remaining_fraction": 0.349,
+                  "reset_time": "2026-01-01T05:00:00Z"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "state": "red",
+    "windowCount": 2,
+    "tightestRemaining": 34.9
+  },
+  {
+    "name": "missing-reset-time",
+    "response": {
+      "status": "SUCCESS",
+      "command": {
+        "data": {
+          "groups": [
+            {
+              "name": "Gemini Models",
+              "buckets": [
+                {
+                  "id": "gemini-weekly",
+                  "name": "Weekly",
+                  "window": "weekly",
+                  "remaining_fraction": 1
+                },
+                {
+                  "id": "gemini-5h",
+                  "name": "5-hour",
+                  "window": "5h",
+                  "remaining_fraction": 1
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "state": "green",
+    "windowCount": 2,
+    "tightestRemaining": 100.0
+  },
+  {
+    "name": "unknown-group-window-and-extra-fields",
+    "response": {
+      "status": "SUCCESS",
+      "extra_root": true,
+      "command": {
+        "name": "usage",
+        "data": {
+          "plan": "Synthetic",
+          "groups": [
+            {
+              "name": "Future Models",
+              "unknown_group_field": 123,
+              "buckets": [
+                {
+                  "id": "future-monthly",
+                  "window": "monthly",
+                  "remaining_fraction": 0.8,
+                  "extra_bucket": "ignored"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "state": "green",
+    "windowCount": 1,
+    "tightestRemaining": 80.0
+  },
+  {
+    "name": "out-of-range-all-discarded",
+    "response": {
+      "status": "SUCCESS",
+      "command": {
+        "data": {
+          "groups": [
+            {
+              "name": "Gemini Models",
+              "buckets": [
+                {
+                  "id": "bad-string",
+                  "window": "5h",
+                  "remaining_fraction": "0.5"
+                },
+                {
+                  "id": "bad-bool",
+                  "window": "5h",
+                  "remaining_fraction": true
+                },
+                {
+                  "id": "bad-null",
+                  "window": "5h",
+                  "remaining_fraction": null
+                },
+                {
+                  "id": "above-one",
+                  "window": "weekly",
+                  "remaining_fraction": 1.4
+                },
+                {
+                  "id": "below-zero",
+                  "window": "5h",
+                  "remaining_fraction": -0.2
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "state": "unavailable",
+    "windowCount": 0
+  },
+  {
+    "name": "incomplete-green-becomes-neutral",
+    "response": {
+      "status": "SUCCESS",
+      "command": {
+        "data": {
+          "groups": [
+            {
+              "name": "Gemini Models",
+              "buckets": [
+                {
+                  "id": "gemini-5h",
+                  "window": "5h",
+                  "remaining_fraction": 0.8
+                },
+                {
+                  "id": "above-one",
+                  "window": "weekly",
+                  "remaining_fraction": 1.4
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "state": "incomplete",
+    "windowCount": 1,
+    "tightestRemaining": 80.0,
+    "incomplete": true
+  },
+  {
+    "name": "incomplete-yellow-stays-yellow",
+    "response": {
+      "status": "SUCCESS",
+      "command": {
+        "data": {
+          "groups": [
+            {
+              "name": "Gemini Models",
+              "buckets": [
+                {
+                  "id": "gemini-5h",
+                  "window": "5h",
+                  "remaining_fraction": 0.5
+                },
+                {
+                  "id": "missing-fraction",
+                  "window": "weekly"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "state": "yellow",
+    "windowCount": 1,
+    "tightestRemaining": 50.0,
+    "incomplete": true
+  },
+  {
+    "name": "incomplete-red-stays-red",
+    "response": {
+      "status": "SUCCESS",
+      "command": {
+        "data": {
+          "groups": [
+            {
+              "name": "Gemini Models",
+              "buckets": [
+                {
+                  "id": "gemini-5h",
+                  "window": "5h",
+                  "remaining_fraction": 0.2
+                },
+                {
+                  "id": "below-zero",
+                  "window": "weekly",
+                  "remaining_fraction": -0.1
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "state": "red",
+    "windowCount": 1,
+    "tightestRemaining": 20.0,
+    "incomplete": true
+  },
+  {
+    "name": "float-epsilon-tolerated",
+    "response": {
+      "status": "SUCCESS",
+      "command": {
+        "data": {
+          "groups": [
+            {
+              "name": "Gemini Models",
+              "buckets": [
+                {
+                  "id": "gemini-weekly",
+                  "window": "weekly",
+                  "remaining_fraction": 1.0000005
+                },
+                {
+                  "id": "gemini-5h",
+                  "window": "5h",
+                  "remaining_fraction": 0.75
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "state": "green",
+    "windowCount": 2,
+    "tightestRemaining": 75.0,
+    "incomplete": false
+  },
+  {
+    "name": "empty-groups",
+    "response": {
+      "status": "SUCCESS",
+      "command": {
+        "data": {
+          "groups": []
+        }
+      }
+    },
+    "state": "unavailable",
+    "windowCount": 0
+  },
+  {
+    "name": "all-invalid-buckets",
+    "response": {
+      "status": "SUCCESS",
+      "command": {
+        "data": {
+          "groups": [
+            {
+              "name": "Gemini Models",
+              "buckets": [
+                {
+                  "id": "missing-fraction",
+                  "window": "5h"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "state": "unavailable",
+    "windowCount": 0
+  },
+  {
+    "name": "boundary-35",
+    "response": {
+      "status": "SUCCESS",
+      "command": {
+        "data": {
+          "groups": [
+            {
+              "name": "Gemini Models",
+              "buckets": [
+                {
+                  "id": "gemini-5h",
+                  "window": "5h",
+                  "remaining_fraction": 0.35
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "state": "yellow",
+    "windowCount": 1,
+    "tightestRemaining": 35.0
+  },
+  {
+    "name": "boundary-65-1",
+    "response": {
+      "status": "SUCCESS",
+      "command": {
+        "data": {
+          "groups": [
+            {
+              "name": "Gemini Models",
+              "buckets": [
+                {
+                  "id": "gemini-5h",
+                  "window": "5h",
+                  "remaining_fraction": 0.651
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "state": "green",
+    "windowCount": 1,
+    "tightestRemaining": 65.1
+  },
+  {
+    "name": "non-success-unknown-error",
+    "response": {
+      "status": "ERROR",
+      "error": "transient upstream fault"
+    },
+    "state": "unavailable",
+    "windowCount": 0
+  },
+  {
+    "name": "non-success-login-error",
+    "response": {
+      "status": "ERROR",
+      "error": "authentication required"
+    },
+    "state": "login",
+    "windowCount": 0
+  },
+  {
+    "name": "guessed-login-text-is-read-failure",
+    "response": {
+      "status": "ERROR",
+      "error": "Not logged in. Run agy login."
+    },
+    "state": "unavailable",
+    "windowCount": 0
+  },
+  {
+    "name": "guessed-unauthorized-is-read-failure",
+    "response": {
+      "status": "ERROR",
+      "error": "unauthorized"
+    },
+    "state": "unavailable",
+    "windowCount": 0
+  }
+]

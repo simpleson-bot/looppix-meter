@@ -1,0 +1,8 @@
+[
+ {"name":"weekly-only","response":{"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":1,"windowDurationMins":10080},"secondary":null}}},"state":"green"},
+ {"name":"yellow-35","response":{"rateLimits":{"primary":{"usedPercent":65}}},"state":"yellow"},
+ {"name":"yellow-65","response":{"rateLimits":{"primary":{"usedPercent":35}}},"state":"yellow"},
+ {"name":"red","response":{"rateLimits":{"primary":{"usedPercent":65.1}}},"state":"red"},
+ {"name":"missing-is-unknown","response":{"rateLimits":{"primary":{"usedPercent":null}}},"state":"unavailable"},
+ {"name":"multi-tightest","response":{"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":10},"secondary":{"usedPercent":85}},"other":{"primary":{"usedPercent":0}}}},"state":"red"}
+]

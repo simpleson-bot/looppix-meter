@@ -1,0 +1,201 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Styling;
+using Avalonia.Themes.Fluent;
+using Avalonia.Threading;
+using LooppixMeter.Core;
+using System.Net.NetworkInformation;
+using System.Windows.Input;
+using Microsoft.Win32;
+namespace LooppixMeter.Desktop;
+public sealed class MeterApp:Application {
+    public MeterController Controller {get;private set;}=null!;
+    TrayIcon? tray;MeterWindow? panel;AnalysisWindow? analysis;SettingsWindow? settings;EventWaitHandle? showEvent;RegisteredWaitHandle? wait;
+    public override void Initialize(){Name="Looppix Meter";Styles.Add(new FluentTheme{Palettes={
+        // Ticks, sliders, focus and selection follow the Looppix greens instead of the system blue.
+        [ThemeVariant.Light]=new ColorPaletteResources{Accent=Color.Parse("#157F50")},[ThemeVariant.Dark]=new ColorPaletteResources{Accent=Color.Parse("#2B9B66")}}});Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude(new Uri("avares://LooppixMeter/")){Source=new Uri("avares://Avalonia.Controls.ColorPicker/Themes/Fluent/Fluent.xaml")});}
+    public override void OnFrameworkInitializationCompleted(){if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop){
+        Controller=new MeterController(Program.Preview);Controller.Changed+=Changed;
+        ApplyTheme();ActualThemeVariantChanged+=(_,_)=>{panel?.Refresh();analysis?.Refresh();settings?.RefreshColors();UpdateTray();};
+        tray=new TrayIcon{ToolTipText="Looppix Meter · 正在连接",Icon=Brand.Tray("#999999"),Command=new ActionCommand(ShowPanel)};
+        tray.Menu=TrayMenu();TrayIcon.SetIcons(this,[tray]);UpdateTray();
+        if(OperatingSystem.IsWindows()&&!Program.Preview){showEvent=new EventWaitHandle(false,EventResetMode.AutoReset,"Local\\LooppixMeterShow-"+Environment.UserName);wait=ThreadPool.RegisterWaitForSingleObject(showEvent,(_,_)=>Dispatcher.UIThread.Post(ShowPanel),null,-1,false);}
+        desktop.ShutdownRequested+=(_,e)=>{if(!exiting){e.Cancel=true;Exit();}};
+        if(Program.Preview||Environment.GetCommandLineArgs().Contains("--show"))ShowPanel();
+        _=Controller.StartAsync();
+    }base.OnFrameworkInitializationCompleted();}
+    internal NativeMenu TrayMenu(){
+        var menu=new NativeMenu();void Item(string title,Action action){var item=new NativeMenuItem(title);item.Click+=(_,_)=>action();menu.Add(item);}
+        Item("打开面板",ShowPanel);Item("用量分析…",()=>ShowAnalysis());Item("设置…",ShowSettings);menu.Add(new NativeMenuItemSeparator());Item("退出",Exit);return menu;
+    }
+    internal void PrepareVisualCheck(AntigravityService? antigravity=null,IPurityKeyStore? keyStore=null,Action<Preferences>? saveAction=null,MeterService? codex=null){Controller=new MeterController(true,antigravity,saveAction:saveAction,purityKeyStore:keyStore,codexService:codex);Controller.Changed+=()=>settings?.RefreshStatus();Controller.StartAsync().GetAwaiter().GetResult();ApplyTheme();}
+    public bool Dark=>ActualThemeVariant==ThemeVariant.Dark;
+    public void ApplyTheme(){RequestedThemeVariant=Controller.Prefs.Theme switch{"light"=>ThemeVariant.Light,"dark"=>ThemeVariant.Dark,_=>ThemeVariant.Default};}
+    void Changed(){if(exiting)return;Dispatcher.UIThread.Post(()=>{if(exiting)return;ApplyTheme();panel?.Refresh();if(panel?.IsVisible==true)panel.PositionAtTray();analysis?.Refresh();settings?.RefreshStatus();UpdateTray();});}
+    void UpdateTray(){if(tray is null)return;// The lowest remaining valid tool decides colour and number; purity never does.
+        tray.ToolTipText=TrayTip;tray.Icon=Brand.Tray(Palette.Status(Controller.Prefs,Controller.TrayState,Dark,true),TrayNumber);}
+    internal string TrayTip=>"Looppix Meter\n"+QuotaSummary.TrayText(Controller.Tools);
+    internal double? TrayNumber=>Controller.Prefs.ShowPercentage?Controller.TrayTool?.Snapshot?.Tightest?.Remaining:null;
+    public void ShowPanel(){panel??=new MeterWindow(this);if(panel.IsVisible){panel.Hide();return;}panel.Refresh();panel.Show();panel.PositionAtTray();panel.Activate();_ =Controller.RefreshAll(opened:true);}
+    public void ShowAnalysis(string? project=null,string? task=null){panel?.Hide();if(analysis is null){analysis=new AnalysisWindow(this);analysis.Closed+=(_,_)=>analysis=null;}analysis.Select(project,task);analysis.Show();analysis.Activate();}
+    public void ShowSettings()=>ShowSettings(false);
+    internal SettingsWindow? Settings=>settings;
+    public void ShowSettings(bool focusKey){panel?.Hide();if(settings is null){settings=new SettingsWindow(this);settings.Closed+=(_,_)=>settings=null;}settings.Show();settings.Activate();if(focusKey)settings.FocusKey();}
+    public async void ShowAbout(){var w=Ui.Dialog(this,"关于 Looppix Meter",new TextBlock{Text=AboutText,TextWrapping=TextWrapping.Wrap,Foreground=Ui.Brush(Ui.Ink(Dark))});w.Show();await Task.CompletedTask;}
+    internal const string AboutText="0.9.5 Windows 测试版 · LOOPPIX STUDIO\n\n读取 Codex 和 Antigravity 两个工具的剩余额度，平时每五分钟更新一次。Antigravity 可在设置里关闭。\nToken 分布只统计本机 Codex 的输入＋输出（含缓存），不等于会员额度扣减。\n网络纯净度只在你点“检测”时联网，会把出口地址发给 ipify.org 和 proxycheck.io，结果不保存。\n不上传对话，不读取登录凭据，不使用重置机会。\n\n非 OpenAI、Google 官方产品。\n当前版本未进行 Windows 代码签名。";
+    bool exiting;internal bool Exiting=>exiting;
+    public async void Exit(){if(exiting)return;exiting=true;wait?.Unregister(null);showEvent?.Dispose();tray?.Dispose();await Controller.DisposeAsync();if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime d)d.Shutdown();}
+}
+sealed class ActionCommand(Action action):ICommand { public event EventHandler? CanExecuteChanged{add{}remove{}}public bool CanExecute(object? p)=>true;public void Execute(object? p)=>action();}
+public sealed class MeterController: IAsyncDisposable {
+    public Preferences Prefs {get;}
+    public MeterService Service {get;}
+    public AntigravityService Antigravity {get;}
+    public PurityService Purity {get;}
+    public IndexResult Usage {get;private set;}=new([],0,0,0,0,0);
+    public Dictionary<string,string> Titles {get;private set;}=[];
+    public DateTimeOffset? IndexedAt {get;private set;}
+    public IReadOnlyList<QuotaToolStatus> Tools=>[
+        new(QuotaToolId.Codex,QuotaToolId.Codex.DisplayName(),true,Service.Busy,Service.State,Service.Snapshot,Service.State.Title(QuotaToolId.Codex),Service.State.Detail(QuotaToolId.Codex)),
+        Antigravity.Status
+    ];
+    public QuotaToolStatus? TrayTool=>QuotaSummary.SelectTrayTool(Tools);
+    public MeterState TrayState=>QuotaSummary.TrayState(Tools);
+    public PurityState PurityState=>Purity.State;
+    public PurityResult? PurityResult=>Purity.Result;
+    public bool PurityBusy=>Purity.Busy;
+    public bool HasPurityKey=>Purity.HasKey;
+    public bool CanClearPurityKey=>Purity.CanClearKey;
+    public PurityKeyState PurityKeyState=>Purity.KeyState;
+    public string? SaveError {get;private set;}
+    public event Action? Changed;
+    readonly CancellationTokenSource stopping=new();Task? worker;UsageIndex? index;bool sleeping;readonly bool preview;
+    readonly Func<string?,CancellationToken,string?> agyProbe;
+    readonly TimeSpan agyProbeTimeout;
+    readonly Action<Preferences>? saveAction;
+    int agyProbeGeneration;
+    readonly object agyProbeGate=new();
+    // Simulated purity check for previews; layout checks swap it to reach every state without a network.
+    internal Func<Task<(PurityState State,PurityResult? Result)>> DemoCheck=async()=>{await Task.Delay(900);return (PurityState.Ready,Demo.Purity(PurityGrade.Moderate));};
+    internal TimeSpan DemoClock;
+    public MeterController(
+        bool preview,
+        AntigravityService? simulated=null,
+        Func<string?,CancellationToken,string?>? agyProbe=null,
+        TimeSpan? agyProbeTimeout=null,
+        Action<Preferences>? saveAction=null,
+        IPurityKeyStore? purityKeyStore=null,
+        MeterService? codexService=null,
+        Preferences? initialPrefs=null){
+        this.preview=preview;
+        this.agyProbe=agyProbe??((custom,_)=>AntigravityLocator.Find(custom));
+        this.agyProbeTimeout=agyProbeTimeout??TimeSpan.FromSeconds(5);
+        this.saveAction=saveAction;
+        Prefs=initialPrefs??(preview?new():Preferences.Load());
+        Service=codexService??(preview?new(Demo.Quota()):new(ct=>CodexLocator.FindAsync(Prefs.CodexPath,ct)));
+        if(preview){
+            Antigravity=simulated??new AntigravityService(demo:Demo.Antigravity());
+            Purity=new PurityService(async(_,_,at)=>{var (state,result)=await DemoCheck();return (state,result is null?null:result with{CheckedAt=at});},purityKeyStore??new MemoryPurityKeyStore(),()=>DateTimeOffset.Now+DemoClock);
+        }else{
+            // Never probe agy synchronously on the UI thread; default-off until the 5s background probe finds it.
+            Antigravity=simulated??new AntigravityService(ct=>AntigravityLocator.FindAsync(Prefs.AntigravityPath,ct),enabled:Prefs.AntigravityEnabled==true);
+            Purity=new PurityService(new PurityClient(),purityKeyStore??new DpapiPurityKeyStore());
+        }
+        Service.Changed+=Notify;
+        Antigravity.Changed+=Notify;
+        Purity.Changed+=Notify;
+    }
+    public bool Save(){
+        bool ok=true;
+        if(!preview||saveAction is not null){
+            try{
+                if(saveAction is not null)saveAction(Prefs);
+                else Prefs.Save();
+                SaveError=null;
+            }catch{
+                ok=false;
+                SaveError="设置没能保存，这次改动只在本次运行有效";
+            }
+        }
+        Changed?.Invoke();
+        return ok;
+    }
+    public async Task StartAsync(){if(preview){Usage=Demo.Tasks();Titles=new(){{"demo","优化透明磨砂与外观设置"}};IndexedAt=DateTimeOffset.Now;Notify();return;}
+        NetworkChange.NetworkAvailabilityChanged+=Network;
+        NetworkChange.NetworkAddressChanged+=NetworkAddress;
+        if(OperatingSystem.IsWindows())SystemEvents.PowerModeChanged+=Power;
+        var available=NetworkInterface.GetIsNetworkAvailable();
+        Service.Network(available);
+        Antigravity.Network(available);
+        Purity.Network(available);
+        worker=RunIndex();
+        if(Prefs.AntigravityEnabled is null)_ =ProbeAntigravityAsync(Prefs.AntigravityPath);
+        else _ =Antigravity.Refresh();
+        await Service.Refresh();}
+    internal async Task ProbeAntigravityAsync(string? customPath){
+        var gen=Interlocked.Increment(ref agyProbeGeneration);
+        using var cts=CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
+        cts.CancelAfter(agyProbeTimeout);
+        string? found=null;
+        try{
+            var token=cts.Token;
+            found=await Task.Run(()=>agyProbe(customPath,token),token).WaitAsync(agyProbeTimeout,stopping.Token);
+            token.ThrowIfCancellationRequested();
+        }catch{found=null;}
+        // Checked and applied in one step, so an outdated lookup can never slip in after a newer choice.
+        lock(agyProbeGate){
+            if(stopping.IsCancellationRequested)return;
+            if(Volatile.Read(ref agyProbeGeneration)!=gen)return;
+            if(Prefs.AntigravityEnabled is not null)return;
+            if(found is not null&&Antigravity.Enabled)Antigravity.Reconnect();
+            else Antigravity.SetEnabled(found is not null);
+        }
+    }
+    public Task RefreshAll(bool manual=false,bool opened=false)=>Task.WhenAll(Service.Refresh(manual,opened),Antigravity.Refresh(manual,opened));
+    public Task CheckPurityAsync()=>Purity.CheckAsync();
+    public void SavePurityKey(string? key)=>Purity.SaveKey(key);
+    public void ClearPurityKey()=>Purity.ClearKey();
+    public void SetAntigravityEnabled(bool enabled){lock(agyProbeGate){Interlocked.Increment(ref agyProbeGeneration);Prefs.AntigravityEnabled=enabled;Antigravity.SetEnabled(enabled);}Save();}
+    public void SetAntigravityPath(string? path){
+        var automatic=Prefs.AntigravityEnabled is null;
+        lock(agyProbeGate){
+            Interlocked.Increment(ref agyProbeGeneration);
+            Prefs.AntigravityPath=path;
+            if(!preview){if(automatic)Antigravity.AwaitPath();else Antigravity.Reconnect();}
+        }
+        Save();
+        if(automatic&&!preview)_ =ProbeAntigravityAsync(path);
+    }
+    void Notify()=>Changed?.Invoke();
+    void Network(object? sender,NetworkAvailabilityEventArgs e){Service.Network(e.IsAvailable);Antigravity.Network(e.IsAvailable);Purity.Network(e.IsAvailable);}
+    void NetworkAddress(object? sender,EventArgs e)=>Purity.NetworkChanged();
+    internal void SimulateNetworkAddressChanged()=>NetworkAddress(null,EventArgs.Empty);
+    internal void SimulateWake(){sleeping=false;Service.Wake();Antigravity.Wake();Purity.NetworkChanged();}
+    void Power(object sender,PowerModeChangedEventArgs e){if(!OperatingSystem.IsWindows())return;if(e.Mode==PowerModes.Suspend){sleeping=true;Service.Sleep();Antigravity.Sleep();}else if(e.Mode==PowerModes.Resume){sleeping=false;Service.Wake();Antigravity.Wake();Purity.NetworkChanged();}}
+    async Task RunIndex(){while(!stopping.IsCancellationRequested){try{if(!sleeping){var home=Prefs.CodexHome;index??=new(home,Path.Combine(Preferences.DataDirectory,"usage-index-windows-v1.json"));var current=index;var result=await Task.Run(()=>current.Scan(stopping.Token));if(home!=Prefs.CodexHome||!ReferenceEquals(current,index))continue;
+            var first=IndexedAt is null;var dataChanged=first||!result.Tasks.SequenceEqual(Usage.Tasks)||result.Files!=Usage.Files||result.Active!=Usage.Active||result.Unreadable!=Usage.Unreadable||result.Skipped!=Usage.Skipped;if(dataChanged){Usage=result;Titles=await Task.Run(()=>UsageIndex.Titles(home));IndexedAt=DateTimeOffset.Now;Notify();}}
+            var priorCodex=Service.State;var priorAgy=Antigravity.State;_ =Service.Refresh();_ =Antigravity.Refresh();if(priorCodex!=Service.State||priorAgy!=Antigravity.State)Notify();await Task.Delay(5000,stopping.Token);
+        }catch(OperationCanceledException){break;}catch{await Task.Delay(5000,stopping.Token);}}}
+    public void ChangeRecordsHome(){index=null;IndexedAt=null;Usage=new([],0,0,0,0,0);Save();}
+    public async ValueTask DisposeAsync(){stopping.Cancel();NetworkChange.NetworkAvailabilityChanged-=Network;NetworkChange.NetworkAddressChanged-=NetworkAddress;if(OperatingSystem.IsWindows())SystemEvents.PowerModeChanged-=Power;Purity.Dispose();await Task.WhenAll(Service.DisposeAsync().AsTask(),Antigravity.DisposeAsync().AsTask());if(worker is not null)try{await worker.WaitAsync(TimeSpan.FromSeconds(3));}catch{}stopping.Dispose();}
+    public async Task OpenCodex(){if(Program.Preview)return;try{var path=await CodexLocator.FindAsync(Prefs.CodexPath);if(path is not null){var parent=Path.GetDirectoryName(path)!;for(int i=0;i<4&&parent.Length>3;i++){var app=Path.Combine(parent,"Codex.exe");var chat=Path.Combine(parent,"ChatGPT.exe");if(File.Exists(app)&&!string.Equals(app,path,StringComparison.OrdinalIgnoreCase)){System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(app){UseShellExecute=true});return;}if(File.Exists(chat)){System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(chat){UseShellExecute=true});return;}parent=Path.GetDirectoryName(parent)??"";}}}catch{}Ui.OpenUrl("https://learn.chatgpt.com/docs/app/windows");}
+}
+static class Demo {
+    public static IndexResult Tasks(){var now=DateTimeOffset.Now;var names=new[]{"修复 Codex 识别","制作品牌首页","调整磨砂透明度","检查断网恢复","修改字体大小","整理设计资源"};var amounts=new[]{420000,200000,180000,120000,100000,80000};return new(names.Select((n,i)=>new SettledTask("sample"+i,"demo",i%2==0?@"C:\Projects\Looppix Meter":@"C:\Projects\品牌官网",now.AddHours(-i-2),now.AddHours(-i-1),new(amounts[i]*9/10,amounts[i]/2,amounts[i]/10),Instruction:Instruction.From("请"+n+"，完成后检查结果。"))).ToList(),3,1,0,0,0);}
+    public static Snapshot Antigravity()=>new([
+        new("gemini-weekly","Gemini Models","Gemini Models",88,10080,DateTimeOffset.Now.AddDays(5)),new("gemini-5h","Gemini Models","Gemini Models",100,300,null),
+        new("3p-weekly","Claude and GPT models","Claude and GPT models",61.5,10080,DateTimeOffset.Now.AddDays(4)),new("3p-5h","Claude and GPT models","Claude and GPT models",46,300,DateTimeOffset.Now.AddHours(2))],DateTimeOffset.Now,false,null);
+    // 203.0.113.0/24 is reserved for documentation and never belongs to a real visitor.
+    public static PurityResult Purity(PurityGrade grade){var now=DateTimeOffset.Now;return grade switch {
+        PurityGrade.Clean=>new("203.0.113.31","Germany","Hesse","Frankfurt","示例宽带","Residential",false,false,false,false,false,false,false,18,97,now,"DE"),
+        PurityGrade.Elevated=>new("203.0.113.72","United Kingdom","England","London","示例通信","Business",false,false,false,false,false,false,false,63,90,now,"GB"),
+        PurityGrade.VeryClean=>new("203.0.113.24","Japan","Tokyo","Chiyoda","示例宽带","Residential",false,false,false,false,false,false,false,0,100,now,"JP"),
+        PurityGrade.HighRisk=>new("203.0.113.90","United States","California","Los Angeles","示例主机商","Hosting",true,true,null,true,true,false,true,92,96,now,"US"),
+        PurityGrade.Unknown=>new("203.0.113.61",null,null,null,null,null,null,null,null,null,null,null,null,null,null,now),
+        _=>new("203.0.113.57","Singapore","Singapore","Singapore","示例云服务","Hosting",false,true,false,true,false,false,true,42,95,now)};}
+    public static Snapshot Quota()=>new([new("codex:primary","codex","Codex",86,300,DateTimeOffset.Now.AddHours(3)),new("codex:secondary","codex","Codex",72,10080,DateTimeOffset.Now.AddDays(3))],DateTimeOffset.Now,false,new(2,[DateTimeOffset.Now.AddDays(2),DateTimeOffset.Now.AddDays(7)]));
+}

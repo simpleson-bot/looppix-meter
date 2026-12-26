@@ -1,0 +1,378 @@
+[
+  {
+    "name": "clean-ok",
+    "ip": "198.51.100.10",
+    "httpStatus": 200,
+    "response": {
+      "version": "24-June-2026",
+      "status": "ok",
+      "198.51.100.10": {
+        "network": {
+          "asn": "AS64500",
+          "provider": "Example Telecom",
+          "organisation": "Example Broadband",
+          "type": "Residential"
+        },
+        "location": {
+          "country_name": "Exampleland",
+          "region_name": "North Province",
+          "city_name": "Sample City"
+        },
+        "detections": {
+          "proxy": false,
+          "vpn": false,
+          "compromised": false,
+          "scraper": false,
+          "tor": false,
+          "hosting": false,
+          "anonymous": false,
+          "risk": 0,
+          "confidence": 100
+        }
+      }
+    },
+    "serviceState": "ready",
+    "grade": "veryClean"
+  },
+  {
+    "name": "risk-25-clean-boundary",
+    "ip": "198.51.100.25",
+    "httpStatus": 200,
+    "response": {
+      "version": "24-June-2026",
+      "status": "ok",
+      "198.51.100.25": {
+        "network": {
+          "provider": "Example ISP",
+          "type": "Residential"
+        },
+        "location": {
+          "country_name": "Exampleland"
+        },
+        "detections": {
+          "proxy": false,
+          "vpn": false,
+          "compromised": false,
+          "scraper": false,
+          "tor": false,
+          "hosting": false,
+          "anonymous": false,
+          "risk": 25,
+          "confidence": 90
+        }
+      }
+    },
+    "serviceState": "ready",
+    "grade": "clean"
+  },
+  {
+    "name": "risk-26-moderate-boundary",
+    "ip": "198.51.100.26",
+    "httpStatus": 200,
+    "response": {
+      "version": "24-June-2026",
+      "status": "ok",
+      "198.51.100.26": {
+        "network": {
+          "provider": "Example ISP",
+          "type": "Business"
+        },
+        "location": {
+          "country_name": "Exampleland"
+        },
+        "detections": {
+          "proxy": false,
+          "vpn": false,
+          "compromised": false,
+          "scraper": false,
+          "tor": false,
+          "hosting": false,
+          "anonymous": false,
+          "risk": 26,
+          "confidence": 85
+        }
+      }
+    },
+    "serviceState": "ready",
+    "grade": "moderate"
+  },
+  {
+    "name": "risk-75-elevated-boundary",
+    "ip": "198.51.100.75",
+    "httpStatus": 200,
+    "response": {
+      "version": "24-June-2026",
+      "status": "ok",
+      "198.51.100.75": {
+        "network": {
+          "provider": "Example Cloud",
+          "type": "Hosting"
+        },
+        "location": {
+          "country_name": "Exampleland"
+        },
+        "detections": {
+          "proxy": false,
+          "vpn": false,
+          "compromised": false,
+          "scraper": false,
+          "tor": false,
+          "hosting": false,
+          "anonymous": false,
+          "risk": 75,
+          "confidence": 80
+        }
+      }
+    },
+    "serviceState": "ready",
+    "grade": "elevated"
+  },
+  {
+    "name": "risk-76-high-boundary",
+    "ip": "198.51.100.76",
+    "httpStatus": 200,
+    "response": {
+      "version": "24-June-2026",
+      "status": "ok",
+      "198.51.100.76": {
+        "network": {
+          "provider": "Example Cloud",
+          "type": "Hosting"
+        },
+        "location": {
+          "country_name": "Exampleland"
+        },
+        "detections": {
+          "proxy": false,
+          "vpn": false,
+          "compromised": false,
+          "scraper": false,
+          "tor": false,
+          "hosting": false,
+          "anonymous": false,
+          "risk": 76,
+          "confidence": 80
+        }
+      }
+    },
+    "serviceState": "ready",
+    "grade": "highRisk"
+  },
+  {
+    "name": "warning-vpn-moderate",
+    "ip": "203.0.113.20",
+    "httpStatus": 200,
+    "response": {
+      "version": "24-June-2026",
+      "status": "warning",
+      "message": "Approaching daily limit",
+      "203.0.113.20": {
+        "network": {
+          "provider": "Example VPN",
+          "type": "VPN"
+        },
+        "location": {
+          "country_name": "Exampleland",
+          "city_name": "Port City"
+        },
+        "detections": {
+          "proxy": false,
+          "vpn": true,
+          "compromised": false,
+          "scraper": false,
+          "tor": false,
+          "hosting": false,
+          "anonymous": false,
+          "risk": 10,
+          "confidence": 95
+        }
+      }
+    },
+    "serviceState": "ready",
+    "grade": "moderate"
+  },
+  {
+    "name": "tor-high-risk-with-missing-fields",
+    "ip": "203.0.113.30",
+    "httpStatus": 200,
+    "response": {
+      "version": "24-June-2026",
+      "status": "ok",
+      "203.0.113.30": {
+        "detections": {
+          "tor": true
+        }
+      }
+    },
+    "serviceState": "ready",
+    "grade": "highRisk"
+  },
+  {
+    "name": "missing-flag-is-unknown",
+    "ip": "192.0.2.15",
+    "httpStatus": 200,
+    "response": {
+      "version": "24-June-2026",
+      "status": "ok",
+      "192.0.2.15": {
+        "detections": {
+          "proxy": false,
+          "vpn": false,
+          "compromised": false,
+          "scraper": false,
+          "hosting": false,
+          "anonymous": false,
+          "risk": 0,
+          "confidence": 100
+        }
+      }
+    },
+    "serviceState": "ready",
+    "grade": "unknown"
+  },
+  {
+    "name": "missing-risk-is-unknown",
+    "ip": "192.0.2.16",
+    "httpStatus": 200,
+    "response": {
+      "version": "24-June-2026",
+      "status": "ok",
+      "192.0.2.16": {
+        "detections": {
+          "proxy": false,
+          "vpn": false,
+          "compromised": false,
+          "scraper": false,
+          "tor": false,
+          "hosting": false,
+          "anonymous": false
+        }
+      }
+    },
+    "serviceState": "ready",
+    "grade": "unknown"
+  },
+  {
+    "name": "key-mismatch-fails",
+    "ip": "192.0.2.20",
+    "httpStatus": 200,
+    "response": {
+      "version": "24-June-2026",
+      "status": "ok",
+      "192.0.2.99": {
+        "detections": {
+          "proxy": false,
+          "vpn": false,
+          "compromised": false,
+          "scraper": false,
+          "tor": false,
+          "hosting": false,
+          "anonymous": false,
+          "risk": 0
+        }
+      }
+    },
+    "serviceState": "failed"
+  },
+  {
+    "name": "denied-quota-exhausted",
+    "ip": "192.0.2.40",
+    "httpStatus": 429,
+    "response": {
+      "status": "denied",
+      "message": "Your daily query limit has been exhausted."
+    },
+    "serviceState": "quotaExhausted"
+  },
+  {
+    "name": "denied-invalid-key",
+    "ip": "192.0.2.41",
+    "httpStatus": 401,
+    "response": {
+      "status": "denied",
+      "message": "Invalid API key supplied."
+    },
+    "serviceState": "invalidKey",
+    "hasKey": true
+  },
+  {
+    "name": "denied-other-403",
+    "ip": "192.0.2.42",
+    "httpStatus": 403,
+    "response": {
+      "status": "denied",
+      "message": "Access denied by upstream rule."
+    },
+    "serviceState": "denied"
+  },
+  {
+    "name": "error-400",
+    "ip": "192.0.2.43",
+    "httpStatus": 400,
+    "response": {
+      "status": "error",
+      "message": "Malformed query."
+    },
+    "serviceState": "failed"
+  },
+  {
+    "name": "denied-proxy-address-needs-key-401",
+    "ip": "192.0.2.44",
+    "httpStatus": 401,
+    "response": {
+      "status": "denied",
+      "message": "Your access to the API has been blocked due to using a proxy server to perform your query. Please signup for an account to re-enable access by proxy."
+    },
+    "serviceState": "needsKey"
+  },
+  {
+    "name": "denied-proxy-address-needs-key-403",
+    "ip": "192.0.2.45",
+    "httpStatus": 403,
+    "response": {
+      "status": "denied",
+      "message": "Your access to the API has been blocked due to using a proxy server to perform your query. Please signup for an account to re-enable access by proxy."
+    },
+    "serviceState": "needsKey"
+  },
+  {
+    "name": "denied-401-without-key-is-not-invalid-key",
+    "ip": "192.0.2.46",
+    "httpStatus": 401,
+    "response": {
+      "status": "denied",
+      "message": "Unauthorized."
+    },
+    "serviceState": "denied"
+  },
+  {
+    "name": "denied-429-free-queries-exhausted",
+    "ip": "192.0.2.47",
+    "httpStatus": 429,
+    "response": {
+      "status": "denied",
+      "message": "1,000 Free queries exhausted."
+    },
+    "serviceState": "quotaExhausted"
+  },
+  {
+    "name": "denied-429-too-fast",
+    "ip": "192.0.2.48",
+    "httpStatus": 429,
+    "response": {
+      "status": "denied",
+      "message": "You're sending more than 200 requests per second."
+    },
+    "serviceState": "rateLimited"
+  },
+  {
+    "name": "denied-429-unclear",
+    "ip": "192.0.2.49",
+    "httpStatus": 429,
+    "response": {
+      "status": "denied",
+      "message": "Please try later."
+    },
+    "serviceState": "denied"
+  }
+]

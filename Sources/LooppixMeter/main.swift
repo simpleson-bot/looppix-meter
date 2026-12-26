@@ -1,0 +1,298 @@
+import AppKit
+import SwiftUI
+import Combine
+import MeterCore
+
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let model = MeterModel()
+    private var item: NSStatusItem!
+    private let panel = StatusPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+    private var panelHost: ClearMeterHost<MeterWindowContent>!
+    private var outsideMonitor: Any?
+    private var observers: [NSObjectProtocol] = []
+    private var demoWindow: NSWindow?
+    private var analysisWindow: NSWindow?
+    private let analysis = UsageAnalysisModel()
+    private var usageSubscription: AnyCancellable?
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        let mainMenu = NSMenu()
+        let appMenu = NSMenu(); appMenu.addItem(withTitle: "退出 Looppix Meter", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let appItem = NSMenuItem(); appItem.submenu = appMenu; mainMenu.addItem(appItem)
+        let windowMenu = NSMenu(title: "窗口"); windowMenu.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let windowItem = NSMenuItem(title: "窗口", action: nil, keyEquivalent: ""); windowItem.submenu = windowMenu; mainMenu.addItem(windowItem)
+        NSApp.mainMenu = mainMenu
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.target = self; item.button?.action = #selector(togglePanel)
+        item.button?.setAccessibilityLabel("Looppix Meter，Codex 额度")
+        panel.isFloatingPanel = true; panel.hidesOnDeactivate = false
+        panel.level = .floating; panel.isOpaque = false; panel.backgroundColor = .clear
+        panel.hasShadow = true; panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.transient, .fullScreenAuxiliary, .moveToActiveSpace]
+        panel.title = "Looppix Meter"
+        panelHost = ClearMeterHost(rootView: MeterWindowContent(model: model))
+        panelHost.wantsLayer = true; panelHost.layer?.backgroundColor = NSColor.clear.cgColor
+        panel.contentView = panelHost
+        outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor in self?.closePanel() }
+        }
+        panel.onEscape = { [weak self] in
+            guard let self else { return }
+            if self.model.frostControlsVisible { self.model.frostControlsVisible = false }
+            else if self.model.resetDetailsVisible { self.model.resetDetailsVisible = false }
+            else { self.closePanel() }
+        }
+        model.onChange = { [weak self] in self?.updateItem() }
+        model.onShowColorPicker = { [weak self] in self?.closePanel() }
+        model.onShowAnalysis = { [weak self] in self?.showAnalysis() }
+        model.onShowUsagePart = { [weak self] grouping, part in
+            guard let self else { return }
+            self.analysis.days = 7; self.analysis.byConversation = false
+            self.analysis.selectedProject = grouping == .projects && part?.isOther == false ? part?.id : nil
+            if grouping == .tasks, let part, !part.isOther { self.analysis.selectedRankID = part.id }
+            self.showAnalysis()
+        }
+        usageSubscription = analysis.$updatedAt.compactMap { $0 }.sink { [weak self] date in
+            guard let self else { return }
+            self.model.usageDistribution = UsageDistribution.make(tasks: self.analysis.tasks, titles: self.analysis.titles, now: date, fileCount: self.analysis.fileCount)
+        }
+        let center = NSWorkspace.shared.notificationCenter
+        observers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.model.sleep(); self?.analysis.pause() } })
+        observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.model.wake(); self?.analysis.start() } })
+        let args = CommandLine.arguments
+        if let index = args.firstIndex(of: "--preview"), args.count > index + 1, let state = MeterState(rawValue: args[index + 1]) {
+            model.applyPreview(state)
+        } else if !args.contains("--render-previews") && !args.contains("--surface-demo") && !args.contains("--analysis-demo") { model.start(); analysis.start() }
+        updateItem()
+        if args.contains("--show-analysis") { showAnalysis() }
+        if args.contains("--analysis-demo") { model.applyPreview(.green); showAnalysis(sample: UsageAnalysisModel.sample(empty: args.contains("--empty"))) }
+        if args.contains("--surface-demo") { model.applyPreview(.green); demoWindow = makeSurfaceDemo(theme: args.contains("--light") ? "light" : "dark") }
+        if args.contains("--show") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.togglePanel() } }
+        if let index = args.firstIndex(of: "--render-previews"), args.count > index + 1 {
+            renderPreviews(to: URL(fileURLWithPath: args[index + 1])); NSApp.terminate(nil)
+        }
+    }
+    private func showAnalysis(sample: UsageAnalysisModel? = nil) {
+        closePanel()
+        if analysisWindow == nil {
+            let window = UsageAnalysisWindow(contentRect: NSRect(x: 0, y: 0, width: 740, height: 600), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+            window.title = "Looppix Meter · 用量分析"; window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: UsageAnalysisView(analysis: sample ?? analysis, meter: model))
+            window.appearance = model.preferredAppearance
+            let target = sample ?? analysis
+            window.onEscape = { [weak target, weak window] in
+                if target?.selectedRankID != nil { target?.selectedRankID = nil } else { window?.performClose(nil) }
+            }
+            window.center(); analysisWindow = window
+        }
+        if sample == nil { analysis.refresh() }
+        NSApp.activate(ignoringOtherApps: true); analysisWindow?.makeKeyAndOrderFront(nil)
+    }
+    private func updateItem() {
+        let state = model.displayedState
+        let statusColor = model.menuBarColor(state)
+        if let button = item.button {
+            let icon = NSImage(size: NSSize(width: 16, height: 20), flipped: true) { rect in
+                let path = LogoMark().path(in: CGRect(x: 2, y: 0, width: 12, height: 20))
+                let context = NSGraphicsContext.current!.cgContext
+                context.setFillColor(statusColor.cgColor); context.addPath(path.cgPath); context.drawPath(using: .eoFill)
+                return true
+            }
+            icon.isTemplate = false; button.image = icon
+            button.imagePosition = .imageLeading
+            button.title = model.showPercentage && state.isQuota ? " \(model.snapshot?.tightest?.percentageText ?? "—")%" : ""
+            button.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+            button.toolTip = model.tooltip; button.setAccessibilityValue(model.tooltip)
+        }
+        let appearance = model.preferredAppearance
+        panel.appearance = appearance
+        analysisWindow?.appearance = appearance
+        DispatchQueue.main.async { [weak self] in self?.positionPanel() }
+    }
+    private func positionPanel() {
+        guard let button = item.button, let barWindow = button.window else { return }
+        let size = panelHost.fittingSize
+        guard size.width > 0, size.height > 0 else { return }
+        let anchor = barWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        let screen = barWindow.screen ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let x = min(max(anchor.midX - size.width / 2, visible.minX + 8), visible.maxX - size.width - 8)
+        let y = max(visible.minY + 8, anchor.minY - 6 - size.height)
+        let frame = NSRect(x: x, y: y, width: size.width, height: size.height)
+        if panel.frame != frame { panel.setFrame(frame, display: panel.isVisible) }
+    }
+    private func closePanel() {
+        model.resetDetailsVisible = false
+        model.frostControlsVisible = false
+        panel.orderOut(nil)
+    }
+    @objc private func togglePanel() {
+        if panel.isVisible { closePanel(); return }
+        model.refresh(panelOpened: true)
+        positionPanel()
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+    }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if let demoWindow { NSApp.activate(ignoringOtherApps: true); demoWindow.makeKeyAndOrderFront(nil) }
+        else if let analysisWindow, analysisWindow.isVisible { NSApp.activate(ignoringOtherApps: true); analysisWindow.makeKeyAndOrderFront(nil) }
+        else if !panel.isVisible { togglePanel() }
+        return false
+    }
+    func applicationWillTerminate(_ notification: Notification) {
+        model.stop(); analysis.pause()
+        if let outsideMonitor { NSEvent.removeMonitor(outsideMonitor) }
+        for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        if item != nil { NSStatusBar.system.removeStatusItem(item) }
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        demoWindow != nil
+    }
+    private func renderPreviews(to directory: URL) {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var metrics: [String: [String: Double]] = [:]
+        func render(_ preview: MeterModel, theme: String, name: String, controls: Bool = false) {
+            let view = Group {
+                if controls {
+                    FrostControls(model: preview).background(Color(nsColor: .windowBackgroundColor))
+                } else if preview.frostControlsVisible { MeterWindowContent(model: preview) }
+                else { MeterPanel(model: preview) }
+            }.environment(\.colorScheme, theme == "dark" ? .dark : .light)
+            let host = NSHostingView(rootView: view)
+            host.frame = CGRect(origin: .zero, size: host.fittingSize)
+            metrics[theme + "-" + name] = ["width": host.frame.width, "height": host.frame.height]
+            let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
+            window.contentView = host
+            host.layoutSubtreeIfNeeded(); window.displayIfNeeded()
+            if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                host.cacheDisplay(in: host.bounds, to: rep)
+                if let png = rep.representation(using: .png, properties: [:]) {
+                    try? png.write(to: directory.appendingPathComponent("\(theme)-\(name).png"))
+                }
+            }
+            window.contentView = nil
+        }
+        for theme in ["light", "dark"] {
+            for state in MeterState.allCases {
+                let preview = MeterModel(); preview.applyPreview(state); preview.appearance = theme; preview.textSizeRaw = "standard"; preview.backgroundRaw = "solid"; preview.accentHex = "#199A61"; preview.frostTransparency = FrostTransparency.defaultValue
+                render(preview, theme: theme, name: state.rawValue)
+            }
+            for size in MeterTextSize.allCases {
+                let preview = MeterModel(); preview.applyPreview(.green); preview.appearance = theme; preview.textSizeRaw = size.rawValue; preview.backgroundRaw = "solid"; preview.accentHex = "#199A61"; preview.frostTransparency = FrostTransparency.defaultValue
+                render(preview, theme: theme, name: "font-" + size.rawValue)
+                preview.usageGrouping = .tasks
+                render(preview, theme: theme, name: "tasks-font-" + size.rawValue)
+                preview.usageGrouping = .projects
+                preview.backgroundRaw = "frosted"
+                render(preview, theme: theme, name: "controls-" + size.rawValue, controls: true)
+                preview.frostControlsVisible = true
+                render(preview, theme: theme, name: "settings-" + size.rawValue)
+            }
+            for creditState in ["none", "zero", "no-expiry"] {
+                let preview = MeterModel(); preview.applyPreview(.green); preview.appearance = theme; preview.textSizeRaw = "standard"; preview.backgroundRaw = "solid"; preview.accentHex = "#199A61"; preview.frostTransparency = FrostTransparency.defaultValue
+                let sample = preview.snapshot!
+                let credits: ResetCredits? = creditState == "none" ? nil : ResetCredits(availableCount: creditState == "zero" ? 0 : 2, earliestKnownExpiration: nil)
+                preview.snapshot = UsageSnapshot(windows: sample.windows, fetchedAt: sample.fetchedAt, resetCredits: credits)
+                render(preview, theme: theme, name: "credits-" + creditState)
+            }
+        }
+        for theme in ["light", "dark"] {
+            for palette in UsageColorScheme.allCases {
+                let preview = MeterModel(); preview.applyPreview(.green); preview.appearance = theme; preview.backgroundRaw = "solid"
+                preview.textSizeRaw = "standard"; preview.usagePaletteRaw = palette.rawValue; preview.usageGrouping = .tasks
+                if palette == .custom { preview.usageCustomColors = ["#E9724C", "#4263C7", "#9740B8", "#2E976E"] }
+                render(preview, theme: theme, name: "palette-" + palette.rawValue)
+            }
+        }
+        for theme in ["light", "dark"] {
+            for kind in ["empty", "full"] {
+                let preview = MeterModel(); preview.applyPreview(.green); preview.appearance = theme; preview.backgroundRaw = "solid"
+                preview.textSizeRaw = MeterTextSize.allCases.last!.rawValue
+                preview.usageDistribution = kind == "empty" ? .empty : UsageDistribution(projects: [.init(id: "one", title: "单项目", tokens: 100, help: "单项目样例")], tasks: [.init(id: "one", title: "单任务", tokens: 100, help: "单任务样例")], total: 100)
+                render(preview, theme: theme, name: "summary-" + kind)
+                preview.usageGrouping = .tasks
+                render(preview, theme: theme, name: "summary-tasks-" + kind)
+            }
+        }
+        for theme in ["light", "dark"] {
+            for style in MeterBackgroundStyle.allCases {
+                let preview = MeterModel(); preview.applyPreview(.green); preview.appearance = theme; preview.textSizeRaw = "standard"; preview.accentHex = "#199A61"; preview.frostTransparency = FrostTransparency.defaultValue; preview.backgroundRaw = style.rawValue
+                render(preview, theme: theme, name: "background-" + style.rawValue)
+                render(preview, theme: theme, name: "controls-" + style.rawValue, controls: true)
+            }
+            for value in [0.0, 50.0, 100.0] {
+                let preview = MeterModel(); preview.applyPreview(.green); preview.appearance = theme; preview.textSizeRaw = "standard"; preview.backgroundRaw = "frosted"; preview.accentHex = "#199A61"; preview.frostTransparency = value
+                render(preview, theme: theme, name: "frost-" + String(Int(value)))
+            }
+            for (name, hex) in [("green", "#199A61"), ("blue", "#3478F6"), ("cyan", "#00A6B0"), ("purple", "#9B69E8"), ("white", "#FFFFFF")] {
+                let preview = MeterModel(); preview.applyPreview(.green); preview.appearance = theme; preview.textSizeRaw = "standard"; preview.backgroundRaw = "solid"; preview.accentHex = hex
+                render(preview, theme: theme, name: "accent-" + name)
+            }
+        }
+        for theme in ["light", "dark"] {
+            for variant in ["standard", "largest", "empty", "detail", "largest-detail", "missing-instruction", "palette-colorful", "palette-custom", "conversation"] {
+                let preview = MeterModel(); preview.applyPreview(.green); preview.appearance = theme
+                if variant == "palette-colorful" { preview.usagePaletteRaw = "colorful" }
+                if variant == "palette-custom" { preview.usagePaletteRaw = "custom"; preview.usageCustomColors = ["#D8583B", "#5278D4", "#329C86", "#C28A2F"] }
+                preview.textSizeRaw = variant == "largest" ? "extraLarge" : "standard"
+                if variant.contains("largest") { preview.textSizeRaw = MeterTextSize.allCases.last!.rawValue }
+                let demo = UsageAnalysisModel.sample(empty: variant == "empty")
+                if variant == "conversation" { demo.byConversation = true }
+                if variant == "missing-instruction" { for i in demo.tasks.indices { demo.tasks[i].instruction = nil } }
+                if variant.contains("detail") {
+                    demo.selectedProject = "/Projects/Looppix Meter"
+                    if variant.contains("largest"), let index = demo.tasks.firstIndex(where: { $0.tokens.total == 420_000 }) {
+                        demo.tasks[index].instruction = TaskInstruction("请修复 Codex 自动识别，检查中文目录和新旧安装位置。\n" + String(repeating: "保持本地处理，不增加模型调用；检查断网恢复、菜单栏颜色和后台进程清理。\n", count: 40))
+                    }
+                    demo.selectedRankID = demo.ranks.first?.id
+                }
+                let view = UsageAnalysisView(analysis: demo, meter: preview).environment(\.colorScheme, theme == "dark" ? .dark : .light)
+                let host = NSHostingView(rootView: view); host.frame = NSRect(x: 0, y: 0, width: 740, height: 600)
+                let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+                window.appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua); window.contentView = host
+                host.layoutSubtreeIfNeeded(); window.displayIfNeeded()
+                if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    if let png = rep.representation(using: .png, properties: [:]) { try? png.write(to: directory.appendingPathComponent("\(theme)-analysis-\(variant).png")) }
+                }
+                metrics[theme + "-analysis-" + variant] = ["width": 740, "height": 600]
+                window.contentView = nil
+            }
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: metrics, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: directory.appendingPathComponent("render-metrics.json"))
+        }
+        print("Rendered light/dark states, text sizes and reset-credit variants to \(directory.path)")
+    }
+}
+
+if CommandLine.arguments.contains("--check-usage") {
+    let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CODEX_HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex").path)
+    let cache = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Looppix Meter/usage-index-v2.json")
+    let index = UsageIndex(codexHome: home, cacheURL: cache)
+    let result = index.scan()
+    let next = index.scan()
+    let safe: [String: Any] = ["files": result.fileCount, "tasks": result.tasks.count, "active": result.activeCount, "partial": result.tasks.filter { $0.partial }.count, "tokens": result.tasks.reduce(Int64(0)) { $0 + $1.tokens.total }, "projects": Set(result.tasks.map(\.project)).count, "skipped": result.skippedRecords, "unreadable": result.unreadableFiles, "bytesRead": result.bytesRead, "secondScanBytes": next.bytesRead, "namedConversations": ConversationTitles.read(codexHome: home).count, "namedTasks": result.tasks.filter { $0.instruction?.title.isEmpty == false }.count, "excerptTruncated": result.tasks.filter { $0.instruction?.truncated == true }.count]
+    print(String(decoding: try JSONSerialization.data(withJSONObject: safe, options: [.sortedKeys]), as: UTF8.self))
+    exit(result.unreadableFiles == 0 ? 0 : 1)
+} else if CommandLine.arguments.contains("--check") {
+    let located = MainActor.assumeIsolated { CodexApplications.find(custom: UserDefaults.standard.string(forKey: "codexPath")) }
+    if let path = located {
+        do {
+            let snapshot = try CodexRPC().fetch(path: path)
+            let safe: [String: Any] = ["state": snapshot.state.rawValue, "windowCount": snapshot.windows.count,
+                "remaining": snapshot.tightest?.remaining ?? -1, "resetCount": snapshot.resetCredits?.availableCount ?? -1, "periodsMinutes": snapshot.windows.map { $0.durationMinutes ?? -1 },
+                "resetsAt": snapshot.windows.map { $0.resetsAt?.timeIntervalSince1970 ?? -1 }]
+            let data = try JSONSerialization.data(withJSONObject: safe, options: [.sortedKeys])
+            print(String(data: data, encoding: .utf8)!); exit(snapshot.state.isQuota ? 0 : 2)
+        } catch { print("Codex read failed: \(error)"); exit(1) }
+    } else { print("Codex executable missing"); exit(1) }
+} else {
+    MainActor.assumeIsolated {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.run()
+    }
+}
