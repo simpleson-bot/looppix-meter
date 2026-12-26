@@ -210,7 +210,7 @@ public enum PurityText {
 
     public static func keyDetail(_ state: PurityKeyState) -> String {
         switch state {
-        case .unknown: return "还没查到钥匙串里有没有密钥。可以重新查询；直接保存会覆盖可能已有的密钥。"
+        case .unknown: return "尚未确认钥匙串里是否保存了密钥。可以重新查询；直接保存会覆盖可能已有的密钥。"
         case .missing: return "不填也能检测，但该网站可能拒绝 VPN 或代理地址。"
         case .presentUnverified: return "钥匙串里有密钥。点“检测”时才会读取，系统可能会请你允许。"
         case .ready: return "最近一次检测已读到密钥。该网站是否认可，以检测结果为准。"
@@ -688,20 +688,22 @@ public final class PurityClient: @unchecked Sendable {
         case failed
     }
 
+    private typealias HTTPResponse = (statusCode: Int, body: Data)
+
     private final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessionTaskDelegate, @unchecked Sendable {
         private let lock = NSLock()
         private let maxBytes: Int
         private var statusCode = 0
         private var buffer = Data()
         private var rejected = false
-        private var continuation: CheckedContinuation<(Int, Data), Error>?
+        private var continuation: CheckedContinuation<HTTPResponse, Error>?
 
-        init(maxBytes: Int, continuation: CheckedContinuation<(Int, Data), Error>) {
+        init(maxBytes: Int, continuation: CheckedContinuation<HTTPResponse, Error>) {
             self.maxBytes = maxBytes
             self.continuation = continuation
         }
 
-        private func finish(_ result: Result<(Int, Data), Error>) {
+        private func finish(_ result: Result<HTTPResponse, Error>) {
             lock.lock()
             let cont = continuation
             continuation = nil
@@ -860,7 +862,7 @@ public final class PurityClient: @unchecked Sendable {
         }
     }
 
-    private func getBounded(url: URL, deadline: Date, cancelToken: AntigravityCancelToken?) async throws -> (statusCode: Int, body: Data) {
+    private func getBounded(url: URL, deadline: Date, cancelToken: AntigravityCancelToken?) async throws -> HTTPResponse {
         if cancelToken?.isCancelled == true || Task.isCancelled { throw CancellationError() }
         let remaining = deadline.timeIntervalSinceNow
         guard remaining > 0 else { throw FetchError.failed }
