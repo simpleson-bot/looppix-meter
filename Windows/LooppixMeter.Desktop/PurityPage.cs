@@ -15,6 +15,8 @@ sealed partial class MeterWindow {
     DispatcherTimer? countdown;
     Button? purityCheckButton;
     ScrollViewer? page;
+    // The texts of a running check, updated in place: no rebuild, so focus and scroll position are never touched.
+    (TextBlock Headline,TextBlock Count,Spoken Title,(Spoken Row,TextBlock Delay,TextBlock Place)[] Rows)? progressView;
     internal bool PurityOpen=>purityPage;
     internal bool AddressVisible=>showAddress;
     internal bool CountdownActive=>countdown?.IsEnabled==true;
@@ -30,6 +32,37 @@ sealed partial class MeterWindow {
         page.Offset=new Vector(0,Math.Clamp(to.Value,0,Math.Max(0,page.Extent.Height-page.Viewport.Height)));return true;
     }
 
+    void PurityProgressed()=>Dispatcher.UIThread.Post(ShowProgress);
+    // Reads the present state instead of what was posted, so a late call cannot bring back old progress.
+    void ShowProgress(){
+        if(!purityPage||progressView is not {} view||M.Purity.Progress is not {} steps)return;
+        // Only the headline is a live region. It changes once, so a screen reader is not interrupted by every site.
+        var title=PurityText.CheckingTitle(steps);if(view.Headline.Text!=title)view.Headline.Text=title;
+        var done=steps.Count(s=>s.State!=PurityStepState.Waiting);view.Count.Text=$"{done} / {steps.Count} 已完成";view.Title.Words=$"6 个 AI 网站，已完成 {done} 个";
+        for(var i=0;i<steps.Count;i++){
+            var step=steps[i];var (row,delay,place)=view.Rows[i];row.Words=PurityText.StepSpoken(step);
+            delay.Text=step.State switch{PurityStepState.Waiting=>"",PurityStepState.Silent=>"—",_=>step.LatencyMs+" ms"};
+            place.Text=PurityText.StepValue(step);place.Foreground=Ui.Brush(step.State switch{PurityStepState.Waiting=>Ui.Secondary(app.Dark),PurityStepState.Silent=>GradeColor(PurityGrade.B,app.Dark),_=>Ui.Ink(app.Dark)});
+        }
+        // A very long country name can add a line; keep the panel on the tray then.
+        if(IsVisible){var before=Bounds.Height;UpdateLayout();if(Math.Abs(Bounds.Height-before)>.5)PositionAtTray();}
+    }
+    Control Progress(TextBlock headline,IReadOnlyList<PurityStep> steps){
+        var rows=new StackPanel{Spacing=7};Grid.SetIsSharedSizeScope(rows,true);
+        var count=Ui.Text(app,"",11,color:Ui.Secondary(app.Dark));count.HorizontalAlignment=HorizontalAlignment.Right;AutomationProperties.SetAutomationId(count,"purity-progress");
+        var title=new Spoken("",Pair(Ui.Text(app,"6 个 AI 网站",11,true),count));rows.Children.Add(title);
+        var views=steps.Select(s=>SiteRow(s.Name,"","",Ui.Ink(app.Dark))).ToArray();foreach(var view in views)rows.Children.Add(view.Row);
+        progressView=(headline,count,title,views);ShowProgress();return Ui.Card(app,rows);
+    }
+    (Spoken Row,TextBlock Delay,TextBlock Place) SiteRow(string name,string delayText,string placeText,string color){
+        var row=new Grid{ColumnDefinitions=[new(GridLength.Star),new(GridLength.Auto){SharedSizeGroup="ms"},new(new GridLength(10)),new(GridLength.Auto){SharedSizeGroup="place"}]};
+        var label=Ui.Text(app,name,11);label.VerticalAlignment=VerticalAlignment.Top;row.Children.Add(label);
+        var delay=Ui.Text(app,delayText,11,color:Ui.Secondary(app.Dark));delay.VerticalAlignment=VerticalAlignment.Top;delay.HorizontalAlignment=HorizontalAlignment.Right;Grid.SetColumn(delay,1);row.Children.Add(delay);
+        // A few country names are very long; they wrap instead of pushing the site name out.
+        var place=Ui.Wrapped(app,placeText,11,color);place.MaxWidth=80*M.Prefs.FontScale;place.FontWeight=FontWeight.SemiBold;place.TextAlignment=TextAlignment.Right;place.HorizontalAlignment=HorizontalAlignment.Right;Grid.SetColumn(place,3);row.Children.Add(place);
+        return (new Spoken("",row),delay,place);
+    }
+
     Control PurityHeader(){
         var back=Ui.IconButton(app,Icons.Back,"purity-back","返回额度页（Esc）",ClosePurity);
         var title=Ui.Text(app,"网络纯净度",14,true);
@@ -42,10 +75,10 @@ sealed partial class MeterWindow {
         if(!ReferenceEquals(addressOwner,result))showAddress=false;
         var ink=Ui.Ink(app.Dark);var secondary=Ui.Secondary(app.Dark);var body=new StackPanel{Spacing=8,Margin=new Thickness(22,2,22,16)};
         // A Ready state restored after a network change or wake still describes the old route, so it needs its own headline.
-        var stale=state==PurityState.Ready&&previous;
+        var stale=state==PurityState.Ready&&previous;TextBlock? headline=null;progressView=null;
         if(current&&result!.Score is {} score)body.Children.Add(Verdict(result,score));
         else{
-            var headline=Ui.Text(app,stale?"需要重新检测":purity.StatusTitle,20,true);AutomationProperties.SetLiveSetting(headline,AutomationLiveSetting.Polite);body.Children.Add(headline);
+            headline=Ui.Text(app,stale?"需要重新检测":purity.StatusTitle,20,true);AutomationProperties.SetLiveSetting(headline,AutomationLiveSetting.Polite);body.Children.Add(headline);
         }
         var explain=Ui.Wrapped(app,stale?"下面是上次结果，网络可能已经变化。":purity.StatusDetail,12,current?ink:secondary);if(current)explain.FontWeight=FontWeight.SemiBold;
         body.Children.Add(current&&state==PurityState.Ready?new Spoken(PurityText.ResultSpoken(result!),explain):explain);
@@ -59,9 +92,12 @@ sealed partial class MeterWindow {
         purityCheckButton=check;
         UpdateCheckButton(check);
 
+        // While a check runs only its own progress is shown; an older result comes back if the check is stopped.
+        if(state==PurityState.Checking){if(purity.Progress is {} steps&&headline is not null)body.Children.Add(Progress(headline,steps));return body;}
         if(result is null)return body;
         if(previous){var heading=Ui.Row(Ui.Text(app,"上次结果",12,true),Ui.Text(app,When(result.CheckedAt),10.5,color:secondary));heading.Margin=new Thickness(0,6,0,0);body.Children.Add(heading);}
-        body.Children.Add(Ui.Card(app,Facts(result,previous)));
+        // Without any exit there is nothing to say about the line.
+        if(previous||result.ExitCount>0)body.Children.Add(Ui.Card(app,Facts(result,previous)));
         if(result.Sites.Count>0)body.Children.Add(Ui.Card(app,Sites(result,previous)));
         var fine=result.Provider is {} provider?"运营商 "+provider:"";
         if(!previous)fine=(fine==""?"":fine+" · ")+"检测于 "+When(result.CheckedAt);
@@ -110,6 +146,7 @@ sealed partial class MeterWindow {
         string? Mark(bool bad,PurityGrade grade)=>previous?Ui.Secondary(app.Dark):bad?GradeColor(grade,app.Dark):null;
         void Add(string label,string value,bool bad=false,PurityGrade grade=PurityGrade.C)=>rows.Children.Add(new Spoken(label+"，"+value,Fact(label,value,Mark(bad,grade))));
         if(previous){Add("参考等级",PurityText.GradeTitle(r.Grade));if(r.Score is {} score)Add("纯净度",score.ToString());Add("当时情况",PurityText.ResultDetail(r));}
+        if(r.ExitCount==0)return rows;
         Add("线路类型",PurityText.Line(r),r.ExitCount>1||r.Hosting==true,r.ExitCount>1?PurityGrade.B:PurityGrade.C);
         Add("出口地区",PurityText.Region(r),r.Supported==false,PurityGrade.F);
         Add("VPN / 代理",PurityText.VpnProxy(r),r.VpnOrProxy==true);
@@ -119,20 +156,15 @@ sealed partial class MeterWindow {
         return rows;
     }
     Control Sites(PurityResult r,bool previous){
-        var secondary=Ui.Secondary(app.Dark);var scale=M.Prefs.FontScale;var rows=new StackPanel{Spacing=7};Grid.SetIsSharedSizeScope(rows,true);
+        var secondary=Ui.Secondary(app.Dark);var rows=new StackPanel{Spacing=7};Grid.SetIsSharedSizeScope(rows,true);
         string Tone(PurityGrade grade)=>previous?secondary:GradeColor(grade,app.Dark);
         var summary=PurityText.SiteSummary(r);
         var title=Ui.Text(app,previous?"6 个 AI 网站 · 上次":"6 个 AI 网站",11,true);
         var total=Ui.Wrapped(app,summary,11,Tone(summary=="出口一致"?PurityGrade.APlus:r.ExitCount==0?PurityGrade.F:PurityGrade.B));total.FontWeight=FontWeight.SemiBold;total.TextAlignment=TextAlignment.Right;AutomationProperties.SetAutomationId(total,"purity-summary");
         rows.Children.Add(new Spoken(title.Text+"，"+summary,Pair(title,total)));
         foreach(var site in r.Sites){
-            var row=new Grid{ColumnDefinitions=[new(GridLength.Star),new(GridLength.Auto){SharedSizeGroup="ms"},new(new GridLength(10)),new(GridLength.Auto){SharedSizeGroup="place"}]};
-            var name=Ui.Text(app,site.Name,11);name.VerticalAlignment=VerticalAlignment.Top;row.Children.Add(name);
-            var delay=Ui.Text(app,site.LatencyMs is {} ms?ms+" ms":"—",11,color:secondary);delay.VerticalAlignment=VerticalAlignment.Top;delay.HorizontalAlignment=HorizontalAlignment.Right;Grid.SetColumn(delay,1);row.Children.Add(delay);
             var color=site.Status switch{"不支持地区"=>Tone(PurityGrade.F),"出口不同" or "无响应"=>Tone(PurityGrade.B),_=>previous?secondary:Ui.Ink(app.Dark)};
-            // A few country names are very long; they wrap instead of pushing the site name out.
-            var place=Ui.Wrapped(app,PurityText.SiteValue(site),11,color);place.MaxWidth=80*scale;place.FontWeight=FontWeight.SemiBold;place.TextAlignment=TextAlignment.Right;place.HorizontalAlignment=HorizontalAlignment.Right;Grid.SetColumn(place,3);row.Children.Add(place);
-            rows.Children.Add(new Spoken((previous?"上次，":"")+PurityText.SiteSpoken(site),row));
+            var row=SiteRow(site.Name,site.LatencyMs is {} ms?ms+" ms":"—",PurityText.SiteValue(site),color).Row;row.Words=(previous?"上次，":"")+PurityText.SiteSpoken(site);rows.Children.Add(row);
         }
         return rows;
     }
@@ -158,6 +190,6 @@ sealed partial class MeterWindow {
         var text=purity.Busy?"检测中…":wait>0?wait+" 秒后可再次检测":purity.State==PurityState.Idle?"检测":"重新检测";
         button.IsEnabled=!purity.Busy&&wait<=0;AutomationProperties.SetName(button,text);if(button.Content is TextBlock label)label.Text=text;
         countdown?.Stop();countdown=null;if(purity.Busy||wait<=0||!IsVisible)return;
-        countdown=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};countdown.Tick+=(_,_)=>{UpdateCheckButton(button);if(button.IsEnabled)RestoreFocus();};countdown.Start();
+        countdown=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};countdown.Tick+=(_,_)=>{UpdateCheckButton(button);if(button.IsEnabled&&FocusManager?.GetFocusedElement() is not Button)RestoreFocus();};countdown.Start();
     }
 }

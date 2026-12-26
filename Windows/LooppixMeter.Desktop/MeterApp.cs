@@ -91,7 +91,10 @@ public sealed class MeterController: IAsyncDisposable {
     int agyProbeGeneration;
     readonly object agyProbeGate=new();
     // Simulated purity check for previews; layout checks swap it to reach every state without a network.
-    internal Func<Task<(PurityState State,PurityResult? Result)>> DemoCheck=async()=>{await Task.Delay(900);return Program.PreviewPurity is {} scene?Demo.PurityScene(scene):(PurityState.Ready,Demo.Purity(PurityGrade.B));};
+    internal Func<Task<(PurityState State,PurityResult? Result)>> DemoCheck=()=>Task.FromResult(Program.PreviewPurity is {} scene?Demo.PurityScene(scene):(PurityState.Ready,Demo.Purity(PurityGrade.B)));
+    // The preview plays the sites one by one; layout checks report them by hand through DemoReport instead.
+    internal TimeSpan DemoPace=Program.VisualTesting?TimeSpan.Zero:TimeSpan.FromMilliseconds(450);
+    internal Action<PurityStep>? DemoReport;
     internal TimeSpan DemoClock;
     public MeterController(
         bool preview,
@@ -112,7 +115,13 @@ public sealed class MeterController: IAsyncDisposable {
         Service=codexService??(preview?new(Demo.Quota()):new(ct=>CodexLocator.FindAsync(Prefs.CodexPath,ct)));
         if(preview){
             Antigravity=simulated??new AntigravityService(demo:Demo.Antigravity());
-            Purity=new PurityService(async(_,_,at)=>{var (state,result)=await DemoCheck();return (state,result is null?null:result with{CheckedAt=at});},purityKeyStore??new MemoryPurityKeyStore(),()=>DateTimeOffset.Now+DemoClock);
+            Purity=new PurityService(async(_,ct,at,report)=>{
+                DemoReport=report;var (state,result)=await DemoCheck();
+                if(DemoPace>TimeSpan.Zero&&result is not null){
+                    foreach(var i in new[]{4,0,1,5,2,3}){await Task.Delay(DemoPace,ct);report(Demo.Step(result.Sites[i]));}
+                    if(result.ExitCount>0)await Task.Delay(DemoPace*4,ct);
+                }
+                return (state,result is null?null:result with{CheckedAt=at});},purityKeyStore??new MemoryPurityKeyStore(),()=>DateTimeOffset.Now+DemoClock);
         }else{
             // Never probe agy synchronously on the UI thread; default-off until the 5s background probe finds it.
             Antigravity=simulated??new AntigravityService(ct=>AntigravityLocator.FindAsync(Prefs.AntigravityPath,ct),enabled:Prefs.AntigravityEnabled==true);
@@ -247,7 +256,8 @@ static class Demo {
     static PurityResult WithSites(PurityResult r,int[]? other=null,int[]? silent=null)=>r with {Sites=PurityClient.Targets.Select((t,i)=>
         silent?.Contains(i)==true?new PuritySite(t.Name,null,null,"无响应"):
         new PuritySite(t.Name,65+i*10,r.CountryCode,r.Supported==false?"不支持地区":other?.Contains(i)==true?"出口不同":"一致",other?.Contains(i)!=true)).ToArray()};
-    internal static readonly string[] PurityScenes=["two-exits","unsupported","partial","no-response","unmarked","needs-key","mixed"];
+    internal static PurityStep Step(PuritySite s)=>s.SameExit is null?new(s.Name,PurityStepState.Silent):new(s.Name,PurityStepState.Answered,s.LatencyMs,s.CountryCode);
+    internal static readonly string[] PurityScenes=["two-exits","unsupported","partial","partial-deducted","no-response","unmarked","needs-key","mixed"];
     internal static (PurityState State,PurityResult? Result) PurityScene(string scene) {
         var clean=Purity(PurityGrade.APlus);
         var unmarked=new PurityResult("203.0.113.61",clean.CheckedAt,"US",Warp:false);
@@ -255,6 +265,7 @@ static class Demo {
             "two-exits"=>(PurityState.Ready,WithSites(clean with {Ip="198.51.100.24",ExitCount=2},other:[5])),
             "unsupported"=>(PurityState.Ready,WithSites(clean with {CountryCode="HK",Region=null,City=null,Provider="示例主机商",NetworkType="Hosting",Vpn=true,Hosting=true})),
             "partial"=>(PurityState.Ready,WithSites(clean,silent:[3,5])),
+            "partial-deducted"=>(PurityState.Ready,WithSites(clean with {Provider="示例主机商",NetworkType="Hosting",Vpn=true,Hosting=true},silent:[3,5])),
             "no-response"=>(PurityState.Ready,WithSites(new PurityResult(null,clean.CheckedAt,ExitCount:0),silent:[0,1,2,3,4,5])),
             "unmarked"=>(PurityState.Ready,WithSites(unmarked)),
             "needs-key"=>(PurityState.NeedsKey,WithSites(unmarked)),

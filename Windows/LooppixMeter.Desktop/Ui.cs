@@ -85,11 +85,11 @@ static class Ui {
 }
 // Several texts that belong together, read out as one sentence.
 sealed class Spoken:Decorator {
-    readonly string name;
-    public Spoken(string name,Control child){this.name=name;Child=child;}
+    internal string Words;
+    public Spoken(string words,Control child){Words=words;Child=child;}
     protected override Avalonia.Automation.Peers.AutomationPeer OnCreateAutomationPeer()=>new Peer(this);
     sealed class Peer(Spoken owner):Avalonia.Automation.Peers.ControlAutomationPeer(owner) {
-        protected override string GetNameCore()=>owner.name;
+        protected override string GetNameCore()=>owner.Words;
         protected override Avalonia.Automation.Peers.AutomationControlType GetAutomationControlTypeCore()=>Avalonia.Automation.Peers.AutomationControlType.Text;
         protected override IReadOnlyList<Avalonia.Automation.Peers.AutomationPeer> GetOrCreateChildrenCore()=>[];
         protected override bool IsContentElementCore()=>true;

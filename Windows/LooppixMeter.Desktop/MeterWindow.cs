@@ -18,6 +18,7 @@ sealed partial class MeterWindow:Window {
     Task RefreshTool()=>Codex?M.Service.Refresh(manual:true):M.Antigravity.Refresh(manual:true);
     internal void SelectTool(QuotaToolId tool){M.Prefs.SelectedTool=tool==QuotaToolId.Antigravity?"antigravity":"codex";M.Save();Refresh();if(IsVisible)PositionAtTray();}
     public MeterWindow(MeterApp app){this.app=app;Title="Looppix Meter";Width=340;SizeToContent=SizeToContent.Height;CanResize=false;ShowInTaskbar=false;Topmost=true;WindowDecorations=Avalonia.Controls.WindowDecorations.None;Background=Brushes.Transparent;Ui.Fit(this);
+        var purity=M.Purity;purity.Progressed+=PurityProgressed;Closed+=(_,_)=>purity.Progressed-=PurityProgressed;
         Deactivated+=(_,_)=>{if(!Program.Preview)Hide();};KeyDown+=(_,e)=>{if(e.Key==Key.Escape){e.Handled=true;if(purityPage)ClosePurity();else Hide();}else if(e.Key==Key.R&&e.KeyModifiers.HasFlag(KeyModifiers.Control)&&!purityPage)_ =RefreshTool();else if(purityPage&&!e.Handled)e.Handled=ScrollByKey(e.Key);};
         // Hiding the panel counts as leaving the page: the address is masked again next time; showing resumes countdown.
         PropertyChanged+=(_,e)=>{if(e.Property!=IsVisibleProperty)return;if(!IsVisible){showAddress=false;countdown?.Stop();countdown=null;}else if(purityPage&&purityCheckButton is not null){UpdateCheckButton(purityCheckButton);}};}
@@ -33,7 +34,7 @@ sealed partial class MeterWindow:Window {
         var hint=p.Background switch{"frosted"=>new[]{WindowTransparencyLevel.AcrylicBlur,WindowTransparencyLevel.Transparent,WindowTransparencyLevel.None},"translucent"=>new[]{WindowTransparencyLevel.Transparent,WindowTransparencyLevel.None},_=>new[]{WindowTransparencyLevel.None}};TransparencyLevelHint=hint;TransparencyBackgroundFallback=Ui.Brush(Ui.Surface(app.Dark));
         var alpha=p.Background switch{"solid"=>1d,"translucent"=>1-p.Transparency*(app.Dark?.0028:.002),_=>.94-p.Transparency*(app.Dark?.003:.002)};var bg=Color.Parse(Ui.Surface(app.Dark));var background=new SolidColorBrush(Color.FromArgb((byte)(255*alpha),bg.R,bg.G,bg.B));
         var root=new StackPanel();if(purityPage){root.Children.Add(PurityHeader());root.Children.Add(PurityBody());Present(root,background);return;}
-        purityCheckButton=null;
+        purityCheckButton=null;progressView=null;
         var brand=new StackPanel{Orientation=Orientation.Horizontal,Spacing=9,Children={Brand.Mark(Ui.Brush(Ui.Ink(app.Dark))),Ui.Column(Ui.Text(app,"L O O P P I X",10.5,true),Ui.Text(app,"Meter",10,color:Ui.Secondary(app.Dark)))}};
         var refresh=Ui.Button(app,"↻",()=>_ =RefreshTool(),15,"刷新 "+Tool.DisplayName()+" 额度（最短间隔 15 秒）");refresh.IsEnabled=!ToolBusy;AutomationProperties.SetName(refresh,"刷新额度");AutomationProperties.SetAutomationId(refresh,"refresh");
         var shield=Ui.Button(app,"",OpenPurity,help:"网络纯净度");shield.Content=new StackPanel{Orientation=Orientation.Horizontal,Spacing=5,Children={Ui.Icon(app,Icons.Shield,14),Ui.Text(app,"网络",11)}};shield.Padding=new Thickness(7,2);shield.VerticalContentAlignment=VerticalAlignment.Center;shield.Background=Ui.Brush(app.Dark?"#2B2C30":"#ECECE9");AutomationProperties.SetName(shield,"网络纯净度");AutomationProperties.SetAutomationId(shield,"purity-open");

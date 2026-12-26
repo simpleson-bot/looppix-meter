@@ -28,10 +28,11 @@
 
 地区优先用 proxycheck 的国家代码，缺失时按站点顺序取首个有效地区。当前规则把 CN、HK、MO、RU、BY、KP、IR、SY、CU、VE、AF、CF、SD、SS 列为不支持。WARP 取首个有值的站点，除 `off` 外均算开启。地区和 WARP 未知时各自不扣分。
 
-- 结果页依次是等级和分数、扣分原因、线路信息，以及 6 个网站各自的延迟和地区，全部直接显示。网站卡右上角写明几个出口一致、几个无响应。内容超出屏幕时可以滚动，也可以用方向键、Page Up／Page Down、Home、End。
-- 系统已断网时不评分。在线但六站都没有有效出口时显示“出口无响应”，固定 20 分、F，不查询 proxycheck。
+- 检测时先列出 6 个网站，都显示“等待中”，谁先回来就先显示它的延迟和地区。全部结束后显示“正在查询线路标记”。过程中不打分，也不判断出口是否一致。上次结果会暂时收起，检测被取消后再显示。
+- 结果页依次是等级和分数、扣分原因、线路信息，以及 6 个网站各自的延迟和地区，全部直接显示。网站卡右上角写明几个出口一致、几个无响应。能打分但有网站没响应时，扣分原因前会写明“有 N 个网站没响应，结果可能不完整”，分数不变。内容超出屏幕时可以滚动，也可以用方向键、Page Up／Page Down、Home、End。
+- 系统已断网时不评分。在线但六站都没有有效出口时显示“出口无响应，请检查网络或节点”，固定 20 分、F，不查询 proxycheck，也不显示线路信息卡。
 - proxycheck 查询失败，或机房、VPN、代理、Tor、滥用记录中任一标记缺失时，保留本轮六站结果和原因，显示“无法判断”，不显示分数和等级条。需要密钥、密钥无效或次数用完时，页面上有“去设置填写密钥”按钮。
-- 检测结果不保存。出口地址默认遮挡，点旁边的眼睛图标可临时查看。网络变化、睡眠唤醒或重新检测时，保留的旧数据标为“上次结果”并改用灰字，不再显示大号等级和等级条，也不会自动重查。
+- 检测结果不保存。出口地址默认遮挡，点旁边的眼睛图标可临时查看。网络变化、睡眠唤醒或检测失败时，保留的旧数据标为“上次结果”并改用灰字，不再显示大号等级和等级条，也不会自动重查。
 
 注意：只通过系统代理切换节点的 VPN 不会触发 Windows 的网络地址变化事件，切换代理后请手动点击重新检测。
 
@@ -71,5 +72,5 @@ Windows 与 WSL 的登录／历史目录可能不同，本版默认当前 Window
 - 离屏界面检查：`dotnet run --project Windows/LooppixMeter.VisualChecks -c Release -- .build/visual-checks`。此检查不连接真实账号、不保存偏好，不代表 Windows 实机通过。
 - 离屏检查可拆开并行：先编译，再分别加 `--theme light` 或 `--theme dark`，还可以加 `--size small`、`standard`、`large`、`extraLarge` 只跑一档字号。加 `--purity-shots <目录>` 只导出纯净度各状态的图。加 `--owner .build/owner-preview` 只导出 2 倍清晰度的评审图。
 - 更新界面的模拟状态：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --update available`，不联网、不保存设置。可选状态见 `MeterApp.cs` 里的 `UpdateScenes`。离屏检查加 `--update-shots <目录>` 只导出这些状态的图。
-- 纯净度的模拟结果：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --purity two-exits`，点“检测”后显示，不联网。可选状态见 `MeterApp.cs` 里的 `PurityScenes`。
+- 纯净度的模拟结果：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --purity two-exits`，点“检测”后会逐个模拟网站返回，再显示结果，不联网。可选状态见 `MeterApp.cs` 里的 `PurityScenes`。
 - 包检查：`python3 Windows/Scripts/verify-packages.py`（需要 7-Zip）。

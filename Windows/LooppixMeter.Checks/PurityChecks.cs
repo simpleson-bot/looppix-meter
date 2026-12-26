@@ -55,6 +55,7 @@ static class PurityChecks {
         await Responses(check);
         await Failures(check);
         await Cancellation(check);
+        await Progress(check);
         await deadline;
     }
 
@@ -66,11 +67,23 @@ static class PurityChecks {
             (clean,"没有发现问题"),(clean with{Vpn=true,Hosting=true},"识别为 VPN（−18），机房线路（−14）"),
             (clean with{CountryCode="HK",Vpn=true,Hosting=true},"地区不支持（−50），VPN（−18），机房（−14）"),
             (clean with{ExitCount=2},"有 2 个不同出口（−22）"),(clean with{ExitCount=4,Proxy=true},"有 4 个不同出口（−30），识别为代理（−18）"),
-            (clean with{ExitCount=0},"出口无响应"),(clean with{Vpn=null,Hosting=null},"出口一致，但没查到是不是 VPN 或机房，所以不打分。"),
+            (clean with{ExitCount=0},"出口无响应，请检查网络或节点"),(clean with{Vpn=null,Hosting=null},"出口一致，但没查到是不是 VPN 或机房，所以不打分。"),
             (clean with{Tor=null,Compromised=null,ExitCount=2},"有 2 个不同出口，也没查到这些标记：Tor、滥用记录，所以不打分。"),
-            (clean with{Vpn=null,Sites=[new("甲",null,null,"无响应")]},"有网站无响应，也没查到这些标记：VPN，所以不打分。")
+            (clean with{Vpn=null,Sites=[new("甲",null,null,"无响应")]},"有 1 个网站没响应，也没查到这些标记：VPN，所以不打分。"),
+            (clean with{Vpn=null,Hosting=null,ExitCount=2,Sites=[new("甲",null,null,"无响应")]},"有 2 个不同出口，有 1 个网站没响应，也没查到是不是 VPN 或机房，所以不打分。")
         })check(PurityText.ResultDetail(sample)==text,"reason "+text);
         check(PurityText.ResultSpoken(clean with{Vpn=true,Hosting=true})=="识别为 VPN，扣 18 分；机房线路，扣 14 分","reason read out");
+        // Missing answers come first, never replace the reasons and never change the score.
+        PuritySite[] gaps=[new("甲",9,"JP","一致",true),new("乙",null,null,"无响应"),new("丙",null,null,"无响应")];
+        var partial=clean with{Sites=gaps};var both=partial with{Vpn=true,Hosting=true};
+        check(partial is {Score:96,Grade:PurityGrade.APlus,Deductions.Count:0}&&PurityText.ResultDetail(partial)=="有 2 个网站没响应，结果可能不完整"&&PurityText.ResultSpoken(partial)==PurityText.ResultDetail(partial),"partial without deductions");
+        check(both is {Score:64,Grade:PurityGrade.C}&&PurityText.ResultDetail(both)=="有 2 个网站没响应，结果可能不完整。识别为 VPN（−18），机房线路（−14）"&&
+            PurityText.ResultSpoken(both)=="有 2 个网站没响应，结果可能不完整。识别为 VPN，扣 18 分；机房线路，扣 14 分","partial with deductions");
+        PurityStep waiting=new("站"),silent=new("站",PurityStepState.Silent),answered=new("站",PurityStepState.Answered,9,"HK");
+        check(PurityText.StepSpoken(waiting)=="站，等待中。"&&PurityText.StepSpoken(silent)=="站，无响应。"&&PurityText.StepSpoken(answered)=="站，延迟 9 毫秒，地区中国香港。"&&
+            PurityText.StepValue(answered with{CountryCode=null})=="没查到","running rows state delay and region only");
+        foreach(var (steps,text) in new (PurityStep[]?,string)[]{(null,"正在检测"),([waiting,answered],"正在检测"),([silent,silent],"正在检测"),([silent,answered],"正在查询线路标记")})
+            check(PurityText.CheckingTitle(steps)==text,"checking headline "+text);
         foreach(var (vpn,proxy,text) in new (bool?,bool?,string)[]{(false,false,"未发现"),(true,false,"识别为 VPN"),(false,true,"识别为代理"),(true,true,"识别为 VPN 和代理"),(null,false,"没查到"),(null,null,"没查到"),(true,null,"识别为 VPN")})
             check(PurityText.VpnProxy(clean with{Vpn=vpn,Proxy=proxy})==text,"VPN text "+text);
         foreach(var (tor,abuse,text) in new (bool?,bool?,string)[]{(false,false,"未发现"),(true,false,"识别为 Tor"),(false,true,"有滥用记录"),(true,true,"识别为 Tor，有滥用记录"),(null,null,"没查到"),(null,false,"Tor 没查到"),(false,null,"滥用记录没查到"),(true,null,"识别为 Tor，滥用记录没查到"),(null,true,"有滥用记录，Tor 没查到")})
@@ -182,7 +195,7 @@ static class PurityChecks {
         }));
         var (state,empty)=await none.CheckAsync(null);
         check(queries==0&&state==PurityState.Ready&&empty is {Score:20,Grade:PurityGrade.F,Ip:null,ExitCount:0,Sites.Count:6}&&
-            empty.Sites.All(t=>t.Status=="无响应")&&PurityText.ResultDetail(empty)=="出口无响应","all failed never query proxycheck");
+            empty.Sites.All(t=>t.Status=="无响应")&&PurityText.ResultDetail(empty)=="出口无响应，请检查网络或节点","all failed never query proxycheck");
         using var slow=new PurityClient(new FakeHandler(async (req,ct)=>{
             if(req.RequestUri!.Host=="proxycheck.io")return Reply(Lookup());
             if(req.RequestUri.Host==Hosts[0])await Task.Delay(Timeout.Infinite,ct);
@@ -267,5 +280,73 @@ static class PurityChecks {
         }));
         try{await client.CheckAsync("fake-cancel",cancel.Token);check(false,"caller cancellation must propagate");}
         catch(OperationCanceledException e){check(!e.ToString().Contains("fake-cancel")&&!e.ToString().Contains("https://"),"cancelled URL redacted");}
+    }
+
+    static async Task Progress(Action<bool,string> check) {
+        static async Task<bool> Soon(Func<bool> done){for(int i=0;i<400&&!done();i++)await Task.Delay(5);return done();}
+        // Real client, sites released one at a time and out of order.
+        var sites=Hosts.Select(_=>Gate()).ToArray();var lookup=Gate();
+        using(var service=new PurityService(new PurityClient(new FakeHandler(async (req,ct)=>{
+            var i=Array.IndexOf(Hosts,req.RequestUri!.Host);
+            if(i<0){await lookup.Task.WaitAsync(ct);return Reply(Lookup());}
+            await sites[i].Task.WaitAsync(ct);
+            return i==4?throw new HttpRequestException():Reply(Trace(i==1?"8.8.8.8":V4));
+        })),new MemoryPurityKeyStore())) {
+            int events=0;service.Progressed+=()=>Interlocked.Increment(ref events);
+            check(service.Progress is null,"no progress before a check");
+            var run=service.CheckAsync();
+            check(service.Progress is {Count:6} first&&first.All(s=>s.State==PurityStepState.Waiting)&&first.Select(s=>s.Name).SequenceEqual(Names),"six waiting sites in order");
+            var finished=new HashSet<int>();var ok=true;
+            foreach(var i in new[]{3,4,1,0,5,2}) {
+                sites[i].SetResult();finished.Add(i);
+                ok&=await Soon(()=>service.Progress!.Count(s=>s.State!=PurityStepState.Waiting)==finished.Count);
+                var steps=service.Progress!;
+                ok&=steps.Select((s,n)=>s.State==(!finished.Contains(n)?PurityStepState.Waiting:n==4?PurityStepState.Silent:PurityStepState.Answered)&&(s.State==PurityStepState.Answered)==(s is {LatencyMs:>=0,CountryCode:"JP"})).All(x=>x);
+                ok&=service is {Result:null,Busy:true,State:PurityState.Checking}&&!string.Concat(steps).Contains("93.184")&&!JsonSerializer.Serialize(steps).Contains("8.8.8.8");
+                ok&=PurityText.CheckingTitle(steps)==(finished.Count==6?"正在查询线路标记":"正在检测");
+            }
+            check(ok&&events==6,"each site appears once, without address, verdict or official result");
+            lookup.SetResult();await run;
+            check(service is {Progress:null,Busy:false,ResultIsPrevious:false,Result.ExitCount:2}&&events==6,"finished check leaves no progress");
+        }
+        // Whatever ends a check also drops its progress; late reports change nothing and raise nothing.
+        foreach(var end in new[]{"save","clear","offline","change","dispose","failure"}) {
+            var reports=new List<Action<PurityStep>>();var holds=new List<TaskCompletionSource<(PurityState,PurityResult?)>>();var at=DateTimeOffset.Now;
+            var old=new PurityResult(V4,at,Proxy:false,Vpn:false,Tor:false,Hosting:false,Compromised:false);
+            using var service=new PurityService((_,_,_,report)=>{reports.Add(report);var hold=new TaskCompletionSource<(PurityState,PurityResult?)>(TaskCreationOptions.RunContinuationsAsynchronously);holds.Add(hold);return hold.Task;},new MemoryPurityKeyStore(),()=>at);
+            var run=service.CheckAsync();await Soon(()=>holds.Count==1);holds[0].SetResult((PurityState.Ready,old));await run;at=at.AddMinutes(1);
+            run=service.CheckAsync();await Soon(()=>holds.Count==2);
+            reports[0](new(Names[0],PurityStepState.Answered,1,"US"));
+            check(service.Progress!.All(s=>s.State==PurityStepState.Waiting),"report of the finished check stays out of the next one");
+            reports[1](new(Names[2],PurityStepState.Answered,7,"JP"));
+            check(service.Progress![2] is {LatencyMs:7}&&ReferenceEquals(service.Result,old)&&service.ResultIsPrevious,"progress is kept apart from the old result");
+            switch(end) {
+                case "save":service.SaveKey("fake");break;
+                case "clear":service.ClearKey();break;
+                case "offline":service.Network(false);break;
+                case "change":service.NetworkChanged();break;
+                case "dispose":service.Dispose();break;
+                default:holds[1].SetException(new IOException("simulated"));await run;break;
+            }
+            int events=0;service.Progressed+=()=>events++;
+            check(service is {Progress:null,Busy:false}&&ReferenceEquals(service.Result,old),end+" drops the progress and keeps the old result");
+            reports[1](new(Names[3],PurityStepState.Answered,8,"JP"));
+            check(service.Progress is null&&events==0,"late report after "+end);
+            if(end is "save" or "clear")check(!service.ResultIsPrevious&&service.State==PurityState.Ready,"stopping by "+end+" gives the old result its former standing back");
+            else if(end!="dispose")check(service.ResultIsPrevious,end+" shows the old result as previous");
+            if(end=="change") {
+                at=at.AddMinutes(1);var next=service.CheckAsync();await Soon(()=>holds.Count==3);
+                reports[1](new(Names[3],PurityStepState.Answered,8,"JP"));holds[1].TrySetResult((PurityState.Ready,old with{Vpn=true}));await run;
+                check(service.Progress!.All(s=>s.State==PurityStepState.Waiting)&&events==0&&service.Busy,"cancelled check cannot touch the newer one");
+                holds[2].SetResult((PurityState.Ready,old));await next;check(service is {Progress:null,ResultIsPrevious:false},"newer check finishes normally");
+            }
+            holds[1].TrySetResult((PurityState.Failed,null));await run;
+        }
+        // The client itself stays silent once cancelled.
+        using var stop=new CancellationTokenSource();var entered=Gate();var release=Gate();int late=0;
+        using var client=new PurityClient(new FakeHandler(async (_,_)=>{entered.TrySetResult();await release.Task;return Reply(Trace());}));
+        var pending=client.CheckAsync(null,stop.Token,progress:_=>Interlocked.Increment(ref late));await entered.Task;stop.Cancel();release.SetResult();
+        try{await pending;check(false,"cancelled client must throw");}catch(OperationCanceledException){}
+        check(late==0,"no progress after cancellation");
     }
 }

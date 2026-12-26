@@ -21,6 +21,11 @@ public sealed record PuritySite(string Name,long? LatencyMs,string? CountryCode,
     public string Country=>PurityText.ChineseCountry(CountryCode);
 }
 
+// One site while a check is running. It never carries the address, and says nothing about matching exits:
+// that can only be judged once every site is done.
+public enum PurityStepState { Waiting, Answered, Silent }
+public sealed record PurityStep(string Name,PurityStepState State=PurityStepState.Waiting,long? LatencyMs=null,string? CountryCode=null);
+
 public sealed record PurityResult(
     [property:JsonIgnore] string? Ip,
     DateTimeOffset CheckedAt,
@@ -106,19 +111,35 @@ public static class PurityText {
             return name.Any(c=>c is >='\u4e00' and <='\u9fff')?name:code;
         }catch(ArgumentException){return "未知";}
     }
-    public static string ResultDetail(PurityResult r)=>r.ExitCount==0?"出口无响应":
+    static int Silent(PurityResult r)=>r.Sites.Count(s=>s.SameExit is null);
+    // A score based on fewer sites must say so before anything else.
+    static string Detail(PurityResult r,string reasons) {
+        var gap=Silent(r) is >0 and var n?$"有 {n} 个网站没响应，结果可能不完整":"";
+        return gap==""?reasons==""?"没有发现问题":reasons:reasons==""?gap:gap+"。"+reasons;
+    }
+    public static string ResultDetail(PurityResult r)=>r.ExitCount==0?"出口无响应，请检查网络或节点":
         r.Score is null?MissingDetail(r):
-        r.Deductions.Count==0?"没有发现问题":string.Join("，",r.Deductions.Select(d=>$"{(r.Deductions.Count>2?d.Short:d.Reason)}（−{d.Points}）"));
+        Detail(r,string.Join("，",r.Deductions.Select(d=>$"{(r.Deductions.Count>2?d.Short:d.Reason)}（−{d.Points}）")));
     // The same line for screen readers, without brackets and minus signs.
-    public static string ResultSpoken(PurityResult r)=>r.Score is null||r.Deductions.Count==0?ResultDetail(r):
-        string.Join("；",r.Deductions.Select(d=>$"{d.Reason}，扣 {d.Points} 分"));
+    public static string ResultSpoken(PurityResult r)=>r.ExitCount==0||r.Score is null?ResultDetail(r):
+        Detail(r,string.Join("；",r.Deductions.Select(d=>$"{d.Reason}，扣 {d.Points} 分")));
     static string MissingDetail(PurityResult r) {
-        var silent=r.Sites.Any(s=>s.SameExit is null);
-        var start=r.ExitCount>1?$"有 {r.ExitCount} 个不同出口，也":silent?"有网站无响应，也":"出口一致，但";
+        var silent=Silent(r);
+        var start=r.ExitCount>1?$"有 {r.ExitCount} 个不同出口，":"";
+        if(silent>0)start+=$"有 {silent} 个网站没响应，";
+        start+=start==""?"出口一致，但":"也";
         if(r.VpnOrProxy is null&&r.Hosting is null)return start+"没查到是不是 VPN 或机房，所以不打分。";
         var missing=new[]{(r.Vpn,"VPN"),(r.Proxy,"代理"),(r.Hosting,"机房"),(r.Tor,"Tor"),(r.Compromised,"滥用记录")}.Where(x=>x.Item1 is null).Select(x=>x.Item2);
         return start+$"没查到这些标记：{string.Join("、",missing)}，所以不打分。";
     }
+    // proxycheck is asked only when at least one site answered.
+    public static string CheckingTitle(IReadOnlyList<PurityStep>? steps)=>steps is not null&&steps.All(s=>s.State!=PurityStepState.Waiting)&&steps.Any(s=>s.State==PurityStepState.Answered)
+        ?"正在查询线路标记":Title(PurityState.Checking);
+    public static string StepValue(PurityStep s)=>s.State switch {
+        PurityStepState.Waiting=>"等待中",PurityStepState.Silent=>"无响应",_=>ChineseCountry(s.CountryCode) is var name&&name=="未知"?NotFound:name
+    };
+    public static string StepSpoken(PurityStep s)=>s.State==PurityStepState.Answered
+        ?$"{s.Name}，延迟 {s.LatencyMs} 毫秒，地区{StepValue(s)}。":$"{s.Name}，{StepValue(s)}。";
     public const string NotFound="没查到";
     // A residential line may still carry the data-centre mark that costs points.
     public static string Line(PurityResult r)=>r.Hosting==true&&r.LineType!="机房托管线路"?r.LineType+" · 识别为机房":r.LineType;
@@ -136,7 +157,7 @@ public static class PurityText {
     // Counts exits, not the status words, so an unsupported region never hides a second exit.
     public static string SiteSummary(PurityResult r) {
         var same=r.Sites.Count(s=>s.SameExit==true);
-        var silent=r.Sites.Count(s=>s.SameExit is null);
+        var silent=Silent(r);
         if(silent==r.Sites.Count)return "无响应";
         if(r.ExitCount==1&&silent==0)return "出口一致";
         var part=same>1?$"{same} 个一致":r.ExitCount>1?$"{r.ExitCount} 个不同出口":"1 个有响应";
@@ -401,6 +422,7 @@ public sealed class PurityClient:IDisposable {
     readonly record struct Trace(string Name,string? Ip=null,long? LatencyMs=null,string? CountryCode=null,bool? Warp=null) {
         public PuritySite Site(string? mainIp)=>new(Name,LatencyMs,CountryCode,Ip is null?"无响应":
             PurityEvaluator.Supported(CountryCode)==false?"不支持地区":Ip==mainIp?"一致":"出口不同",Ip is null?null:Ip==mainIp);
+        public PurityStep Step=>Ip is null?new(Name,PurityStepState.Silent):new(Name,PurityStepState.Answered,LatencyMs,CountryCode);
         public override string ToString()=>Name;
     }
     readonly HttpClient http;
@@ -419,13 +441,17 @@ public sealed class PurityClient:IDisposable {
         AutomaticDecompression=DecompressionMethods.None
     };
 
-    public async Task<(PurityState State,PurityResult? Result)> CheckAsync(string? apiKey,CancellationToken cancellation=default,TimeSpan? timeout=null,DateTimeOffset? now=null) {
+    public async Task<(PurityState State,PurityResult? Result)> CheckAsync(string? apiKey,CancellationToken cancellation=default,TimeSpan? timeout=null,DateTimeOffset? now=null,Action<PurityStep>? progress=null) {
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(timeout??TimeSpan.FromSeconds(20));
         var token=deadline.Token;
         cancellation.ThrowIfCancellationRequested();
         // WhenAll preserves the configured order, irrespective of which site responded first.
-        var traces=await Task.WhenAll(Targets.Select(t=>TraceAsync(t.Host,t.Name,token))).ConfigureAwait(false);
+        var traces=await Task.WhenAll(Targets.Select(async t=>{
+            var trace=await TraceAsync(t.Host,t.Name,token).ConfigureAwait(false);
+            if(!cancellation.IsCancellationRequested)progress?.Invoke(trace.Step);
+            return trace;
+        })).ConfigureAwait(false);
         cancellation.ThrowIfCancellationRequested();
         var exits=traces.Where(t=>t.Ip is not null).GroupBy(t=>t.Ip).ToArray();
         var ip=exits.MaxBy(group=>group.Count())?.Key;
@@ -509,7 +535,7 @@ public sealed class PurityClient:IDisposable {
 public sealed class PurityService:IDisposable {
     static readonly TimeSpan MinimumInterval=TimeSpan.FromSeconds(15);
     readonly PurityClient? client;
-    readonly Func<string?,CancellationToken,DateTimeOffset,Task<(PurityState State,PurityResult? Result)>>? checker;
+    readonly Func<string?,CancellationToken,DateTimeOffset,Action<PurityStep>,Task<(PurityState State,PurityResult? Result)>>? checker;
     readonly IPurityKeyStore? keyStore;
     readonly Func<DateTimeOffset> clock;
     readonly object gate=new();
@@ -518,6 +544,7 @@ public sealed class PurityService:IDisposable {
     bool online=true,disposed,outdated;
     PurityState state=PurityState.Idle;
     (PurityState State,bool Outdated) beforeCheck;
+    IReadOnlyList<PurityStep>? progress;
 
     public PurityState State {get{lock(gate)return state;}}
     public PurityResult? Result {get;private set;}
@@ -540,12 +567,18 @@ public sealed class PurityService:IDisposable {
     public string StatusDetail=>State==PurityState.Ready&&Result is {} r?PurityText.ResultDetail(r):
         Result is not null&&!ResultIsPrevious?$"{PurityText.Title(State)}。{PurityText.Detail(State)}":PurityText.Detail(State);
     public event Action? Changed;
+    // Sites of the running check only; gone as soon as it ends in any way. Never part of Result.
+    public IReadOnlyList<PurityStep>? Progress {get{lock(gate)return Busy&&state==PurityState.Checking?progress:null;}}
+    // Raised from worker threads, apart from Changed, so listeners can update single rows.
+    public event Action? Progressed;
 
     public PurityService(PurityClient client,IPurityKeyStore keyStore,Func<DateTimeOffset>? clock=null)
-        :this((key,ct,at)=>client.CheckAsync(key,ct,now:at),keyStore,clock)=>this.client=client;
+        :this((key,ct,at,report)=>client.CheckAsync(key,ct,now:at,progress:report),keyStore,clock)=>this.client=client;
 
     // The checker replaces all web requests, so previews and layout checks run the real state flow offline.
-    public PurityService(Func<string?,CancellationToken,DateTimeOffset,Task<(PurityState State,PurityResult? Result)>> checker,IPurityKeyStore keyStore,Func<DateTimeOffset>? clock=null) {
+    public PurityService(Func<string?,CancellationToken,DateTimeOffset,Task<(PurityState State,PurityResult? Result)>> checker,IPurityKeyStore keyStore,Func<DateTimeOffset>? clock=null)
+        :this((key,ct,at,_)=>checker(key,ct,at),keyStore,clock) {}
+    public PurityService(Func<string?,CancellationToken,DateTimeOffset,Action<PurityStep>,Task<(PurityState State,PurityResult? Result)>> checker,IPurityKeyStore keyStore,Func<DateTimeOffset>? clock=null) {
         this.checker=checker;
         this.keyStore=keyStore;
         this.clock=clock??(()=>DateTimeOffset.Now);
@@ -582,6 +615,7 @@ public sealed class PurityService:IDisposable {
             beforeCheck=(state,outdated);
             state=PurityState.Checking;
             outdated=true;
+            progress=PurityClient.Targets.Select(t=>new PurityStep(t.Name)).ToArray();
             owner=new();
             job=owner;
             Changed?.Invoke();
@@ -594,7 +628,7 @@ public sealed class PurityService:IDisposable {
         await Task.Yield();
         try {
             owner.Token.ThrowIfCancellationRequested();
-            var (nextState,nextResult)=await checker!(key,owner.Token,startedAt);
+            var (nextState,nextResult)=await checker!(key,owner.Token,startedAt,step=>Report(owner,step));
             lock(gate) {
                 if(disposed||!ReferenceEquals(job,owner))return;
                 state=nextState;
@@ -604,9 +638,18 @@ public sealed class PurityService:IDisposable {
         catch {
             lock(gate){if(!disposed&&ReferenceEquals(job,owner))state=PurityState.Failed;}
         }finally {
-            lock(gate){if(ReferenceEquals(job,owner)){Busy=false;job=null;}}
+            lock(gate){if(ReferenceEquals(job,owner)){Busy=false;job=null;progress=null;}}
             Changed?.Invoke();
         }
+    }
+
+    // A cancelled or replaced check no longer owns the job, so whatever it still reports is dropped.
+    void Report(CancellationTokenSource owner,PurityStep step) {
+        lock(gate) {
+            if(disposed||!ReferenceEquals(job,owner)||progress is null)return;
+            progress=progress.Select(s=>s.Name==step.Name?step:s).ToArray();
+        }
+        Progressed?.Invoke();
     }
 
     public void Network(bool available) {
@@ -615,7 +658,7 @@ public sealed class PurityService:IDisposable {
             if(disposed)return;
             online=available;
             if(!available) {
-                toCancel=job;job=null;Busy=false;
+                toCancel=job;job=null;Busy=false;progress=null;
                 state=PurityState.Offline;
                 outdated=true;
             }else if(state==PurityState.Offline) {
@@ -632,7 +675,7 @@ public sealed class PurityService:IDisposable {
         lock(gate) {
             if(disposed)return;
             if(job is not null) {
-                toCancel=job;job=null;Busy=false;
+                toCancel=job;job=null;Busy=false;progress=null;
                 state=!online?PurityState.Offline:Result is not null?PurityState.Ready:PurityState.Idle;
             }
             if(Result is not null)outdated=true;
@@ -651,14 +694,14 @@ public sealed class PurityService:IDisposable {
         if(keyStore is null)return;
         CancellationTokenSource? toCancel;
         lock(gate) {
-            toCancel=job;job=null;Busy=false;
+            toCancel=job;job=null;Busy=false;progress=null;
             if(toCancel is not null)(state,outdated)=beforeCheck;
         }
         try{toCancel?.Cancel();}catch{}
         try {
             change(keyStore);
             lock(gate) {
-                toCancel=job;job=null;Busy=false;
+                toCancel=job;job=null;Busy=false;progress=null;
                 lastAttempt=null;
                 if(toCancel is not null)outdated=beforeCheck.Outdated;
                 state=!online?PurityState.Offline:Result is not null?PurityState.Ready:PurityState.Idle;
@@ -672,7 +715,7 @@ public sealed class PurityService:IDisposable {
         lock(gate) {
             if(disposed)return;
             disposed=true;
-            toCancel=job;job=null;Busy=false;
+            toCancel=job;job=null;Busy=false;progress=null;
         }
         try{toCancel?.Cancel();}catch{}
         client?.Dispose();
