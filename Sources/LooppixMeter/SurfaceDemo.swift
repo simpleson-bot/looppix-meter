@@ -22,7 +22,7 @@ final class SurfaceReferenceView: NSView {
 
 @MainActor func makeSurfaceDemo(theme: String) -> NSWindow {
     if CommandLine.arguments.contains("--controls-only") {
-        let preview = MeterModel(); preview.applyPreview(.green)
+        let preview = MeterModel(preview: true); preview.applyPreview(.green)
         preview.appearance = theme; preview.textSizeRaw = "standard"
         preview.frostTransparency = FrostTransparency.defaultValue
         let host = ClearMeterHost(rootView: FrostControls(model: preview))
@@ -39,7 +39,7 @@ final class SurfaceReferenceView: NSView {
     let reference = SurfaceReferenceView(frame: window.contentView!.bounds)
     window.contentView = reference
     for (index, style) in MeterBackgroundStyle.allCases.enumerated() {
-        let preview = MeterModel(); preview.applyPreview(.green)
+        let preview = MeterModel(preview: true); preview.applyPreview(.green)
         preview.appearance = theme; preview.textSizeRaw = "standard"
         preview.backgroundRaw = style.rawValue; preview.accentHex = "#199A61"
         let host = ClearMeterHost(rootView: MeterWindowContent(model: preview).environment(\.meterBlendWithinWindow, true))

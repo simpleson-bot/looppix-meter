@@ -3,7 +3,9 @@ import Foundation
 
 @main struct AppChecks {
     @MainActor static func main() async {
-        let model = MeterModel(); model.applyPreview(.green)
+        let originalAgyEnabled = UserDefaults.standard.object(forKey: "antigravityEnabled") as? Bool
+        let originalAgyPath = UserDefaults.standard.string(forKey: "antigravityPath")
+        let model = MeterModel(preview: true); model.applyPreview(.green)
         model.appearance = "light"
         var failures: [String] = []; var count = 0
         func check(_ valid: Bool, _ message: String) { count += 1; if !valid { failures.append(message) } }
@@ -239,7 +241,16 @@ import Foundation
             try mock.write(to: executable, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
             var missing = false
-            let live = MeterModel(executableResolver: { missing ? nil : executable.path })
+            let liveSuiteName = "studio.looppix.meter.tests." + UUID().uuidString
+            let liveDefaults = UserDefaults(suiteName: liveSuiteName)!
+            defer { liveDefaults.removePersistentDomain(forName: liveSuiteName) }
+            let live = MeterModel(
+                executableResolver: { missing ? nil : executable.path },
+                antigravityService: AntigravityService(demo: nil, enabled: false),
+                purityService: PurityService(demo: nil, keyStore: MemoryPurityKeyStore()),
+                purityKeyStore: MemoryPurityKeyStore(),
+                defaults: liveDefaults
+            )
             defer { live.stop() }
             func mode(_ name: String) throws { try name.write(to: modeFile, atomically: true, encoding: .utf8) }
             func requests() -> Int { ((try? String(contentsOf: requestFile, encoding: .utf8)) ?? "").split(separator: "\n").count }
@@ -288,6 +299,558 @@ import Foundation
             let stoppedCount = requests(); live.networkChanged(true); live.wake(); live.refresh(manual: true)
             check(requests() == stoppedCount && !live.isRefreshing, "stopped model ignores late wake and network callbacks")
         } catch { check(false, "lifecycle integration failed: \(error)") }
+
+        // Multi-tool Antigravity + Purity controller wiring checks (isolated, no network, no real Keychain)
+        do {
+            final class CallCounter: @unchecked Sendable {
+                private let lock = NSLock()
+                private var count = 0
+                func increment() -> Int { lock.lock(); defer { lock.unlock() }; count += 1; return count }
+                var value: Int { lock.lock(); defer { lock.unlock() }; return count }
+            }
+            final class TestClock: @unchecked Sendable {
+                private let lock = NSLock()
+                private var current: Date
+                init(_ start: Date) { self.current = start }
+                var now: Date { lock.lock(); defer { lock.unlock() }; return current }
+                func advance(_ seconds: TimeInterval) { lock.lock(); current = current.addingTimeInterval(seconds); lock.unlock() }
+            }
+            final class FlagBox: @unchecked Sendable {
+                private let lock = NSLock()
+                private var flag = false
+                func set() { lock.lock(); flag = true; lock.unlock() }
+                var value: Bool { lock.lock(); defer { lock.unlock() }; return flag }
+            }
+            final class AsyncGate: @unchecked Sendable {
+                private let lock = NSLock()
+                private var opened = false
+                private var waiters: [CheckedContinuation<Void, Never>] = []
+                func wait() async {
+                    await withCheckedContinuation { cont in
+                        lock.lock()
+                        if opened {
+                            lock.unlock()
+                            cont.resume()
+                        } else {
+                            waiters.append(cont)
+                            lock.unlock()
+                        }
+                    }
+                }
+                func open() {
+                    lock.lock()
+                    opened = true
+                    let pending = waiters
+                    waiters.removeAll()
+                    lock.unlock()
+                    for waiter in pending { waiter.resume() }
+                }
+            }
+            // KeyStore with controllable blocking gates for testing Item 6 & Item 7 races
+            final class BlockingPurityKeyStore: PurityKeyStore, @unchecked Sendable {
+                private let lock = NSLock()
+                private var storedKey: String?
+                private var _readCount = 0
+                private var _probeCount = 0
+                private var _lastAllowInteraction: Bool?
+                var readEntered: (@Sendable () -> Void)?
+                var readGate: DispatchSemaphore?
+                var saveEntered: (@Sendable () -> Void)?
+                var saveGate: DispatchSemaphore?
+                init(initialKey: String? = nil) { self.storedKey = initialKey }
+                var readCount: Int { lock.lock(); defer { lock.unlock() }; return _readCount }
+                var probeCount: Int { lock.lock(); defer { lock.unlock() }; return _probeCount }
+                var lastAllowInteraction: Bool? { lock.lock(); defer { lock.unlock() }; return _lastAllowInteraction }
+                func probeState() -> PurityKeyState {
+                    lock.lock()
+                    _probeCount += 1
+                    _lastAllowInteraction = false
+                    let has = storedKey?.isEmpty == false
+                    lock.unlock()
+                    return has ? .presentUnverified : .missing
+                }
+                func read(allowInteraction: Bool) -> (state: PurityKeyState, key: String?) {
+                    lock.lock()
+                    _readCount += 1
+                    _lastAllowInteraction = allowInteraction
+                    let entered = readEntered
+                    let gate = readGate
+                    lock.unlock()
+                    entered?()
+                    _ = gate?.wait(timeout: .now() + 3)
+                    lock.lock()
+                    defer { lock.unlock() }
+                    guard let k = storedKey, !k.isEmpty else { return (.missing, nil) }
+                    return (.ready, k)
+                }
+                func save(_ key: String?) throws {
+                    lock.lock()
+                    let entered = saveEntered
+                    let gate = saveGate
+                    lock.unlock()
+                    entered?()
+                    _ = gate?.wait(timeout: .now() + 3)
+                    lock.lock()
+                    let trimmed = key?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    storedKey = (trimmed?.isEmpty == false) ? trimmed : nil
+                    lock.unlock()
+                }
+                func clear() throws {
+                    lock.lock()
+                    storedKey = nil
+                    lock.unlock()
+                }
+            }
+
+            let now = Date()
+            let clock = TestClock(now)
+            let multiSuite = "studio.looppix.meter.tests." + UUID().uuidString
+            let multiDefaults = UserDefaults(suiteName: multiSuite)!
+            defer { multiDefaults.removePersistentDomain(forName: multiSuite) }
+            let agySnap = UsageSnapshot(
+                windows: [QuotaWindow(id: "3p-5h", bucket: "Claude and GPT models", label: "Claude and GPT models", remaining: 46, durationMinutes: 300, resetsAt: now.addingTimeInterval(3600))],
+                fetchedAt: now
+            )
+            let agySvc = AntigravityService(demo: agySnap)
+            let memKey = MemoryPurityKeyStore()
+            let purityCalls = CallCounter()
+            let puritySvc = PurityService(
+                checker: { _, _, at in
+                    _ = purityCalls.increment()
+                    return (.ready, PurityResult(ip: "203.0.113.10", country: "Exampleland", region: nil, city: nil, provider: "Example ISP", networkType: "Residential", proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 10, confidence: 100, checkedAt: at))
+                },
+                keyStore: memKey,
+                clock: { clock.now }
+            )
+            let multi = MeterModel(
+                executableResolver: { nil },
+                antigravityService: agySvc,
+                purityService: puritySvc,
+                purityKeyStore: memKey,
+                defaults: multiDefaults,
+                preview: false
+            )
+            multi.snapshot = UsageSnapshot(windows: [QuotaWindow(id: "c", bucket: "codex", label: "Codex", remaining: 80, durationMinutes: 300, resetsAt: nil)], fetchedAt: now)
+            multi.state = .green
+            check(multi.trayTool?.id == .antigravity && multi.trayState == .yellow, "tray follows lowest enabled valid tool")
+            check(multi.trayTooltip.contains("Antigravity：46.0% 剩余"), "tray tooltip uses Antigravity wording")
+            check(purityCalls.value == 0 && multi.purityState == .idle, "purity sends no request automatically")
+            // Item 7: cached key state does not read Keychain synchronously; passive refresh uses non-interactive probe
+            let readsBeforeCacheCheck = memKey.readCount
+            _ = multi.purityKeyState; _ = multi.hasPurityKey; _ = multi.canClearPurityKey
+            check(memKey.readCount == readsBeforeCacheCheck, "hasKey/canClear/keyState must read cached state without touching Keychain")
+            await multi.refreshPurityKeyState()
+            check(memKey.probeCount == 1 && memKey.readCount == readsBeforeCacheCheck && memKey.lastAllowInteraction == false && multi.purityKeyState == .missing, "passive probe checks existence only")
+            await multi.checkPurity()
+            check(purityCalls.value == 1 && multi.purityState == .ready && !multi.purityResultIsPrevious && multi.purityResult?.maskedIp == "203.0.*.*", "manual purity check populates in-memory masked result")
+            check(memKey.lastAllowInteraction == true, "explicit check allows Keychain interaction")
+            // 15s throttle blocks immediate repeat
+            clock.advance(10)
+            await multi.checkPurity()
+            check(purityCalls.value == 1, "purity enforces 15s cooldown")
+            multi.networkAddressChanged()
+            check(purityCalls.value == 1 && multi.purityResultIsPrevious, "network address change marks purity previous without auto-recheck")
+            multi.wake()
+            check(purityCalls.value == 1 && multi.purityResultIsPrevious, "wake marks purity previous without auto-recheck")
+            // Unreadable key blocks check without calling checker
+            memKey.forcedState = .unreadable
+            await multi.refreshPurityKeyState()
+            check(multi.purityKeyState == .presentUnverified && multi.canClearPurityKey && multi.hasPurityKey, "presence does not confirm readability")
+            clock.advance(5) // Finish the 15-second cooldown from the first check.
+            await multi.checkPurity()
+            check(purityCalls.value == 1 && multi.purityState == .keyUnreadable && multi.purityKeyState == .unreadable && multi.canClearPurityKey && !multi.hasPurityKey, "only a manual check determines that the key is unreadable")
+            // Failed clear rolls back and keeps error/cooldown state intact; retry succeeds
+            memKey.failClear = true
+            var clearFailed = false
+            do { try await multi.clearPurityKey() } catch { clearFailed = true }
+            check(clearFailed && multi.purityKeyState == .unreadable, "failed clear throws and keeps unreadable state")
+            memKey.failClear = false
+            try? await multi.clearPurityKey()
+            check(multi.purityKeyState == .missing && multi.purityRetryAfter == 0, "successful clear resets key and cooldown")
+            multi.stop()
+
+            // Item 3: Preview mode must never launch real agy/probe on start, networkChanged, wake, refresh, refreshAll, or path change
+            let previewProbeHits = CallCounter()
+            let previewModel = MeterModel(
+                executableResolver: { nil },
+                antigravityProbe: { _ in _ = previewProbeHits.increment(); return "/bin/sh" },
+                purityKeyStore: MemoryPurityKeyStore(),
+                preview: true
+            )
+            previewModel.start()
+            previewModel.networkChanged(false)
+            previewModel.networkChanged(true)
+            previewModel.wake()
+            previewModel.refresh(manual: true)
+            previewModel.refreshAll(manual: true)
+            previewModel.setAntigravityPath("/bin/sh")
+            _ = await previewModel.probeAntigravity(customPath: "/bin/sh").value
+            await previewModel.checkPurity()
+            await previewModel.refreshPurityKeyState()
+            previewModel.stop()
+            check(previewProbeHits.value == 0, "preview mode must never probe or launch real agy")
+
+            // Item 9: With auto-start switched off by parameter, start/network/wake never auto-run agy
+            check(MeterModel.antigravityAutoStartEnabled, "antigravityAutoStartEnabled must be on now that the Mac UI is connected")
+            let flagSuite = "studio.looppix.meter.tests." + UUID().uuidString
+            let flagDefaults = UserDefaults(suiteName: flagSuite)!
+            defer { flagDefaults.removePersistentDomain(forName: flagSuite) }
+            flagDefaults.set(true, forKey: "antigravityEnabled")
+            let flagProbeHits = CallCounter()
+            let startupStore = MemoryPurityKeyStore(initialKey: "stored")
+            let flagModel = MeterModel(
+                executableResolver: { nil },
+                antigravityProbe: { _ in _ = flagProbeHits.increment(); return "/bin/sh" },
+                purityService: PurityService(demo: nil, keyStore: startupStore),
+                defaults: flagDefaults,
+                allowAntigravityAutoStart: false,
+                preview: false
+            )
+            flagModel.start()
+            flagModel.networkChanged(false)
+            flagModel.networkChanged(true)
+            flagModel.wake()
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            check(flagProbeHits.value == 0 && !flagModel.antigravity.enabled, "formal startup must not auto-run agy while feature flag is off")
+            check(startupStore.probeCount == 0 && startupStore.readCount == 0 && flagModel.purityKeyState == .unknown, "startup and wake must not touch Keychain")
+            flagModel.stop()
+
+            // Auto-start on, no saved choice: one background search enables the tool, without saving a choice for the user.
+            let autoSuite = "studio.looppix.meter.tests." + UUID().uuidString
+            let autoDefaults = UserDefaults(suiteName: autoSuite)!
+            defer { autoDefaults.removePersistentDomain(forName: autoSuite) }
+            let autoProbes = CallCounter(), autoFetches = CallCounter(), autoPurityCalls = CallCounter()
+            let autoStore = MemoryPurityKeyStore(initialKey: "stored")
+            let autoModel = MeterModel(
+                executableResolver: { nil },
+                antigravityService: AntigravityService(resolver: { "/mock/agy" }, fetcher: { _, _ in
+                    _ = autoFetches.increment()
+                    return UsageSnapshot.sampleAntigravity()
+                }, enabled: false),
+                antigravityProbe: { _ in _ = autoProbes.increment(); return "/mock/agy" },
+                purityService: PurityService(checker: { _, _, at in
+                    _ = autoPurityCalls.increment()
+                    return (.ready, PurityResult.sample(.clean, now: at))
+                }, keyStore: autoStore),
+                defaults: autoDefaults,
+                preview: false
+            )
+            check(!autoModel.toolTabsVisible && autoModel.visibleTool == .codex, "tabs stay hidden until agy is found")
+            autoModel.start()
+            for _ in 0..<300 { if autoModel.antigravity.enabled { break }; try? await Task.sleep(nanoseconds: 10_000_000) }
+            check(autoProbes.value == 1 && autoModel.antigravity.enabled, "startup searches for agy once and enables it when found")
+            check(autoModel.antigravityEnabledPreference == nil && autoDefaults.object(forKey: "antigravityEnabled") == nil, "an automatic search must not be saved as the user's choice")
+            autoModel.networkChanged(false)
+            autoModel.networkChanged(true)
+            for _ in 0..<300 { if autoModel.antigravity.state.isQuota { break }; try? await Task.sleep(nanoseconds: 10_000_000) }
+            check(autoFetches.value >= 1 && autoModel.antigravity.state == .yellow && autoModel.toolTabsVisible, "enabled startup reads the quota and shows the tabs")
+            autoModel.wake()
+            autoModel.refreshAll(panelOpened: true)
+            autoModel.openPurityPage(); autoModel.togglePurityDetails(); autoModel.togglePurityAddress(); autoModel.closePurityPage()
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            check(autoPurityCalls.value == 0 && autoModel.purityState == .idle, "startup, wake, opening the panel and the purity page must not run a purity check")
+            check(autoStore.probeCount == 0 && autoStore.readCount == 0 && autoModel.purityKeyState == .unknown, "none of these may touch the Keychain")
+            await autoModel.prepareToolSettings()
+            check(autoStore.probeCount == 1 && autoStore.readCount == 0 && autoModel.purityKeyState == .presentUnverified, "opening settings asks only whether a key exists")
+            check(autoPurityCalls.value == 0, "opening settings must not run a purity check")
+            autoModel.stop()
+
+            // Auto-start on, switched off by the user: nothing runs.
+            autoDefaults.set(false, forKey: "antigravityEnabled")
+            let offProbes = CallCounter()
+            let offModel = MeterModel(
+                executableResolver: { nil },
+                antigravityProbe: { _ in _ = offProbes.increment(); return nil },
+                purityService: PurityService(demo: nil),
+                defaults: autoDefaults,
+                preview: false
+            )
+            offModel.start(); offModel.networkChanged(false); offModel.networkChanged(true); offModel.wake()
+            offModel.refreshAll(manual: true)
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            check(offProbes.value == 0 && !offModel.antigravity.enabled && !offModel.toolTabsVisible, "a tool the user switched off must never be searched or run")
+            check(offModel.antigravityStatusText.contains("已关闭"), "switched off is named as such")
+            offModel.stop()
+
+            // Page and tool switching
+            let pages = MeterModel.demo(purity: PurityResult.sample(.highRisk)); pages.applyPreview(.green)
+            check(pages.toolTabsVisible && pages.visibleTool == .codex, "Codex is shown first")
+            pages.resetDetailsVisible = true
+            pages.selectTool(.antigravity)
+            check(pages.visibleTool == .antigravity && !pages.resetDetailsVisible, "switching the tool closes the Codex popover")
+            pages.openPurityPage()
+            check(pages.purityPageVisible && !pages.purityDetailsVisible && !pages.purityAddressVisible, "purity page opens folded and masked")
+            pages.togglePurityDetails(); pages.togglePurityAddress()
+            check(pages.purityDetailsVisible && pages.purityAddressVisible, "details and address open on request")
+            pages.togglePurityDetails()
+            check(!pages.purityDetailsVisible && !pages.purityAddressVisible, "folding the details masks the address")
+            pages.togglePurityDetails(); pages.togglePurityAddress(); pages.panelClosed()
+            check(pages.purityPageVisible && !pages.purityAddressVisible, "hiding the panel masks the address")
+            pages.closePurityPage()
+            check(!pages.purityPageVisible && !pages.purityDetailsVisible && pages.visibleTool == .antigravity, "leaving the page returns to the same tool")
+            check(pages.purityResult?.score == 8 && !pages.trayTooltip.contains("纯净度"), "the purity number stays off the menu bar")
+            for dark in [false, true] {
+                let before = [PurityGrade.veryClean, .clean].map { pages.purityColor($0, dark: dark) }
+                pages.accentHex = "#9B69E8"
+                check(before == [PurityGrade.veryClean, .clean].map { pages.purityColor($0, dark: dark) }, "clean grades stay green whatever quota colour is chosen")
+                pages.accentHex = "#199A61"
+                let shades = [PurityGrade.veryClean, .clean, .moderate, .elevated, .highRisk].map { pages.purityColor($0, dark: dark) }
+                check(Set(shades).count == 5, "five grades keep five colours")
+            }
+
+            // Key form: failures and busy are never shown as success, and a saved key is never shown again.
+            let formStore = MemoryPurityKeyStore()
+            let formModel = MeterModel(executableResolver: { nil }, antigravityService: AntigravityService(demo: nil, enabled: false), purityService: PurityService(demo: nil, keyStore: formStore), defaults: autoDefaults)
+            let form = PurityKeyForm(model: formModel)
+            form.input = "   "
+            await form.save()
+            check(form.noticeIsError && formModel.purityKeyState == .unknown, "empty input is refused before the store is touched")
+            formStore.failSave = true; form.input = "sample-key"
+            await form.save()
+            check(form.noticeIsError && form.notice?.contains("没能保存") == true && form.input == "sample-key" && !form.working, "failed save is reported and keeps the input")
+            formStore.failSave = false
+            await form.save()
+            check(!form.noticeIsError && form.input.isEmpty && formModel.purityKeyState == .presentUnverified, "saved key leaves the field empty and unverified")
+            formStore.failClear = true
+            await form.clear()
+            check(form.noticeIsError && form.notice?.contains("没能清除") == true && formModel.canClearPurityKey, "failed clear is reported and can be retried")
+            formStore.failClear = false
+            await form.clear()
+            check(!form.noticeIsError && formModel.purityKeyState == .missing && !formModel.canClearPurityKey, "successful clear disables the clear button")
+            formModel.stop()
+
+            let busyGate = DispatchSemaphore(value: 0)
+            let busyEntered = FlagBox()
+            let busyStore = BlockingPurityKeyStore()
+            busyStore.saveEntered = { busyEntered.set() }
+            busyStore.saveGate = busyGate
+            let busyModel = MeterModel(executableResolver: { nil }, antigravityService: AntigravityService(demo: nil, enabled: false), purityService: PurityService(demo: nil, keyStore: busyStore), defaults: autoDefaults)
+            let firstForm = PurityKeyForm(model: busyModel), secondForm = PurityKeyForm(model: busyModel)
+            firstForm.input = "first"; secondForm.input = "second"
+            let firstSave = Task<Void, Never> { @MainActor in await firstForm.save() }
+            for _ in 0..<200 { if busyEntered.value { break }; try? await Task.sleep(nanoseconds: 10_000_000) }
+            await secondForm.save()
+            check(secondForm.noticeIsError && secondForm.notice?.contains("没有生效") == true && secondForm.input == "second", "busy is reported and not treated as saved")
+            busyGate.signal()
+            await firstSave.value
+            check(!firstForm.noticeIsError && firstForm.input.isEmpty, "the first save still completes")
+            busyModel.stop()
+
+            // A state learned from a real read survives reopening settings.
+            let readStore = MemoryPurityKeyStore(initialKey: "stored")
+            let readModel = MeterModel(executableResolver: { nil }, antigravityService: AntigravityService(demo: nil, enabled: false), purityService: PurityService(checker: { _, _, at in (.ready, PurityResult.sample(.clean, now: at)) }, keyStore: readStore), defaults: autoDefaults)
+            await readModel.checkPurity()
+            check(readModel.purityKeyState == .ready && readModel.purityResult?.grade == .clean, "manual check reads the key")
+            check(!readModel.purityCheckEnabled && readModel.purityCheckTitle.contains("秒后可再次检测"), "the wait is shown on the disabled button")
+            await readModel.prepareToolSettings()
+            check(readStore.probeCount == 0 && readModel.purityKeyState == .ready, "reopening settings keeps the verified state")
+            readModel.stop()
+
+            // Item 6a: Concurrent double-click reads Keychain strictly once
+            let dblEntered = FlagBox()
+            let dblGate = DispatchSemaphore(value: 0)
+            let dblStore = BlockingPurityKeyStore(initialKey: "k1")
+            dblStore.readEntered = { dblEntered.set() }
+            dblStore.readGate = dblGate
+            let dblCheckerCalls = CallCounter()
+            let dblPurity = PurityService(
+                checker: { _, _, at in
+                    _ = dblCheckerCalls.increment()
+                    return (.ready, PurityResult(ip: "203.0.113.10", country: nil, region: nil, city: nil, provider: nil, networkType: nil, proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 0, confidence: 100, checkedAt: at))
+                },
+                keyStore: dblStore
+            )
+            let dblTask1 = Task<Void, Never> { await dblPurity.check() }
+            for _ in 0..<200 { if dblEntered.value { break }; try? await Task.sleep(nanoseconds: 10_000_000) }
+            let dblTask2 = Task<Void, Never> { await dblPurity.check() }
+            await dblTask2.value
+            dblGate.signal()
+            await dblTask1.value
+            check(dblStore.readCount == 1 && dblCheckerCalls.value == 1, "rapid double-click must read Keychain only once")
+            dblPurity.stop()
+
+            // Item 6b: Key change while Keychain read is in flight invalidates request ID so old key is never sent
+            let raceEntered = FlagBox()
+            let raceGate = DispatchSemaphore(value: 0)
+            let raceStore = BlockingPurityKeyStore(initialKey: "old-key")
+            raceStore.readEntered = { raceEntered.set() }
+            raceStore.readGate = raceGate
+            let raceCheckerCalls = CallCounter()
+            let racePurity = PurityService(
+                checker: { _, _, at in
+                    _ = raceCheckerCalls.increment()
+                    return (.ready, PurityResult(ip: "203.0.113.10", country: nil, region: nil, city: nil, provider: nil, networkType: nil, proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 0, confidence: 100, checkedAt: at))
+                },
+                keyStore: raceStore
+            )
+            let raceCheckTask = Task<Void, Never> { await racePurity.check() }
+            for _ in 0..<200 { if raceEntered.value { break }; try? await Task.sleep(nanoseconds: 10_000_000) }
+            let raceSaveTask = Task<Void, Never> { try? await racePurity.saveKey("new-key") }
+            for _ in 0..<200 { if !racePurity.busy { break }; try? await Task.sleep(nanoseconds: 10_000_000) }
+            raceGate.signal()
+            await raceCheckTask.value
+            await raceSaveTask.value
+            check(raceCheckerCalls.value == 0 && !racePurity.busy && racePurity.keyState == .presentUnverified, "key change during Keychain read must abandon check without sending old key")
+            racePurity.stop()
+
+            // Item 6c: Network change while Keychain read is in flight invalidates request ID
+            let netEntered = FlagBox()
+            let netGate = DispatchSemaphore(value: 0)
+            let netStore = BlockingPurityKeyStore(initialKey: "k-net")
+            netStore.readEntered = { netEntered.set() }
+            netStore.readGate = netGate
+            let netCheckerCalls = CallCounter()
+            let netPurity = PurityService(
+                checker: { _, _, at in
+                    _ = netCheckerCalls.increment()
+                    return (.ready, PurityResult(ip: "203.0.113.10", country: nil, region: nil, city: nil, provider: nil, networkType: nil, proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 0, confidence: 100, checkedAt: at))
+                },
+                keyStore: netStore
+            )
+            let netCheckTask = Task<Void, Never> { await netPurity.check() }
+            for _ in 0..<200 { if netEntered.value { break }; try? await Task.sleep(nanoseconds: 10_000_000) }
+            netPurity.networkChanged()
+            // Queue a second check behind the first blocked read, then invalidate it too.
+            let queuedTask = Task<Void, Never> { await netPurity.check() }
+            for _ in 0..<200 { if netPurity.busy { break }; try? await Task.sleep(nanoseconds: 10_000_000) }
+            check(netPurity.busy, "second check admitted while first read is winding down")
+            netPurity.networkChanged()
+            netGate.signal()
+            await netCheckTask.value
+            await queuedTask.value
+            check(netStore.readCount == 1 && netCheckerCalls.value == 0 && !netPurity.busy, "invalidated queued check must not read Keychain or send a request")
+            netPurity.stop()
+
+            // Item 6d: Cannot start new check while a key mutation is in progress
+            let mutEntered = FlagBox()
+            let mutGate = DispatchSemaphore(value: 0)
+            let mutStore = BlockingPurityKeyStore(initialKey: "k-old")
+            mutStore.saveEntered = { mutEntered.set() }
+            mutStore.saveGate = mutGate
+            let mutCheckerCalls = CallCounter()
+            let mutPurity = PurityService(
+                checker: { _, _, at in
+                    _ = mutCheckerCalls.increment()
+                    return (.ready, PurityResult(ip: "203.0.113.10", country: nil, region: nil, city: nil, provider: nil, networkType: nil, proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 0, confidence: 100, checkedAt: at))
+                },
+                keyStore: mutStore
+            )
+            let mutSaveTask = Task<Void, Never> { try? await mutPurity.saveKey("k-new") }
+            for _ in 0..<200 { if mutEntered.value { break }; try? await Task.sleep(nanoseconds: 10_000_000) }
+            await mutPurity.check()
+            check(mutStore.readCount == 0 && mutCheckerCalls.value == 0, "new check must be blocked during key mutation")
+            var secondWriteError: PurityKeyStoreError?
+            do { try await mutPurity.clearKey() } catch { secondWriteError = error as? PurityKeyStoreError }
+            check(mutEntered.value && secondWriteError == .busy, "a concurrent clear must report busy without reaching the store")
+            mutGate.signal()
+            await mutSaveTask.value
+            check(mutPurity.keyState == .presentUnverified && mutStore.probeState() == .presentUnverified, "first write owns the cache and the stored item")
+            await mutPurity.check()
+            check(mutPurity.keyState == .ready && mutCheckerCalls.value == 1, "manual check confirms readability after save")
+            mutPurity.stop()
+
+            // SaveKey cancels in-flight purity check so old key cannot complete
+            let inFlightEntered = FlagBox()
+            let inFlightRelease = AsyncGate()
+            let leakedAfterCancel = CallCounter()
+            let keyChangeStore = MemoryPurityKeyStore(initialKey: "old-key")
+            let cancellingPurity = PurityService(
+                checker: { _, token, at in
+                    inFlightEntered.set()
+                    await inFlightRelease.wait()
+                    if token.isCancelled { throw CancellationError() }
+                    _ = leakedAfterCancel.increment()
+                    return (.ready, PurityResult(ip: "203.0.113.10", country: nil, region: nil, city: nil, provider: nil, networkType: nil, proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 0, confidence: 100, checkedAt: at))
+                },
+                keyStore: keyChangeStore
+            )
+            let inFlightTask = Task<Void, Never> { await cancellingPurity.check() }
+            var entered = false
+            for _ in 0..<200 {
+                if inFlightEntered.value { entered = true; break }
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            check(entered, "in-flight purity check started")
+            try? await cancellingPurity.saveKey("new-key")
+            inFlightRelease.open()
+            await inFlightTask.value
+            check(leakedAfterCancel.value == 0 && !cancellingPurity.busy && cancellingPurity.state != .checking && cancellingPurity.retryAfter == 0, "saveKey cancels in-flight check and restores checkable state")
+            cancellingPurity.stop()
+
+            // Item 8: stopAndWait returns within bounded timeout even when a child fetcher ignores cancellation
+            let stuckEntered = FlagBox()
+            let stuckRelease = DispatchSemaphore(value: 0)
+            let stuckSvc = AntigravityService(
+                resolver: { "/mock/agy" },
+                fetcher: { _, _ in
+                    stuckEntered.set()
+                    _ = stuckRelease.wait(timeout: .now() + 5)
+                    return UsageSnapshot(windows: [], fetchedAt: Date())
+                },
+                enabled: true
+            )
+            _ = stuckSvc.refresh(manual: true)
+            for _ in 0..<200 { if stuckEntered.value { break }; try? await Task.sleep(nanoseconds: 10_000_000) }
+            let stopStart = Date()
+            await stuckSvc.stopAndWait(timeout: 0.3)
+            let stopElapsed = Date().timeIntervalSince(stopStart)
+            stuckRelease.signal()
+            check(stuckEntered.value && stopElapsed < 1.2, "stopAndWait must return in bounded time even if child ignores cancellation")
+
+            let cleanupEntered = FlagBox()
+            let cleanupDone = FlagBox()
+            let cleanupService = AntigravityService(resolver: { "/mock/agy" }, fetcher: { _, token in
+                cleanupEntered.set()
+                let limit = Date().addingTimeInterval(2)
+                while !token.isCancelled && Date() < limit { Thread.sleep(forTimeInterval: 0.005) }
+                Thread.sleep(forTimeInterval: 0.05)
+                cleanupDone.set()
+                throw AntigravityReaderError.cancelled
+            })
+            _ = cleanupService.refresh(manual: true)
+            for _ in 0..<200 { if cleanupEntered.value { break }; try? await Task.sleep(nanoseconds: 10_000_000) }
+            cleanupService.sleep()
+            cleanupService.stop(waitUpTo: 0.75)
+            check(cleanupEntered.value && cleanupDone.value, "quit must wait for cleanup even after sleep cleared the busy flag")
+
+            // Background 5s Antigravity probe: non-blocking and user choice wins over late probe (uses isolated UserDefaults)
+            let probeSuite = "studio.looppix.meter.tests." + UUID().uuidString
+            let probeDefaults = UserDefaults(suiteName: probeSuite)!
+            defer { probeDefaults.removePersistentDomain(forName: probeSuite) }
+            let probeGate = DispatchSemaphore(value: 0)
+            let probeEntered = FlagBox()
+            let probeSvc = AntigravityService(resolver: { nil }, enabled: false)
+            let probing = MeterModel(
+                executableResolver: { nil },
+                antigravityService: probeSvc,
+                antigravityProbe: { _ in
+                    probeEntered.set()
+                    _ = probeGate.wait(timeout: .now() + 2)
+                    return "/usr/local/bin/agy"
+                },
+                antigravityProbeTimeout: 2,
+                purityService: PurityService(demo: nil, keyStore: MemoryPurityKeyStore()),
+                defaults: probeDefaults,
+                allowAntigravityAutoStart: true,
+                preview: false
+            )
+            let probeTask = probing.probeAntigravity(customPath: nil)
+            var probeStarted = false
+            for _ in 0..<200 {
+                if probeEntered.value { probeStarted = true; break }
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            check(probeStarted, "background agy probe runs off main actor")
+            probing.setAntigravityEnabled(false)
+            probeGate.signal()
+            await probeTask.value
+            check(!probing.antigravity.enabled, "user choice wins over late background agy probe")
+            probing.stop()
+
+            // Item 3: Ensure owner's real UserDefaults antigravity keys were never modified
+            check((UserDefaults.standard.object(forKey: "antigravityEnabled") as? Bool) == originalAgyEnabled, "tests must never modify real UserDefaults antigravityEnabled")
+            check(UserDefaults.standard.string(forKey: "antigravityPath") == originalAgyPath, "tests must never modify real UserDefaults antigravityPath")
+        }
         if !failures.isEmpty {
             print("FAIL: \(failures.count)/\(count) background/color checks; first: \(failures[0])")
             exit(1)

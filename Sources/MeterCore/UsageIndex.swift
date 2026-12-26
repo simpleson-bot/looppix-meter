@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 
 public struct UsageIndexResult {
     public let tasks: [SettledTask]
@@ -24,6 +29,7 @@ public final class UsageIndex: @unchecked Sendable {
     public let codexHome: URL
     private let cacheURL: URL?
     private var cache = IndexCache()
+    private var pendingWrite = false
     public init(codexHome: URL, cacheURL: URL? = nil) {
         self.codexHome = codexHome; self.cacheURL = cacheURL
         if let cacheURL, let data = try? Data(contentsOf: cacheURL), let saved = try? JSONDecoder().decode(IndexCache.self, from: data), saved.version == 4 { cache = saved }
@@ -39,11 +45,11 @@ public final class UsageIndex: @unchecked Sendable {
                 }
             }
         }
-        var changed = false, unreadable = 0
+        var unreadable = 0
         var bytes: UInt64 = 0
         let valid = Set(urls.map(\.path))
         // Removed history should disappear from statistics too.
-        for key in Array(cache.files.keys) where !valid.contains(key) { cache.files.removeValue(forKey: key); changed = true }
+        for key in Array(cache.files.keys) where !valid.contains(key) { cache.files.removeValue(forKey: key); pendingWrite = true }
         for url in urls.sorted(by: { $0.path < $1.path }) {
             do {
                 let attrs = try manager.attributesOfItem(atPath: url.path)
@@ -53,7 +59,7 @@ public final class UsageIndex: @unchecked Sendable {
                 if cursor.inode != inode || cursor.offset > size { cursor = LogCursor(); cursor.inode = inode }
                 let initialOffset = cursor.offset
                 guard size > cursor.offset else {
-                    if cache.files[url.path]?.inode != cursor.inode || cache.files[url.path]?.offset != cursor.offset { cache.files[url.path] = cursor; changed = true }; continue
+                    if cache.files[url.path]?.inode != cursor.inode || cache.files[url.path]?.offset != cursor.offset { cache.files[url.path] = cursor; pendingWrite = true }; continue
                 }
                 let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
                 try handle.seek(toOffset: cursor.offset)
@@ -85,15 +91,22 @@ public final class UsageIndex: @unchecked Sendable {
                 }
                 // Re-read an unfinished line next time. Oversized lines may safely resume while discarding.
                 if cursor.droppingLongLine { cursor.offset = readPosition }
-                if cursor.offset != initialOffset || cache.files[url.path] == nil { changed = true; cache.files[url.path] = cursor }
+                if cursor.offset != initialOffset || cache.files[url.path] == nil { pendingWrite = true; cache.files[url.path] = cursor }
             } catch { unreadable += 1 }
         }
-        if changed, let cacheURL {
+        if pendingWrite, let cacheURL {
+            let folder = cacheURL.deletingLastPathComponent()
+            let temp = folder.appendingPathComponent(cacheURL.lastPathComponent + "." + UUID().uuidString + ".tmp")
+            defer { if pendingWrite { try? manager.removeItem(at: temp) } }
             do {
-                try manager.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                try JSONEncoder().encode(cache).write(to: cacheURL, options: .atomic)
-                try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cacheURL.path)
-            } catch { /* In-memory statistics remain usable if caching is unavailable. */ }
+                try manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                let encoded = try JSONEncoder().encode(cache)
+                try encoded.write(to: temp, options: [])
+                try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temp.path)
+                if rename(temp.path, cacheURL.path) == 0 {
+                    pendingWrite = false
+                }
+            } catch { /* Keep pendingWrite = true so the next scan retries even without new log bytes. */ }
         }
         let states = cache.files.values.map(\.state)
         return UsageIndexResult(tasks: TaskUsageSummary.deduplicated(states.flatMap { Array($0.tasks.values) }), activeCount: Set(states.compactMap { $0.pending?.id }).count, fileCount: urls.count, skippedRecords: states.reduce(0) { $0 + $1.malformedRecords }, unreadableFiles: unreadable, bytesRead: bytes)

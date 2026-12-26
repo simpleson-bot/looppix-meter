@@ -4,7 +4,11 @@ import Combine
 import MeterCore
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let model = MeterModel()
+    private static let isPreviewLaunch: Bool = {
+        let args = CommandLine.arguments
+        return args.contains("--preview") || args.contains("--render-previews") || args.contains("--surface-demo") || args.contains("--analysis-demo")
+    }()
+    private let model: MeterModel = AppDelegate.isPreviewLaunch ? MeterModel.demo() : MeterModel()
     private var item: NSStatusItem!
     private let panel = StatusPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
     private var panelHost: ClearMeterHost<MeterWindowContent>!
@@ -12,6 +16,8 @@ import MeterCore
     private var observers: [NSObjectProtocol] = []
     private var demoWindow: NSWindow?
     private var analysisWindow: NSWindow?
+    private var toolSettingsWindow: NSWindow?
+    private lazy var keyForm: PurityKeyForm = PurityKeyForm(model: self.model)
     private let analysis = UsageAnalysisModel()
     private var usageSubscription: AnyCancellable?
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -19,12 +25,19 @@ import MeterCore
         let mainMenu = NSMenu()
         let appMenu = NSMenu(); appMenu.addItem(withTitle: "退出 Looppix Meter", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let appItem = NSMenuItem(); appItem.submenu = appMenu; mainMenu.addItem(appItem)
+        // Without an Edit menu, Command-V does not reach the key field.
+        let editMenu = NSMenu(title: "编辑")
+        editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let editItem = NSMenuItem(title: "编辑", action: nil, keyEquivalent: ""); editItem.submenu = editMenu; mainMenu.addItem(editItem)
         let windowMenu = NSMenu(title: "窗口"); windowMenu.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let windowItem = NSMenuItem(title: "窗口", action: nil, keyEquivalent: ""); windowItem.submenu = windowMenu; mainMenu.addItem(windowItem)
         NSApp.mainMenu = mainMenu
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.target = self; item.button?.action = #selector(togglePanel)
-        item.button?.setAccessibilityLabel("Looppix Meter，Codex 额度")
+        item.button?.setAccessibilityLabel("Looppix Meter，剩余额度")
         panel.isFloatingPanel = true; panel.hidesOnDeactivate = false
         panel.level = .floating; panel.isOpaque = false; panel.backgroundColor = .clear
         panel.hasShadow = true; panel.isReleasedWhenClosed = false
@@ -40,11 +53,13 @@ import MeterCore
             guard let self else { return }
             if self.model.frostControlsVisible { self.model.frostControlsVisible = false }
             else if self.model.resetDetailsVisible { self.model.resetDetailsVisible = false }
+            else if self.model.purityPageVisible { self.model.closePurityPage() }
             else { self.closePanel() }
         }
         model.onChange = { [weak self] in self?.updateItem() }
         model.onShowColorPicker = { [weak self] in self?.closePanel() }
         model.onShowAnalysis = { [weak self] in self?.showAnalysis() }
+        model.onShowToolSettings = { [weak self] in self?.showToolSettings() }
         model.onShowUsagePart = { [weak self] grouping, part in
             guard let self else { return }
             self.analysis.days = 7; self.analysis.byConversation = false
@@ -88,8 +103,23 @@ import MeterCore
         if sample == nil { analysis.refresh() }
         NSApp.activate(ignoringOtherApps: true); analysisWindow?.makeKeyAndOrderFront(nil)
     }
+    // Opening this window only asks whether a key exists; the key itself is read when the user presses the check button.
+    private func showToolSettings() {
+        closePanel()
+        if toolSettingsWindow == nil {
+            let window = UsageAnalysisWindow(contentRect: NSRect(origin: .zero, size: ToolSettingsView.size), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+            window.title = "Looppix Meter · Antigravity 与网络检测"; window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: ToolSettingsView(model: model, form: keyForm))
+            window.center(); toolSettingsWindow = window
+        }
+        toolSettingsWindow?.appearance = model.preferredAppearance
+        if toolSettingsWindow?.isVisible != true { keyForm.reset() }
+        NSApp.activate(ignoringOtherApps: true); toolSettingsWindow?.makeKeyAndOrderFront(nil)
+        Task { @MainActor [weak self] in await self?.model.prepareToolSettings() }
+    }
+    // The lowest remaining valid tool decides colour and number; purity never does.
     private func updateItem() {
-        let state = model.displayedState
+        let state = model.trayState
         let statusColor = model.menuBarColor(state)
         if let button = item.button {
             let icon = NSImage(size: NSSize(width: 16, height: 20), flipped: true) { rect in
@@ -100,13 +130,14 @@ import MeterCore
             }
             icon.isTemplate = false; button.image = icon
             button.imagePosition = .imageLeading
-            button.title = model.showPercentage && state.isQuota ? " \(model.snapshot?.tightest?.percentageText ?? "—")%" : ""
+            button.title = model.showPercentage && state.isQuota ? " \(model.trayTool?.snapshot?.tightest?.percentageText ?? "—")%" : ""
             button.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-            button.toolTip = model.tooltip; button.setAccessibilityValue(model.tooltip)
+            button.toolTip = model.trayTooltip; button.setAccessibilityValue(model.trayTooltip)
         }
         let appearance = model.preferredAppearance
         panel.appearance = appearance
         analysisWindow?.appearance = appearance
+        toolSettingsWindow?.appearance = appearance
         DispatchQueue.main.async { [weak self] in self?.positionPanel() }
     }
     private func positionPanel() {
@@ -122,13 +153,12 @@ import MeterCore
         if panel.frame != frame { panel.setFrame(frame, display: panel.isVisible) }
     }
     private func closePanel() {
-        model.resetDetailsVisible = false
-        model.frostControlsVisible = false
+        model.panelClosed()
         panel.orderOut(nil)
     }
     @objc private func togglePanel() {
         if panel.isVisible { closePanel(); return }
-        model.refresh(panelOpened: true)
+        model.refreshAll(panelOpened: true)
         positionPanel()
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
@@ -151,10 +181,12 @@ import MeterCore
     private func renderPreviews(to directory: URL) {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var metrics: [String: [String: Double]] = [:]
-        func render(_ preview: MeterModel, theme: String, name: String, controls: Bool = false) {
+        func render(_ preview: MeterModel, theme: String, name: String, controls: Bool = false, toolSettings: Bool = false) {
             let view = Group {
                 if controls {
                     FrostControls(model: preview).background(Color(nsColor: .windowBackgroundColor))
+                } else if toolSettings {
+                    ToolSettingsView(model: preview, form: PurityKeyForm(model: preview))
                 } else if preview.frostControlsVisible { MeterWindowContent(model: preview) }
                 else { MeterPanel(model: preview) }
             }.environment(\.colorScheme, theme == "dark" ? .dark : .light)
@@ -175,11 +207,11 @@ import MeterCore
         }
         for theme in ["light", "dark"] {
             for state in MeterState.allCases {
-                let preview = MeterModel(); preview.applyPreview(state); preview.appearance = theme; preview.textSizeRaw = "standard"; preview.backgroundRaw = "solid"; preview.accentHex = "#199A61"; preview.frostTransparency = FrostTransparency.defaultValue
+                let preview = MeterModel(preview: true); preview.applyPreview(state); preview.appearance = theme; preview.textSizeRaw = "standard"; preview.backgroundRaw = "solid"; preview.accentHex = "#199A61"; preview.frostTransparency = FrostTransparency.defaultValue
                 render(preview, theme: theme, name: state.rawValue)
             }
             for size in MeterTextSize.allCases {
-                let preview = MeterModel(); preview.applyPreview(.green); preview.appearance = theme; preview.textSizeRaw = size.rawValue; preview.backgroundRaw = "solid"; preview.accentHex = "#199A61"; preview.frostTransparency = FrostTransparency.defaultValue
+                let preview = MeterModel(preview: true); preview.applyPreview(.green); preview.appearance = theme; preview.textSizeRaw = size.rawValue; preview.backgroundRaw = "solid"; preview.accentHex = "#199A61"; preview.frostTransparency = FrostTransparency.defaultValue
                 render(preview, theme: theme, name: "font-" + size.rawValue)
                 preview.usageGrouping = .tasks
                 render(preview, theme: theme, name: "tasks-font-" + size.rawValue)
@@ -190,7 +222,7 @@ import MeterCore
                 render(preview, theme: theme, name: "settings-" + size.rawValue)
             }
             for creditState in ["none", "zero", "no-expiry"] {
-                let preview = MeterModel(); preview.applyPreview(.green); preview.appearance = theme; preview.textSizeRaw = "standard"; preview.backgroundRaw = "solid"; preview.accentHex = "#199A61"; preview.frostTransparency = FrostTransparency.defaultValue
+                let preview = MeterModel(preview: true); preview.applyPreview(.green); preview.appearance = theme; preview.textSizeRaw = "standard"; preview.backgroundRaw = "solid"; preview.accentHex = "#199A61"; preview.frostTransparency = FrostTransparency.defaultValue
                 let sample = preview.snapshot!
                 let credits: ResetCredits? = creditState == "none" ? nil : ResetCredits(availableCount: creditState == "zero" ? 0 : 2, earliestKnownExpiration: nil)
                 preview.snapshot = UsageSnapshot(windows: sample.windows, fetchedAt: sample.fetchedAt, resetCredits: credits)
@@ -198,8 +230,32 @@ import MeterCore
             }
         }
         for theme in ["light", "dark"] {
+            func demo(_ purity: PurityResult?, size: MeterTextSize) -> MeterModel {
+                let preview = MeterModel.demo(purity: purity); preview.applyPreview(.green); preview.appearance = theme
+                preview.textSizeRaw = size.rawValue; preview.backgroundRaw = "solid"; preview.accentHex = "#199A61"
+                return preview
+            }
+            for size in MeterTextSize.allCases {
+                let preview = demo(PurityResult.sample(.highRisk), size: size)
+                render(preview, theme: theme, name: "tools-codex-" + size.rawValue)
+                preview.selectTool(.antigravity)
+                render(preview, theme: theme, name: "tools-antigravity-" + size.rawValue)
+                preview.openPurityPage()
+                render(preview, theme: theme, name: "purity-font-" + size.rawValue)
+                preview.togglePurityDetails()
+                render(preview, theme: theme, name: "purity-details-" + size.rawValue)
+                render(preview, theme: theme, name: "tool-settings-" + size.rawValue, toolSettings: true)
+            }
+            for grade in [PurityGrade.veryClean, .clean, .moderate, .elevated, .highRisk, .unknown] {
+                let preview = demo(PurityResult.sample(grade), size: .standard); preview.openPurityPage()
+                render(preview, theme: theme, name: "purity-" + grade.rawValue)
+            }
+            let idle = demo(nil, size: .standard); idle.openPurityPage()
+            render(idle, theme: theme, name: "purity-idle")
+        }
+        for theme in ["light", "dark"] {
             for palette in UsageColorScheme.allCases {
-                let preview = MeterModel(); preview.applyPreview(.green); preview.appearance = theme; preview.backgroundRaw = "solid"
+                let preview = MeterModel(preview: true); preview.applyPreview(.green); preview.appearance = theme; preview.backgroundRaw = "solid"
                 preview.textSizeRaw = "standard"; preview.usagePaletteRaw = palette.rawValue; preview.usageGrouping = .tasks
                 if palette == .custom { preview.usageCustomColors = ["#E9724C", "#4263C7", "#9740B8", "#2E976E"] }
                 render(preview, theme: theme, name: "palette-" + palette.rawValue)
@@ -207,7 +263,7 @@ import MeterCore
         }
         for theme in ["light", "dark"] {
             for kind in ["empty", "full"] {
-                let preview = MeterModel(); preview.applyPreview(.green); preview.appearance = theme; preview.backgroundRaw = "solid"
+                let preview = MeterModel(preview: true); preview.applyPreview(.green); preview.appearance = theme; preview.backgroundRaw = "solid"
                 preview.textSizeRaw = MeterTextSize.allCases.last!.rawValue
                 preview.usageDistribution = kind == "empty" ? .empty : UsageDistribution(projects: [.init(id: "one", title: "单项目", tokens: 100, help: "单项目样例")], tasks: [.init(id: "one", title: "单任务", tokens: 100, help: "单任务样例")], total: 100)
                 render(preview, theme: theme, name: "summary-" + kind)
@@ -217,22 +273,22 @@ import MeterCore
         }
         for theme in ["light", "dark"] {
             for style in MeterBackgroundStyle.allCases {
-                let preview = MeterModel(); preview.applyPreview(.green); preview.appearance = theme; preview.textSizeRaw = "standard"; preview.accentHex = "#199A61"; preview.frostTransparency = FrostTransparency.defaultValue; preview.backgroundRaw = style.rawValue
+                let preview = MeterModel(preview: true); preview.applyPreview(.green); preview.appearance = theme; preview.textSizeRaw = "standard"; preview.accentHex = "#199A61"; preview.frostTransparency = FrostTransparency.defaultValue; preview.backgroundRaw = style.rawValue
                 render(preview, theme: theme, name: "background-" + style.rawValue)
                 render(preview, theme: theme, name: "controls-" + style.rawValue, controls: true)
             }
             for value in [0.0, 50.0, 100.0] {
-                let preview = MeterModel(); preview.applyPreview(.green); preview.appearance = theme; preview.textSizeRaw = "standard"; preview.backgroundRaw = "frosted"; preview.accentHex = "#199A61"; preview.frostTransparency = value
+                let preview = MeterModel(preview: true); preview.applyPreview(.green); preview.appearance = theme; preview.textSizeRaw = "standard"; preview.backgroundRaw = "frosted"; preview.accentHex = "#199A61"; preview.frostTransparency = value
                 render(preview, theme: theme, name: "frost-" + String(Int(value)))
             }
             for (name, hex) in [("green", "#199A61"), ("blue", "#3478F6"), ("cyan", "#00A6B0"), ("purple", "#9B69E8"), ("white", "#FFFFFF")] {
-                let preview = MeterModel(); preview.applyPreview(.green); preview.appearance = theme; preview.textSizeRaw = "standard"; preview.backgroundRaw = "solid"; preview.accentHex = hex
+                let preview = MeterModel(preview: true); preview.applyPreview(.green); preview.appearance = theme; preview.textSizeRaw = "standard"; preview.backgroundRaw = "solid"; preview.accentHex = hex
                 render(preview, theme: theme, name: "accent-" + name)
             }
         }
         for theme in ["light", "dark"] {
             for variant in ["standard", "largest", "empty", "detail", "largest-detail", "missing-instruction", "palette-colorful", "palette-custom", "conversation"] {
-                let preview = MeterModel(); preview.applyPreview(.green); preview.appearance = theme
+                let preview = MeterModel(preview: true); preview.applyPreview(.green); preview.appearance = theme
                 if variant == "palette-colorful" { preview.usagePaletteRaw = "colorful" }
                 if variant == "palette-custom" { preview.usagePaletteRaw = "custom"; preview.usageCustomColors = ["#D8583B", "#5278D4", "#329C86", "#C28A2F"] }
                 preview.textSizeRaw = variant == "largest" ? "extraLarge" : "standard"

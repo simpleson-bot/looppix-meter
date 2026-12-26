@@ -41,29 +41,129 @@ struct MeterPanel: View {
     private func tint(_ state: MeterState) -> Color { Color(nsColor: model.interfaceColor(state, dark: scheme == .dark)) }
     var body: some View {
         VStack(spacing: 0) {
-            header
-            VStack(alignment: .leading, spacing: 0) {
-                if state.isQuota, let quota = model.snapshot?.tightest { hero(quota) }
-                else { emptyHero.frame(height: 144, alignment: .top) }
-                if let snapshot = model.snapshot, !snapshot.windows.isEmpty {
-                    quotaList(snapshot).padding(.top, 8)
-                }
-                if let snapshot = model.snapshot { resetCredits(snapshot).padding(.top, 6) }
-                usageDistributionCard.padding(.top, 6)
-                HStack(spacing: 8) {
-                    Text("用量 · 近 7 天").font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme))
-                    Spacer(minLength: 4)
-                    HStack(spacing: 4) {
-                        Circle().fill(state.isQuota ? tint(state) : .secondary).frame(width: 4, height: 4).accessibilityHidden(true)
-                        Text(updateText).font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme))
-                    }.help("额度每 5 分钟刷新；展开时超过 1 分钟会重新读取。")
-                }.frame(height: 18).padding(.top, 6)
-            }.padding(.horizontal, 22).padding(.bottom, 10)
-            footer
+            if model.purityPageVisible { PurityPage(model: model) } else { quotaPage }
         }
         .frame(width: model.panelWidth)
         .background(MeterBackdrop(style: model.backgroundStyle, transparency: model.frostTransparency))
         .preferredColorScheme(model.appearance == "dark" ? .dark : model.appearance == "light" ? .light : nil)
+    }
+    private var quotaPage: some View {
+        VStack(spacing: 0) {
+            header
+            if model.toolTabsVisible { toolTabs }
+            VStack(alignment: .leading, spacing: 0) {
+                toolContent
+                statusLine
+            }.padding(.horizontal, 22).padding(.bottom, 10)
+            footer
+        }
+    }
+    // While both tools show a quota, each gets the height of the taller one, so switching never moves the panel.
+    // Sign-in, missing and error pages carry different content and keep their own height.
+    private var sharesHeight: Bool {
+        model.toolTabsVisible && state.isQuota && model.antigravity.status.state.isQuota
+    }
+    @ViewBuilder private var toolContent: some View {
+        if sharesHeight {
+            ZStack(alignment: .top) {
+                if model.visibleTool == .codex {
+                    antigravitySections(stretch: true).hidden()
+                    codexSections(stretch: true)
+                } else {
+                    codexSections(stretch: true).hidden()
+                    antigravitySections(stretch: true)
+                }
+            }.fixedSize(horizontal: false, vertical: true)
+        } else if model.visibleTool == .codex {
+            codexSections(stretch: false)
+        } else {
+            antigravitySections(stretch: false)
+        }
+    }
+    private func codexSections(stretch: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if state.isQuota, let quota = model.snapshot?.tightest {
+                hero(quota, state: state, caption: "当前关注 · \(quota.label) · \(quota.periodText)")
+            } else { emptyHero(state, tool: .codex, busy: model.isRefreshing).frame(height: 144, alignment: .top) }
+            if let snapshot = model.snapshot, !snapshot.windows.isEmpty {
+                if stretch { Spacer(minLength: 0) }
+                quotaList(snapshot).padding(.top, 8)
+            }
+            if let snapshot = model.snapshot {
+                if stretch { Spacer(minLength: 0) }
+                resetCredits(snapshot).padding(.top, 6)
+            }
+            if stretch { Spacer(minLength: 0) }
+            usageDistributionCard.padding(.top, 6)
+        }.frame(maxHeight: stretch ? CGFloat.infinity : nil, alignment: .top)
+    }
+    // Quota only: reset credits and the token distribution belong to Codex.
+    private func antigravitySections(stretch: Bool) -> some View {
+        let status = model.antigravity.status
+        return VStack(alignment: .leading, spacing: 0) {
+            if status.state.isQuota, let quota = status.snapshot?.tightest {
+                hero(quota, state: status.state, caption: AntigravityGroups.displayName(quota.bucket) + " · " + quota.periodText)
+            } else { emptyHero(status.state, tool: .antigravity, busy: status.busy).frame(height: 144, alignment: .top) }
+            if let snapshot = status.snapshot, !snapshot.windows.isEmpty {
+                antigravityGroups(snapshot, live: status.state.isQuota || status.state == .incomplete, stretch: stretch)
+            }
+        }.frame(maxHeight: stretch ? CGFloat.infinity : nil, alignment: .top)
+    }
+    private func antigravityGroups(_ snapshot: UsageSnapshot, live: Bool, stretch: Bool) -> some View {
+        let groups = AntigravityGroups.arrange(snapshot)
+        return ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
+            if stretch { Spacer(minLength: 0) }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text(group.title).font(.system(size: model.scaled(10.5), weight: .medium)).foregroundStyle(MeterInk.secondary(scheme))
+                    Spacer()
+                    if index == 0 {
+                        Text(live ? "剩余" : "上次读取 · 仅供参考").font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme))
+                    }
+                }.frame(height: 18).padding(.bottom, 6)
+                VStack(spacing: 8) {
+                    ForEach(group.windows) { quota in
+                        quotaRow(quota, live: live, showsLabel: false, reset: quota.resetsAt == nil ? "尚未开始计时" : resetText(quota))
+                    }
+                }.padding(10).background(card).clipShape(RoundedRectangle(cornerRadius: 12))
+                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(MeterInk.separator(scheme).opacity(0.6), lineWidth: 0.5))
+            }.padding(.top, index == 0 ? 8 : 6)
+        }
+    }
+    private var toolTabs: some View {
+        HStack(spacing: 0) {
+            ForEach(model.tools, id: \.id) { tool in toolTab(tool) }
+        }.padding(2).background(Color.primary.opacity(0.045)).clipShape(RoundedRectangle(cornerRadius: 8))
+         .padding(.horizontal, 22).padding(.bottom, 10)
+    }
+    private func toolTab(_ tool: QuotaToolStatus) -> some View {
+        let selected = tool.id == model.visibleTool
+        var status = tool.statusTitle
+        if tool.state.isQuota, let quota = tool.snapshot?.tightest { status += "，最低剩余 " + quota.percentageText + "%" }
+        return Button { model.selectTool(tool.id) } label: {
+            HStack(spacing: 7) {
+                Circle().fill(tool.state.isQuota ? tint(tool.state) : Color.secondary).frame(width: 6, height: 6).accessibilityHidden(true)
+                Text(tool.name).font(.system(size: model.scaled(11), weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Color.primary : MeterInk.secondary(scheme))
+            }.frame(maxWidth: .infinity).frame(height: 26)
+             .background(selected ? Color.primary.opacity(0.1) : Color.clear)
+             .clipShape(RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
+        }.buttonStyle(.plain).help(tool.name + "：" + status)
+         .accessibilityLabel(tool.name + "，" + status).accessibilityValue(selected ? "已选中" : "未选中")
+    }
+    private var statusLine: some View {
+        let codex = model.visibleTool == .codex
+        let agy = model.antigravity.status
+        let shown = codex ? state : agy.state
+        let live = shown.isQuota || (!codex && shown == .incomplete)
+        return HStack(spacing: 8) {
+            Text(codex ? "用量 · 近 7 天" : "只读额度，不统计 Token").font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme))
+            Spacer(minLength: 4)
+            HStack(spacing: 4) {
+                Circle().fill(shown.isQuota ? tint(shown) : Color.secondary).frame(width: 4, height: 4).accessibilityHidden(true)
+                Text(updateText(codex ? model.snapshot : agy.snapshot, live: live)).font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme))
+            }.help("额度每 5 分钟刷新；展开时超过 1 分钟会重新读取。")
+        }.frame(height: 18).padding(.top, 6)
     }
     private func distributionInk(_ index: Int, text: Bool = false) -> Color {
         UsagePalette.color(index: index, scheme: scheme, palette: model.usagePalette, custom: model.usageCustomColors, text: text)
@@ -141,16 +241,26 @@ struct MeterPanel: View {
                 Text("Meter").font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme))
             }
             Spacer()
-            Text("CODEX").font(.system(size: model.scaled(9.5), weight: .semibold)).tracking(1)
-                .foregroundStyle(MeterInk.secondary(scheme)).padding(.horizontal, 7).frame(height: 20)
-                .background(Color.primary.opacity(0.055)).clipShape(Capsule())
-            Button { model.refresh(manual: true) } label: {
-                Image(systemName: "arrow.clockwise").font(.system(size: model.scaled(12), weight: .medium)).frame(width: 28, height: 28)
-            }.buttonStyle(.plain).disabled(model.isRefreshing).help("刷新额度（最短间隔 15 秒）")
-             .accessibilityLabel("刷新额度").keyboardShortcut("r", modifiers: .command)
+            HStack(spacing: 6) {
+                if !model.toolTabsVisible {
+                    Text("CODEX").font(.system(size: model.scaled(9.5), weight: .semibold)).tracking(1)
+                        .foregroundStyle(MeterInk.secondary(scheme)).fixedSize()
+                }
+                Button { model.openPurityPage() } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "shield").font(.system(size: model.scaled(10.5), weight: .medium)).accessibilityHidden(true)
+                        Text("网络").font(.system(size: model.scaled(11)))
+                    }.fixedSize().padding(.horizontal, 7).frame(height: 22)
+                     .background(Color.primary.opacity(0.055)).clipShape(Capsule()).contentShape(Rectangle())
+                }.buttonStyle(.plain).help("网络纯净度").accessibilityLabel("网络纯净度")
+                Button { model.refreshVisibleTool() } label: {
+                    Image(systemName: "arrow.clockwise").font(.system(size: model.scaled(12), weight: .medium)).frame(width: 28, height: 28)
+                }.buttonStyle(.plain).disabled(model.visibleToolBusy).help("刷新 " + model.visibleTool.displayName + " 额度（最短间隔 15 秒）")
+                 .accessibilityLabel("刷新额度").keyboardShortcut("r", modifiers: .command)
+            }
         }.padding(.horizontal, 22).frame(height: MeterLayout.headerHeight)
     }
-    private func hero(_ quota: QuotaWindow) -> some View {
+    private func hero(_ quota: QuotaWindow, state: MeterState, caption: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 HStack(spacing: 5) {
@@ -167,12 +277,12 @@ struct MeterPanel: View {
                 Spacer()
                 Text("剩余").font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme)).padding(.bottom, 4)
             }.frame(height: 78).padding(.top, 2)
-            Text("当前关注 · \(quota.label) · \(quota.periodText)")
+            Text(caption)
                 .font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme)).lineLimit(1).frame(height: 20, alignment: .leading).padding(.top, 1)
-                .help("当前关注 · \(quota.label) · \(quota.periodText)")
+                .help(caption)
         }.frame(height: MeterLayout.heroHeight, alignment: .top).accessibilityElement(children: .combine)
     }
-    private var stateSymbol: String {
+    private func stateSymbol(_ state: MeterState) -> String {
         switch state {
         case .loading: return "ellipsis.circle"
         case .login: return "person.crop.circle.badge.exclamationmark"
@@ -183,16 +293,22 @@ struct MeterPanel: View {
         default: return "chart.pie"
         }
     }
-    private var emptyHero: some View {
+    private func emptyHero(_ state: MeterState, tool: QuotaToolId, busy: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Image(systemName: stateSymbol).font(.system(size: model.scaled(25), weight: .light)).foregroundStyle(MeterInk.secondary(scheme)).accessibilityHidden(true)
+                Image(systemName: stateSymbol(state)).font(.system(size: model.scaled(25), weight: .light)).foregroundStyle(MeterInk.secondary(scheme)).accessibilityHidden(true)
                 Spacer()
-                if model.isRefreshing { ProgressView().controlSize(.small) }
+                if busy { ProgressView().controlSize(.small) }
             }
-            Text(state.title).font(.system(size: model.scaled(22), weight: .medium))
-            Text(state.detail).font(.system(size: model.scaled(12))).foregroundStyle(MeterInk.secondary(scheme)).fixedSize(horizontal: false, vertical: true).lineSpacing(1)
-            if state == .missing || state == .login {
+            Text(state.title(for: tool)).font(.system(size: model.scaled(22), weight: .medium))
+            Text(state.detail(for: tool)).font(.system(size: model.scaled(12))).foregroundStyle(MeterInk.secondary(scheme)).fixedSize(horizontal: false, vertical: true).lineSpacing(1)
+            if tool == .antigravity {
+                if state == .login || state == .updateRequired {
+                    Button("安装与登录说明 ↗") {
+                        if let url = URL(string: "https://antigravity.google/docs/install/") { NSWorkspace.shared.open(url) }
+                    }.buttonStyle(.plain).font(.system(size: model.scaled(12), weight: .medium)).padding(.top, 3)
+                }
+            } else if state == .missing || state == .login {
                 Button(state == .missing ? "安装或打开 Codex ↗" : "打开 Codex 登录 ↗") { model.openCodex() }
                     .buttonStyle(.plain).font(.system(size: model.scaled(12), weight: .medium)).padding(.top, 3)
             }
@@ -208,7 +324,7 @@ struct MeterPanel: View {
             ScrollView {
                 VStack(spacing: 12) {
                     ForEach(snapshot.windows) { quota in
-                        quotaRow(quota)
+                        quotaRow(quota, live: state.isQuota, showsLabel: quota.bucket != "codex", reset: resetText(quota))
                             .overlay(alignment: .bottom) {
                                 if quota.id != snapshot.windows.last?.id {
                                     Rectangle().fill(MeterInk.separator(scheme)).frame(height: 0.5).offset(y: 6)
@@ -221,22 +337,22 @@ struct MeterPanel: View {
              .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(MeterInk.separator(scheme).opacity(0.6), lineWidth: 0.5))
         }
     }
-    private func quotaRow(_ quota: QuotaWindow) -> some View {
+    private func quotaRow(_ quota: QuotaWindow, live: Bool, showsLabel: Bool, reset: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Text(quota.periodText).font(.system(size: model.scaled(11), weight: .medium)).lineLimit(1).help(quota.periodText)
-                if quota.bucket != "codex" { Text(quota.label).font(.system(size: model.scaled(9))).foregroundStyle(MeterInk.secondary(scheme)).lineLimit(1) }
+                if showsLabel { Text(quota.label).font(.system(size: model.scaled(9))).foregroundStyle(MeterInk.secondary(scheme)).lineLimit(1) }
                 Spacer(minLength: 2)
                 Text("\(quota.percentageText)%").font(.system(size: model.scaled(11), weight: .medium)).monospacedDigit()
             }
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.primary.opacity(0.06))
-                    Capsule().fill(state.isQuota ? tint(MeterState.quota(quota.remaining)) : .secondary.opacity(0.5))
+                    Capsule().fill(live ? tint(MeterState.quota(quota.remaining)) : Color.secondary.opacity(0.5))
                         .frame(width: max(0, geometry.size.width * quota.remaining / 100))
                 }
             }.frame(height: 3)
-            Text(resetText(quota)).font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme)).lineLimit(1)
+            Text(reset).font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme)).lineLimit(1)
         }.frame(height: MeterLayout.rowHeight, alignment: .top).accessibilityElement(children: .combine)
     }
     private func resetCredits(_ snapshot: UsageSnapshot) -> some View {
@@ -325,6 +441,7 @@ struct MeterPanel: View {
                 Toggle("登录时启动", isOn: Binding(get: { model.launchAtLogin }, set: { model.toggleLogin($0) }))
                 Divider()
                 Button("用量分析…") { model.onShowAnalysis?() }
+                Button("Antigravity 与网络检测…") { model.onShowToolSettings?() }
                 Button("选择 Codex 应用或命令…") { model.chooseExecutable() }
                 Button("恢复自动查找 Codex") {
                     UserDefaults.standard.removeObject(forKey: "codexPath"); model.reconnect()
@@ -343,10 +460,10 @@ struct MeterPanel: View {
              Button("知道了") { model.settingError = nil }
          } message: { Text(model.settingError ?? "") }
     }
-    private var updateText: String {
-        guard let date = model.snapshot?.fetchedAt else { return "尚未获取额度" }
+    private func updateText(_ snapshot: UsageSnapshot?, live: Bool) -> String {
+        guard let date = snapshot?.fetchedAt else { return "尚未获取额度" }
         let f = DateFormatter(); f.locale = Locale(identifier: "en_GB"); f.dateFormat = "HH:mm"
-        return "\(state.isQuota ? "更新于" : "上次更新") \(f.string(from: date))"
+        return "\(live ? "更新于" : "上次更新") \(f.string(from: date))"
     }
     private func resetText(_ quota: QuotaWindow) -> String {
         guard let date = quota.resetsAt else { return "重置时间未提供" }
@@ -357,7 +474,7 @@ struct MeterPanel: View {
     private func showAbout() {
         let alert = NSAlert(); alert.messageText = "Looppix Meter"
         alert.window.appearance = model.preferredAppearance
-        alert.informativeText = "0.9.5 测试版 · LOOPPIX STUDIO\n\n本地读取 Codex 额度，每五分钟更新。\n额度属于当前账号，由 OpenAI 返回。\n\n本软件不是 OpenAI 官方产品。\n统计仅在本机保存任务用量元数据。\n不上传对话，不读取登录凭据。\n此测试版尚未完成 Developer ID 公证。"
+        alert.informativeText = "0.9.5 测试版 · LOOPPIX STUDIO\n\n读取 Codex 和 Antigravity 的剩余额度，每五分钟更新。Antigravity 可在设置里关闭。\nToken 分布只统计本机 Codex。\n网络纯净度只在你点“检测”时联网，会把出口地址发给 ipify.org 和 proxycheck.io，结果不保存。\n\n本软件不是 OpenAI、Google 官方产品。\n统计仅在本机保存任务用量元数据。\n不上传对话，不读取登录凭据。\n此测试版尚未完成 Developer ID 公证。"
         alert.addButton(withTitle: "知道了"); alert.runModal()
     }
 }
