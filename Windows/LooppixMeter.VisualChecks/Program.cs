@@ -17,9 +17,11 @@ LooppixMeter.Desktop.Program.VisualTesting=true;
 AppBuilder.Configure<MeterApp>().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).UseSkia().SetupWithoutStarting();
 var app=(MeterApp)Application.Current!;app.PrepareVisualCheck();
 string? Option(string name){var at=Array.IndexOf(args,name);return at>=0&&at+1<args.Length?args[at+1]:null;}
-// --theme light|dark renders one half, so both halves can run side by side; --owner <folder> exports the review images only.
+// --theme light|dark and --size small|standard|large|extraLarge render one part, so the parts can run side by side; --owner <folder> exports the review images only.
 if(Option("--owner") is {} ownerFolder)return OwnerPreview.Export(app,Path.GetFullPath(ownerFolder));
-var onlyTheme=Option("--theme");
+if(Option("--update-shots") is {} shotFolder)return OwnerPreview.ExportUpdates(app,Path.GetFullPath(shotFolder));
+if(Option("--purity-shots") is {} purityFolder)return OwnerPreview.ExportPurity(app,Path.GetFullPath(purityFolder));
+var onlyTheme=Option("--theme");var onlySize=Option("--size");
 var folder=Path.GetFullPath(args.Length>0&&!args[0].StartsWith("--")?args[0]:"Windows/Docs/previews");Directory.CreateDirectory(folder);
 var metrics=new Dictionary<string,object>();int checks=0;
 var current=@"C:\工具 目录\LooppixMeter.exe";
@@ -44,10 +46,11 @@ foreach(var amount in new[]{0d,34.9,35d,65d,65.1,100d}){if(Brand.TrayText(amount
 double? agyHeight=null;
 foreach(var theme in new[]{"light","dark"}.Where(x=>onlyTheme is null||x==onlyTheme)){
  app.Controller.Prefs.UsagePalette="green";app.Controller.Prefs.CustomColors=LooppixMeter.Core.Palette.GreenLight.ToArray();app.Controller.Prefs.Theme=theme;app.ApplyTheme();Dispatcher.UIThread.RunJobs();
- foreach(var size in new[]{"small","standard","large","extraLarge"}){app.Controller.Prefs.FontSize=size;app.Controller.Prefs.Background="solid";var panel=new MeterWindow(app);panel.Refresh();Render(panel,theme+"-main-"+size);if(Math.Abs(panel.Bounds.Width-340)>1)throw new Exception("Panel width changed");checks++;var analysis=new AnalysisWindow(app);analysis.Select(null,null);Render(analysis,theme+"-analysis-"+size);Render(new SettingsWindow(app),theme+"-settings-"+size);
+ app.ShowPanel();Dispatcher.UIThread.RunJobs();var first=app.Panel;Check(first?.IsVisible==true,"panel opens");first!.Close();Dispatcher.UIThread.RunJobs();app.ShowPanel();Dispatcher.UIThread.RunJobs();Check(app.Panel is {IsVisible:true} second&&second!=first,"panel opens again after Alt+F4");app.Panel!.Close();Dispatcher.UIThread.RunJobs();
+ foreach(var size in new[]{"small","standard","large","extraLarge"}.Where(x=>onlySize is null||x==onlySize)){app.Controller.Prefs.FontSize=size;app.Controller.Prefs.Background="solid";var panel=new MeterWindow(app);panel.Refresh();Render(panel,theme+"-main-"+size);if(Math.Abs(panel.Bounds.Width-340)>1)throw new Exception("Panel width changed");checks++;var analysis=new AnalysisWindow(app);analysis.Select(null,null);Render(analysis,theme+"-analysis-"+size);Render(new SettingsWindow(app),theme+"-settings-"+size);
   foreach(var (name,open) in Scenes.All(app)){var window=open();Render(window,theme+"-"+name+"-"+size,w=>{foreach(var problem in Layout.Problems(w))errors.Add(theme+"-"+name+"-"+size+": "+problem);checks++;if(name.StartsWith("purity-"))Score(w,theme+"-"+name+"-"+size);});if(name=="antigravity"&&Math.Abs(window.Bounds.Height-(agyHeight??=window.Bounds.Height))>1)errors.Add("Panel height changes with font size "+size);if(window is MeterWindow&&Math.Abs(window.Bounds.Width-340)>1)errors.Add("Panel width changed "+name);}
-  Heights(theme+"-"+size);TopOfSettings(theme+"-"+size);
-  if(size=="extraLarge")foreach(var background in new[]{"translucent","frosted"}){app.Controller.Prefs.Background=background;foreach(var name in new[]{"antigravity","purity-high-details","settings-full"}){var tag=theme+"-"+name+"-"+background;Render(Scenes.All(app).First(x=>x.Name==name).Open(),tag,w=>{foreach(var problem in Layout.Problems(w))errors.Add(tag+": "+problem);checks++;});}app.Controller.Prefs.Background="solid";}
+  SmallScreen(theme+"-"+size);Heights(theme+"-"+size);Notice(theme+"-"+size);TopOfSettings(theme+"-"+size);
+  if(size=="extraLarge")foreach(var background in new[]{"translucent","frosted"}){app.Controller.Prefs.Background=background;foreach(var name in new[]{"antigravity","purity-high","purity-mixed","settings-full"}){var tag=theme+"-"+name+"-"+background;Render(Scenes.All(app).First(x=>x.Name==name).Open(),tag,w=>{foreach(var problem in Layout.Problems(w))errors.Add(tag+": "+problem);checks++;});}app.Controller.Prefs.Background="solid";}
   Appearance(theme,size);}
  app.Controller.Prefs.FontSize="standard";var editorOwner=new SettingsWindow(app);Render(editorOwner.CreateColorEditor("Token 分布 · 第1项颜色",LooppixMeter.Core.Palette.Colors(app.Controller.Prefs,theme=="dark")[0],_=>{}),theme+"-color-editor");
  foreach(var palette in new[]{"green","colorful","custom"}){app.Controller.Prefs.UsagePalette=palette;app.Controller.Prefs.CustomColors=["#D8583B","#5278D4","#329C86","#C28A2F"];var panel=new MeterWindow(app);panel.Refresh();Render(panel,theme+"-palette-"+palette);var analysis=new AnalysisWindow(app);analysis.Select(null,"sample0");Render(analysis,theme+"-analysis-palette-"+palette);}
@@ -56,28 +59,126 @@ app.Controller.Prefs.FontSize="standard";var liveAnalysis=new AnalysisWindow(app
 // Last, because it shuts the simulated app down.
 {var w=new SettingsWindow(app);w.Show();Dispatcher.UIThread.RunJobs();var exit=w.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetAutomationId(b)=="app-exit");Check(!app.Exiting,"app still running");exit.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));Check(app.Exiting,"exit in settings closes the app");w.Close();}
 if(errors.Count!=0){Console.Error.WriteLine("FAIL: "+errors.Count+"\n"+string.Join("\n",errors.Take(60)));return 1;}
-File.WriteAllText(Path.Combine(folder,onlyTheme is null?"metrics.json":"metrics-"+onlyTheme+".json"),JsonSerializer.Serialize(metrics,new JsonSerializerOptions{WriteIndented=true}));Console.WriteLine($"PASS: {checks} visual/layout checks; {metrics.Count} rendered windows");return 0;
+File.WriteAllText(Path.Combine(folder,string.Join("-",new[]{"metrics",onlyTheme,onlySize}.OfType<string>())+".json"),JsonSerializer.Serialize(metrics,new JsonSerializerOptions{WriteIndented=true}));Console.WriteLine($"PASS: {checks} visual/layout checks; {metrics.Count} rendered windows");return 0;
 
-// The large number belongs to a current result only: beside the grade, in its colour, and read out as one sentence.
+// What each state must show: grade, number and steps for a scored current result only, every site in one sentence, old values marked as old.
 void Score(Window w,string tag){
  void Expect(bool ok,string what){checks++;if(!ok)errors.Add(tag+": "+what);}
- var purity=app.Controller.Purity;var texts=w.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsEffectivelyVisible).ToArray();
- var number=texts.FirstOrDefault(t=>AutomationProperties.GetAutomationId(t)=="purity-score");var spoken=w.GetVisualDescendants().OfType<Spoken>().FirstOrDefault();
- var current=purity.Result is not null&&!purity.ResultIsPrevious;var score=purity.Result is {} r?PurityEvaluator.Score(r):null;
- Expect(texts.Any(t=>t.Text=="纯净度")==(purity.Result is not null&&!current),"score row in the card only for a previous result");
- Expect(texts.Any(t=>t.Text=="数值未知")==(current&&score is null),"unknown score is written out");
- Expect(texts.Any(t=>t.Text=="网站风险分")==(purity.Result is not null&&((MeterWindow)w).PurityDetails)&&texts.Any(t=>t.Text?.Contains("/ 100")==true)==(purity.Result?.Risk is not null&&((MeterWindow)w).PurityDetails),"website score only in the details");
- if(!current||score is null){Expect(number is null&&spoken is null,"no large score");return;}
- if(number is null||spoken is null){Expect(false,"large score missing");return;}
- var grade=texts.First(t=>t.Text==PurityText.GradeTitle(purity.Result!.Grade));Rect Box(Visual v)=>new Rect(v.Bounds.Size).TransformToAABB(v.TransformToVisual(w)!.Value);var (a,b)=(Box(grade),Box(number));
- Expect(number.Text==score.ToString()&&number.FontSize>grade.FontSize,"score "+number.Text);
- Expect(((ISolidColorBrush)number.Foreground!).Color==((ISolidColorBrush)grade.Foreground!).Color,"score shares the grade colour");
- Expect(b.X>a.Right+4&&Math.Abs((a.Y+grade.TextLayout.Baseline)-(b.Y+number.TextLayout.Baseline))<=3,$"score sits on the grade line, {a.Y+grade.TextLayout.Baseline:F1} / {b.Y+number.TextLayout.Baseline:F1}");
- // The colour family follows the grade even when the user picked another colour for a sufficient quota.
- var hue=((ISolidColorBrush)number.Foreground!).Color.ToHsl().H;var (from,to)=purity.Result!.Grade switch{PurityGrade.VeryClean or PurityGrade.Clean=>(85,165),PurityGrade.Moderate=>(35,50),PurityGrade.Elevated=>(15,32),_=>(345,370)};
- Expect((hue<180&&to>360?hue+360:hue) is var h&&h>=from&&h<=to,$"{purity.Result.Grade} hue {hue:F0}");
- var peer=Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(spoken);
- Expect(peer.GetName()==PurityText.ScoreSpoken(score)&&peer.GetChildren().Count==0&&peer.IsControlElement(),"score is read out as "+peer.GetName());
+ var purity=app.Controller.Purity;var texts=w.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsEffectivelyVisible).ToArray();var dark=app.Dark;
+ TextBlock? Id(string id)=>texts.FirstOrDefault(t=>AutomationProperties.GetAutomationId(t)==id);bool Says(string text)=>texts.Any(t=>t.Text==text);
+ string Name(Control c)=>Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(c).GetName();Color Ink(TextBlock t)=>((ISolidColorBrush)t.Foreground!).Color;Color Grade(PurityGrade g)=>Color.Parse(MeterWindow.GradeColor(g,dark));
+ Rect Box(Visual v)=>new Rect(v.Bounds.Size).TransformToAABB(v.TransformToVisual(w)!.Value);
+ var number=Id("purity-score");var grade=Id("purity-grade");var steps=w.GetVisualDescendants().OfType<Grid>().FirstOrDefault(g=>AutomationProperties.GetAutomationId(g)=="purity-steps");
+ var r=purity.Result;var current=r is not null&&!purity.ResultIsPrevious;var score=r?.Score;var old=r is not null&&!current&&purity.State!=PurityState.Checking;var spoken=w.GetVisualDescendants().OfType<Spoken>().ToArray();var names=spoken.Select(Name).ToArray();
+ foreach(var s in spoken){var peer=Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(s);Expect(peer.GetName().Length>0&&peer.GetChildren().Count==0&&peer.IsControlElement(),"read out as one sentence: "+peer.GetName());}
+ Expect(Says("纯净度")==(old&&score is not null)&&Says("参考等级")==old&&Says("上次结果")==old,"grade row, score row and heading only for a previous result");
+ Expect(!Says("数值未知")&&!Says("网站风险分")&&!Says("查看详情")&&!Says("收起详情")&&!Says("特别行政区"),"no placeholder score, raw risk score or folding");
+ Expect(w.GetVisualDescendants().OfType<Button>().Any(b=>AutomationProperties.GetAutomationId(b)=="purity-settings")==(purity.State is PurityState.NeedsKey or PurityState.InvalidKey or PurityState.QuotaExhausted or PurityState.KeyUnreadable),"settings button when a key helps");
+ if(current&&purity.State!=PurityState.Ready)Expect(Says("无法判断")&&texts.Any(t=>t.Text!.StartsWith(PurityText.Title(purity.State)+"。")),"lookup error keeps the fresh sites and names the reason");
+ if(r is null&&purity.State!=PurityState.Checking){Expect(number is null&&grade is null&&steps is null&&spoken.Length==0&&!Says("6 个 AI 网站"),"nothing to show yet");return;}
+ if(purity.State==PurityState.Checking){Running(w,texts,names,Expect);return;}
+ if(r!.ExitCount==0)Expect(!Says("线路类型")&&!Says("出口地址")&&!Says("WARP"),"no line card without an exit");
+ else foreach(var label in new[]{"线路类型","出口地区","VPN / 代理","Tor / 滥用记录","WARP","出口地址"})Expect(Says(label),"row "+label);
+ // The site card.
+ var summary=Id("purity-summary")!;Expect(r.Sites.Count==6&&r.Sites.All(x=>Says(x.Name))&&summary.Text==PurityText.SiteSummary(r)&&Says(current?"6 个 AI 网站":"6 个 AI 网站 · 上次"),"site card");
+ foreach(var site in r.Sites)Expect(names.Contains((current?"":"上次，")+PurityText.SiteSpoken(site)),"site sentence "+site.Name);
+ var silent=r.Sites.Count(x=>x.Status=="无响应");Expect((summary.Text=="出口一致")==(silent==0&&r.ExitCount==1)&&(silent==0||summary.Text!.Contains("无响应")),"summary is honest: "+summary.Text);
+ if(!current){
+  Expect(number is null&&grade is null&&steps is null,"old result has no large grade, score or steps");
+  Expect(!texts.Any(t=>MeterWindow.GradeSteps.Any(g=>Ink(t)==Grade(g))),"old values carry no verdict colours");return;
+ }
+ Expect(Ink(summary)==Grade(summary.Text=="出口一致"?PurityGrade.APlus:r.ExitCount==0?PurityGrade.F:PurityGrade.B),"summary colour");
+ foreach(var (bad,text,g) in new[]{(r.Supported==false,PurityText.Region(r),PurityGrade.F),(r.VpnOrProxy==true,PurityText.VpnProxy(r),PurityGrade.C),(r.Tor==true||r.Compromised==true,PurityText.TorAbuse(r),PurityGrade.F),(r.Warp==true,"已开启",PurityGrade.B)})
+  if(bad)Expect(texts.Any(t=>t.Text==text&&Ink(t)==Grade(g)),"problem marked by words and colour: "+text);
+ // Missing answers are named first, next to the reasons, on screen and read out.
+ if(score is not null&&silent is >0 and <6)Expect(texts.Any(t=>t.Text!.StartsWith($"有 {silent} 个网站没响应，结果可能不完整"))&&!Says("没有发现问题")&&r.Deductions.All(d=>texts.Any(t=>t.Text!.Contains($"（−{d.Points}）"))),"partial result says so");
+ if(score is null){Expect(number is null&&grade is null&&steps is null&&Says("无法判断"),"no score, grade or steps without the marks");return;}
+ if(number is null||grade is null||steps is null){Expect(false,"grade, score or steps missing");return;}
+ if(r.ExitCount==0)Expect(Says("出口无响应，请检查网络或节点")&&score==20&&grade.Text=="F"&&!Says("没查到"),"no responses");
+ var (a,b)=(Box(grade),Box(number));
+ Expect(number.Text==score.ToString()&&grade.Text==PurityText.GradeTitle(r.Grade)&&grade.FontSize>number.FontSize,"score "+number.Text);
+ Expect(Ink(number)==Grade(r.Grade)&&Ink(grade)==Grade(r.Grade),"grade and score share the grade colour");
+ Expect(b.X>a.Right+4&&Math.Abs((a.Y+grade.TextLayout.Baseline)-(b.Y+number.TextLayout.Baseline))<=1.5,$"score sits on the grade line, {a.Y+grade.TextLayout.Baseline:F1} / {b.Y+number.TextLayout.Baseline:F1}");
+ Expect(names.Contains($"纯净等级 {grade.Text}。{PurityText.ScoreSpoken(score)}")&&names.Contains(PurityText.ResultSpoken(r)),"grade, score and reasons are read out");
+ // Six different colours, one of them full strength with a bold letter, all visible as rendered.
+ var labels=steps.GetVisualDescendants().OfType<TextBlock>().ToArray();var bars=steps.GetVisualDescendants().OfType<Border>().ToArray();var at=Array.IndexOf(MeterWindow.GradeSteps,r.Grade);
+ Expect(labels.Select(t=>t.Text).SequenceEqual(["F","D","C","B","A","A+"])&&bars.Select(x=>((ISolidColorBrush)x.Background!).Color).Distinct().Count()==6,"six steps in six colours");
+ Expect(bars.Select((x,i)=>x.Opacity==1==(i==at)).All(x=>x)&&labels.Select((t,i)=>t.FontWeight==FontWeight.Bold==(i==at)).All(x=>x),"only the current step stands out, also by weight");
+ using var shot=w.CaptureRenderedFrame()!;var back=Color.Parse(Ui.Surface(dark));var lit=Box(bars[at]).Center;
+ if(app.Controller.Prefs.Background=="solid")Expect(Layout.Contrast(Pixels.At(shot,lit.X,lit.Y),back)>=3&&bars.Where((_,i)=>i!=at).All(x=>Pixels.At(shot,Box(x).Center.X,Box(x).Center.Y)!=back),"steps are visible as rendered");
+}
+// A running check: six rows from the progress only, nothing of an older result and no verdict of any kind.
+void Running(Window w,TextBlock[] texts,string[] names,Action<bool,string> expect){
+ var steps=app.Controller.Purity.Progress!;bool Says(string t)=>texts.Any(x=>x.Text==t);
+ var done=steps.Count(s=>s.State!=PurityStepState.Waiting);
+ expect(Says(PurityText.CheckingTitle(steps))&&Says("检测中…")&&Says("6 个 AI 网站")&&Says($"{done} / 6 已完成")&&names.Contains($"6 个 AI 网站，已完成 {done} 个"),"running headline and count");
+ expect(steps.All(s=>Says(s.Name)&&names.Contains(PurityText.StepSpoken(s)))&&texts.Count(t=>t.Text=="等待中")==6-done&&texts.Count(t=>t.Text=="无响应")==steps.Count(s=>s.State==PurityStepState.Silent),"running rows");
+ expect(!texts.Any(t=>t.Text is "一致" or "出口一致" or "出口不同" or "不支持地区" or "纯净等级" or "参考等级" or "上次结果" or "线路类型" or "出口地址"||t.Text!.Contains("个一致")||t.Text.Contains("•••"))&&names.Length==7,"no verdict, address or old cards while running");
+ var live=w.GetVisualDescendants().OfType<Control>().Where(c=>AutomationProperties.GetLiveSetting(c)!=AutomationLiveSetting.Off).ToArray();
+ expect(live.Length==1&&live[0] is TextBlock{Text:{} title}&&title==PurityText.CheckingTitle(steps),"only the headline is announced");
+}
+// Sites arriving in an open panel: rows change in place, focus and scrolling stay, cancelled checks leave nothing behind.
+void RunningCheck(){
+ void Jobs(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}
+ foreach(var end in new[]{"finish","wake","offline","key","address"}){
+  app.PrepareVisualCheck();var c=app.Controller;Scenes.Run(app,PurityState.Ready,Demo.Purity(PurityGrade.C));
+  var w=new MeterWindow(app);w.OpenPurity();w.Show();w.MaxHeight=230;Jobs();
+  string[] Texts()=>w.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsEffectivelyVisible).Select(t=>t.Text??"").ToArray();
+  T By<T>(string id) where T:Control=>w.GetVisualDescendants().OfType<T>().First(b=>AutomationProperties.GetAutomationId(b)==id);
+  var hold=new TaskCompletionSource<(PurityState,PurityResult?)>();c.DemoReport=null;c.DemoCheck=()=>hold.Task;_=c.CheckPurityAsync();Scenes.Until(()=>c.DemoReport is not null);w.Refresh();Jobs();var report=c.DemoReport!;
+  Check(Texts().Count(t=>t=="等待中")==6&&!Texts().Contains("上次结果")&&!Texts().Contains("C"),"running check hides the old result");
+  By<Button>("purity-back").Focus(NavigationMethod.Tab);var view=w.GetVisualDescendants().OfType<ScrollViewer>().First();view.Offset=new Vector(0,60);Jobs();
+  var root=w.Content;var headline=w.GetVisualDescendants().OfType<TextBlock>().First(t=>t.Text=="正在检测");var spokenChanges=0;headline.PropertyChanged+=(_,e)=>{if(e.Property==TextBlock.TextProperty)spokenChanges++;};
+  var sample=Demo.PurityScene("partial").Result!.Sites;var place=view.Offset.Y;
+  foreach(var i in new[]{4,0,1}){var step=Demo.Step(sample[i]);var worker=System.Threading.Tasks.Task.Run(()=>report(step));worker.Wait();Jobs();}
+  Check(Texts().Count(t=>t=="等待中")==3&&Texts().Contains("3 / 6 已完成")&&Texts().Contains("105 ms")&&spokenChanges==0,"three sites arrived from a worker thread without an announcement");
+  Check(ReferenceEquals(root,w.Content)&&By<Button>("purity-back").IsFocused&&place>0&&Math.Abs(view.Offset.Y-place)<=.5,$"progress keeps rows, focus and scroll position, {place:F0} / {view.Offset.Y:F0}");
+  if(end=="finish"){
+   foreach(var i in new[]{5,3,2}){report(Demo.Step(sample[i]));Jobs();}
+   Check(Texts().Contains("正在查询线路标记")&&Texts().Count(t=>t=="无响应")==2&&spokenChanges==1,"all sites done, one announcement");
+   hold.SetResult(Demo.PurityScene("partial"));Scenes.Until(()=>!c.Purity.Busy);w.Refresh();Jobs();
+   Check(Texts().Contains("A+")&&Texts().Contains("有 2 个网站没响应，结果可能不完整")&&!Texts().Contains("等待中")&&By<Button>("purity-back").IsFocused,"result replaces the progress and leaves the focus alone");
+  }else{
+   var queued=report;queued(Demo.Step(sample[2]));// still waiting in the queue when the check is stopped
+   switch(end){case "wake":c.SimulateWake();break;case "offline":c.Purity.Network(false);break;case "key":c.SavePurityKey("simulated");break;default:c.SimulateNetworkAddressChanged();break;}
+   Jobs();w.Refresh();Jobs();report(Demo.Step(sample[5]));Jobs();
+   Check(c.Purity.Progress is null&&!Texts().Any(t=>t is "等待中" or "检测中…"||t.Contains("已完成"))&&Texts().Contains("机房托管线路"),end+" removes the progress and brings the old result back");
+   Check(end=="key"?Texts().Contains("C")&&!Texts().Contains("上次结果"):Texts().Contains("上次结果")&&!Texts().Contains("纯净等级"),end+" labels the old result as before");
+   c.DemoClock+=TimeSpan.FromMinutes(1);c.Purity.Network(true);var next=new TaskCompletionSource<(PurityState,PurityResult?)>();c.DemoReport=null;c.DemoCheck=()=>next.Task;_=c.CheckPurityAsync();Scenes.Until(()=>c.DemoReport is not null);w.Refresh();Jobs();
+   report(Demo.Step(sample[1]));hold.TrySetResult(Demo.PurityScene("unsupported"));Jobs();
+   Check(Texts().Count(t=>t=="等待中")==6&&c.Purity.Busy,"late "+end+" progress and result never reach the next check");
+   c.DemoReport!(Demo.Step(sample[0]));w.ClosePurity();Jobs();Check(!Texts().Contains("等待中"),"leaving the page ignores progress");
+   w.OpenPurity();Jobs();Check(Texts().Count(t=>t=="等待中")==5,"coming back shows the present progress");w.Hide();c.DemoReport!(Demo.Step(sample[1]));Jobs();w.Show();Jobs();Check(Texts().Count(t=>t=="等待中")==4,"progress goes on while the panel is hidden");
+  }
+  w.Close();c.DemoReport!(Demo.Step(sample[2]));Jobs();
+ }
+ // The preview plays the same steps by itself.
+ app.PrepareVisualCheck();app.Controller.DemoPace=TimeSpan.FromMilliseconds(15);app.Controller.DemoCheck=()=>Task.FromResult(Demo.PurityScene("partial"));
+ var counts=new List<int>();app.Controller.Purity.Progressed+=()=>counts.Add(app.Controller.Purity.Progress?.Count(s=>s.State!=PurityStepState.Waiting)??-1);
+ _=app.Controller.CheckPurityAsync();Scenes.Until(()=>!app.Controller.Purity.Busy);Check(counts.SequenceEqual([1,2,3,4,5,6])&&app.Controller.Purity.Result?.Score==96,"preview plays six sites, then the result");
+ app.PrepareVisualCheck();
+}
+// A long result on a short screen: everything can be reached by wheel or keyboard, and a rebuild keeps the place.
+void SmallScreen(string tag){
+ void Expect(bool ok,string what){checks++;if(!ok)errors.Add(tag+" small screen: "+what);}
+ foreach(var scene in new[]{"purity-mixed","purity-needs-key","purity-previous-risk"}){
+  var w=(MeterWindow)Scenes.All(app).First(x=>x.Name==scene).Open();w.Show();w.MaxHeight=420;
+  void Settle(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}Settle();
+  ScrollViewer View()=>w.GetVisualDescendants().OfType<ScrollViewer>().First();Rect Box(Visual v)=>new Rect(v.Bounds.Size).TransformToAABB(v.TransformToVisual(w)!.Value);var screen=new Rect(w.Bounds.Size).Inflate(.5);
+  void Press(Key key,PhysicalKey physical){w.KeyPress(key,RawInputModifiers.None,physical,null);w.KeyRelease(key,RawInputModifiers.None,physical,null);Settle();}
+  Expect(w.Bounds.Height<=420&&View().Extent.Height>View().Viewport.Height+50&&View().Extent.Width<=View().Viewport.Width+.5,scene+" scrolls down only");
+  var check=w.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetAutomationId(b)=="purity-check");Expect(screen.Contains(Box(check)),scene+" button in the first view");
+  foreach(var t in w.GetVisualDescendants().OfType<Control>().Where(c=>c is TextBlock{Text.Length:>0} or Button&&c.IsEffectivelyVisible).ToArray()){
+   View().Offset=new Vector(0,Math.Max(0,Box(t).Center.Y+View().Offset.Y-w.Bounds.Height/2));Settle();if(!screen.Contains(Box(t)))Expect(false,scene+" cannot reach "+(t as TextBlock)?.Text);}
+  View().Offset=default;Settle();w.FocusById("purity-back");Press(Key.PageDown,PhysicalKey.PageDown);Expect(View().Offset.Y>100,scene+" page down");
+  Press(Key.End,PhysicalKey.End);var last=w.GetVisualDescendants().OfType<TextBlock>().Last(t=>t.IsEffectivelyVisible&&t.Text?.Length>0);Expect(screen.Contains(Box(last))&&last.Text!.StartsWith("结果仅供参考"),scene+" end key shows the last line");
+  Press(Key.Home,PhysicalKey.Home);Expect(View().Offset.Y==0,scene+" home key");
+  // Tab brings the eye into view; pressing it rebuilds the page in place.
+  for(var i=0;i<6&&(w.FocusManager?.GetFocusedElement() is not Control f||AutomationProperties.GetAutomationId(f)!="purity-eye");i++)Press(Key.Tab,PhysicalKey.Tab);
+  var eye=w.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetAutomationId(b)=="purity-eye");Expect(eye.IsFocused&&screen.Contains(Box(eye)),scene+" tab reaches the eye");
+  View().Offset=new Vector(0,View().Offset.Y+10);Settle();var before=View().Offset.Y;Press(Key.Enter,PhysicalKey.Enter);Expect(before>0&&w.AddressVisible&&Math.Abs(View().Offset.Y-before)<=1,$"{scene} eye keeps the place, {before:F0} / {View().Offset.Y:F0}");
+  w.Close();Settle();
+ }
 }
 // Switching the tool, or projects and tasks, must not move the panel.
 void Heights(string tag){
@@ -87,6 +188,32 @@ void Heights(string tag){
  var codex=Now();w.SelectTool(QuotaToolId.Antigravity);Same(codex,Now(),"panel jumps between tools");w.SelectTool(QuotaToolId.Codex);Same(codex,Now(),"panel jumps back");
  w.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetName(b)=="任务").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));Same(codex,Now(),"panel jumps between projects and tasks");
  w.Close();prefs.SelectedTool=old;Dispatcher.UIThread.RunJobs();
+}
+// The dot for a new version: same panel size, everything else in the same place, and spoken.
+void Notice(string tag){
+ void Expect(bool ok,string what){checks++;if(!ok)errors.Add(tag+" notice: "+what);}
+ var updates=app.Controller.Updates;var prefs=app.Controller.Prefs;
+ foreach(var tool in new[]{"codex","antigravity"}){
+  prefs.SelectedTool=tool;var old=prefs.SkippedUpdateBuild;
+  (Size Panel,string Places,Rect Button) Look(string scene,bool dot){
+   Demo.Update(updates,scene);var w=new MeterWindow(app);w.Refresh();w.Show();Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();
+   Rect Box(Visual v)=>new Rect(v.Bounds.Size).TransformToAABB(v.TransformToVisual(w)!.Value);
+   var places=string.Join('|',w.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsEffectivelyVisible).Select(t=>t.Text+Box(t).Position));
+   var button=w.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetAutomationId(b)=="settings-open");var mark=w.GetVisualDescendants().OfType<Border>().FirstOrDefault(b=>AutomationProperties.GetAutomationId(b)=="update-dot");
+   Expect((mark is not null)==dot,scene+" dot");Expect(AutomationProperties.GetName(button)==(dot?"设置，有新版本":"☷ 设置"),scene+" spoken as "+AutomationProperties.GetName(button));
+   if(mark is not null){
+    using var shot=w.CaptureRenderedFrame()!;var at=Box(mark);if(tool=="codex")shot.Save(Path.Combine(folder,tag.Replace("-","-main-dot-")+".png"),PngBitmapEncoderOptions.Default);
+    Expect(Layout.Contrast(Pixels.At(shot,at.Center.X,at.Center.Y),Pixels.At(shot,at.Right+5,at.Center.Y))>=3,"dot is visible");
+    var word=Box(button.GetVisualDescendants().OfType<TextBlock>().First());Expect(at.X>=word.Right+2&&at.X<=word.Right+12&&Math.Abs(at.Center.Y-word.Center.Y)<=1.5,"dot sits beside the word");
+   }
+   foreach(var problem in Layout.Problems(w))errors.Add(tag+" notice "+scene+": "+problem);checks++;
+   var result=(w.Bounds.Size,places,Box(button));w.Close();Dispatcher.UIThread.RunJobs();return result;
+  }
+  var without=Look("disabled",false);var with=Look("available",true);
+  Expect(without.Panel==with.Panel&&without.Button==with.Button,"panel or button size changes");Expect(without.Places==with.Places,"text moves");
+  prefs.SkippedUpdateBuild=updates.Release!.Build;Look("available",false);prefs.SkippedUpdateBuild=old;
+ }
+ Demo.Update(updates,"disabled");prefs.SelectedTool="codex";
 }
 // What the owner sees on opening settings, at the real window height.
 void TopOfSettings(string tag){
@@ -131,7 +258,7 @@ void Appearance(string theme,string size){
   Expect(Math.Abs(high.Right-box.Right)<=1&&high.X>low.X+box.Width/2,$"right label spans {high.X-box.X:F0} to {high.Right-box.X:F0} of {box.Width:F0}, not at the right end");
   Expect(!texts.Any(t=>t.IsEffectivelyVisible&&t.Text?.Length>0&&Box(t).Intersect(box) is {Width:>1,Height:>1}),"slider focus frame stays clear of text");
   Border Group(string title)=>w.GetVisualDescendants().OfType<Border>().First(b=>AutomationProperties.GetAutomationId(b)=="group-"+title);var frame=Box(Group("外观"));
-  foreach(var title in new[]{"常用","Codex","Antigravity","网络纯净度"}){var section=Box(Group(title));Expect(Math.Abs(frame.X-section.X)<=.5&&Math.Abs(frame.Right-section.Right)<=.5,$"box {frame.Width:F0} wide, {title} {section.Width:F0}");}
+  foreach(var title in new[]{"常用","Codex","Antigravity","网络纯净度","软件更新"}){var section=Box(Group(title));Expect(Math.Abs(frame.X-section.X)<=.5&&Math.Abs(frame.Right-section.Right)<=.5,$"box {frame.Width:F0} wide, {title} {section.Width:F0}");}
   w.Close();Dispatcher.UIThread.RunJobs();
  }
  (prefs.Background,prefs.Transparency)=(oldBackground,oldValue);
@@ -153,37 +280,36 @@ void Interactions(){
  // The first Tab after the shield must reach refresh, then the two tools.
  Find(w,"purity-open").Focus();var order=new List<string?>();for(int i=0;i<3;i++){w.KeyPress(Key.Tab,RawInputModifiers.None,PhysicalKey.Tab,null);Jobs();order.Add(FocusId(w));}
  Check(order.SequenceEqual(["refresh","tool-Codex","tool-Antigravity"]),"tab order "+string.Join(",",order));
- Press(w,"purity-open");Check(w.PurityOpen&&c.Purity.State==PurityState.Idle&&Texts(w).Any(t=>t.Contains("ipify.org")&&t.Contains("proxycheck.io")),"purity explains before first check");
- c.DemoCheck=()=>Task.FromResult<(PurityState,PurityResult?)>((PurityState.Ready,Demo.Purity(PurityGrade.HighRisk)));
+ Press(w,"purity-open");Check(w.PurityOpen&&c.Purity.State==PurityState.Idle&&Texts(w).Any(t=>t.Contains("6 个 AI 相关网站")&&t.Contains("proxycheck.io")&&t.Contains("结果不保存")),"purity explains before first check");
+ c.DemoCheck=()=>Task.FromResult<(PurityState,PurityResult?)>((PurityState.Ready,Demo.Purity(PurityGrade.F)));
  Press(w,"purity-check");Scenes.Until(()=>!c.Purity.Busy);w.Refresh();Jobs();
- Check(Texts(w).Contains("高风险")&&!Texts(w).Any(t=>t.Contains("203.0."))&&!w.GetVisualDescendants().OfType<Button>().Any(b=>AutomationProperties.GetAutomationId(b)=="purity-eye"),"address and eye stay out of the summary");
- Check(Texts(w).Contains("查到这些标记：VPN、代理、机房、受感染、匿名")&&Texts(w).Contains("美国 · California · Los Angeles")&&Texts(w).Contains("网络类型")&&Texts(w).Contains("8")&&Texts(w).Contains("纯净度 · 越高越干净")&&!Texts(w).Any(t=>t.Contains("/ 100")||t=="纯净度"||t=="网站风险分"),"summary names every risk flag, place, type and score");
- Check(!Texts(w).Any(t=>t is "运营商" or "识别为 VPN" or "识别为代理" or "识别为 Tor" or "其他标记" or "网站风险分" or "检测时间"),"the rest waits in the details");
- Press(w,"purity-details");Check(w.PurityDetails&&FocusId(w)=="purity-details"&&Texts(w).Contains("收起详情")&&new[]{"运营商","识别为 VPN","识别为代理","识别为 Tor","其他标记","网站风险分","92 / 100","检测时间"}.All(x=>Texts(w).Contains(x)),"details open by keyboard and keep focus");
- Check(Texts(w).Contains("203.0.*.*")&&!Texts(w).Any(t=>t.Contains("203.0.113.90")),"address masked by default");
+ Check(Texts(w).Contains("F")&&Texts(w).Contains("Tor（−35），滥用记录（−24），VPN 和代理（−18），机房（−14）")&&Texts(w).Contains("10")&&Texts(w).Contains("纯净度 · 越高越干净")&&!Texts(w).Any(t=>t.Contains("/ 100")||t=="纯净度"||t=="网站风险分"),"every risk flag and the score");
+ Check(new[]{"机房托管线路","美国 · 支持","识别为 VPN 和代理","识别为 Tor，有滥用记录"}.All(x=>Texts(w).Contains(x))&&Texts(w).Any(t=>t.StartsWith("运营商 示例主机商 · 检测于 ")),"all facts shown without folding");
+ Check(!w.GetVisualDescendants().OfType<Button>().Any(b=>AutomationProperties.GetAutomationId(b)=="purity-details"),"nothing left to unfold");
+ Check(Texts(w).Contains("203.0.•••.•••")&&!Texts(w).Any(t=>t.Contains("203.0.113.90")),"address masked by default");
  Check(!Find(w,"purity-check").IsEnabled&&Texts(w).Any(t=>t.EndsWith("秒后可再次检测")),"wait shown on disabled button");
- Check(Texts(w).Contains("未知"),"missing Tor flag shown as unknown");
+ Check(Texts(w).Contains("没查到"),"missing WARP flag shown as not found");
  Press(w,"purity-eye");Check(Texts(w).Contains("203.0.113.90")&&FocusId(w)=="purity-eye","eye shows address");
- Press(w,"purity-details");Check(!w.PurityDetails&&!w.AddressVisible,"closing details masks the address");Press(w,"purity-details");Check(Texts(w).Contains("203.0.*.*"),"reopened details start masked");Press(w,"purity-eye");
+ Press(w,"purity-eye");Check(!w.AddressVisible&&Texts(w).Contains("203.0.•••.•••"),"eye hides it again");Press(w,"purity-eye");
  w.KeyPress(Key.Escape,RawInputModifiers.None,PhysicalKey.Escape,null);Jobs();Check(!w.PurityOpen&&w.IsVisible&&!w.AddressVisible,"escape returns from purity page");
- w.OpenPurity();Jobs();Check(!w.PurityDetails,"details closed again after leaving");w.TogglePurityDetails();Jobs();Check(Texts(w).Contains("203.0.*.*")&&!Texts(w).Any(t=>t.Contains("203.0.113.90")),"address masked again after leaving");
+ w.OpenPurity();Jobs();Check(Texts(w).Contains("203.0.•••.•••")&&!Texts(w).Any(t=>t.Contains("203.0.113.90")),"address masked again after leaving");
  w.ToggleAddress();w.Hide();Jobs();Check(!w.AddressVisible,"hiding the panel masks the address");
  // Rework #5: hiding stops countdown, showing during cooldown resumes countdown
  Check(!w.CountdownActive,"hiding stops purity countdown");
  w.Show();Jobs();Check(w.CountdownActive,"showing resumes purity countdown during cooldown");
  // Rework #6: network address change and wake mark purity result as previous with updated copy, no auto-recheck
  c.DemoClock+=TimeSpan.FromSeconds(20);
- c.DemoCheck=()=>Task.FromResult<(PurityState,PurityResult?)>((PurityState.Ready,Demo.Purity(PurityGrade.VeryClean)));
+ c.DemoCheck=()=>Task.FromResult<(PurityState,PurityResult?)>((PurityState.Ready,Demo.Purity(PurityGrade.APlus)));
  Press(w,"purity-check");Scenes.Until(()=>!c.Purity.Busy);w.Refresh();Jobs();
  Check(!c.Purity.ResultIsPrevious,"fresh purity result is current");
  c.SimulateNetworkAddressChanged();w.Refresh();Jobs();
- Check(c.Purity.ResultIsPrevious&&Texts(w).Contains("网络有变化，下面是上次结果，可能已不准确。"),"network address change marks previous with updated wording");
+ Check(c.Purity.ResultIsPrevious&&Texts(w).Contains("需要重新检测")&&Texts(w).Contains("下面是上次结果，网络可能已经变化。"),"network address change marks previous with updated wording");
  c.DemoClock+=TimeSpan.FromSeconds(20);
  Press(w,"purity-check");Scenes.Until(()=>!c.Purity.Busy);w.Refresh();Jobs();
  c.SimulateWake();w.Refresh();Jobs();
  Check(c.Purity.ResultIsPrevious&&!c.Purity.Busy,"wake marks purity previous without auto-recheck");
  foreach(var b in w.GetVisualDescendants().OfType<Button>().Where(b=>b.Content is Avalonia.Controls.Shapes.Path))Check(!string.IsNullOrEmpty(AutomationProperties.GetName(b))&&ToolTip.GetTip(b) is not null,"icon button named");
- Check(Texts(w).Contains("上次结果")&&Texts(w).Contains("参考等级")&&Texts(w).Contains("纯净度")&&Texts(w).Contains("100"),"previous result keeps its label in the summary");
+ Check(Texts(w).Contains("上次结果")&&Texts(w).Contains("参考等级")&&Texts(w).Contains("纯净度")&&Texts(w).Contains("96"),"previous result keeps its label in the summary");
  Press(w,"purity-back");Check(!w.PurityOpen,"back button returns");
  IEnumerable<string?> Names(Window x)=>x.GetVisualDescendants().OfType<Button>().Select(b=>AutomationProperties.GetName(b));
  Check(!Names(w).Contains("退出")&&Names(w).Any(n=>n=="关于")&&Names(w).Any(n=>n?.EndsWith("设置")==true),"exit left the panel, settings and about stay");
@@ -316,9 +442,24 @@ void Interactions(){
  var signedOut=new AntigravityService(_=>Task.FromResult<string?>("agy.exe"),(_,_)=>throw new ReaderException(MeterState.Login));signedOut.Refresh();Scenes.Until(()=>!signedOut.Busy);
  app.PrepareVisualCheck(signedOut);app.Controller.Prefs.SelectedTool="antigravity";w=new MeterWindow(app);w.Refresh();w.Show();Jobs();Check(Texts(w).Contains("请先登录 Antigravity"),"signed-out antigravity page");w.Close();
  SettingsPage();
- // Demo data covers all five grades, and a blue quota colour never turns a clean result blue.
+ Updates();
+ RunningCheck();
+ app.PrepareVisualCheck();
+ var ipv6=(MeterWindow)Scenes.All(app).First(x=>x.Name=="purity-ipv6").Open();ipv6.Show();Jobs();
+ Check(Texts(ipv6).Contains("2001:db8:•••")&&!Texts(ipv6).Contains(app.Controller.Purity.Result!.Ip!),"IPv6 masked");
+ Press(ipv6,"purity-eye");Check(Texts(ipv6).Contains(app.Controller.Purity.Result!.Ip!)&&!Layout.Problems(ipv6).Any(),"full IPv6 visible without clipping");
+ app.Controller.DemoCheck=()=>Task.FromResult<(PurityState,PurityResult?)>((PurityState.Ready,Demo.Purity(PurityGrade.B)));
+ Press(ipv6,"purity-check");Scenes.Until(()=>!app.Controller.Purity.Busy);ipv6.Refresh();Jobs();
+ Check(!ipv6.AddressVisible&&Texts(ipv6).Contains("203.0.•••.•••"),"new check hides next address");
+ // Even an eye pressed while the old result is still on screen must not reveal the next address.
+ var slowCheck=new TaskCompletionSource<(PurityState,PurityResult?)>();app.Controller.DemoClock+=TimeSpan.FromMinutes(1);app.Controller.DemoCheck=()=>slowCheck.Task;ipv6.Refresh();Jobs();Press(ipv6,"purity-check");ipv6.Refresh();Jobs();
+ Check(app.Controller.Purity.Busy&&Texts(ipv6).Contains("正在检测")&&Texts(ipv6).Contains("检测中…")&&!Texts(ipv6).Contains("上次结果")&&!ipv6.GetVisualDescendants().OfType<Button>().Any(b=>AutomationProperties.GetAutomationId(b)=="purity-eye"),"running check hides the old result and its eye");
+ ipv6.ToggleAddress();Jobs();Check(!Texts(ipv6).Any(t=>t.Contains("203.0.")),"no address while checking");
+ slowCheck.SetResult(Demo.PurityScene("two-exits"));Scenes.Until(()=>!app.Controller.Purity.Busy);ipv6.Refresh();Jobs();
+ Check(!ipv6.AddressVisible&&Texts(ipv6).Contains("198.51.•••.•••")&&Texts(ipv6).Contains("5 个一致"),"late result starts masked");ipv6.Close();
+ // Demo data covers all six grades, and a blue quota colour never turns a clean result blue.
  app.PrepareVisualCheck();app.Controller.Prefs.Accent="#3478F6";
- foreach(var (scene,grade) in new[]{("purity-very-clean",PurityGrade.VeryClean),("purity-clean",PurityGrade.Clean),("purity-moderate",PurityGrade.Moderate),("purity-elevated",PurityGrade.Elevated),("purity-high",PurityGrade.HighRisk)}){
+ foreach(var (scene,grade) in new[]{("purity-very-clean",PurityGrade.APlus),("purity-clean",PurityGrade.A),("purity-moderate",PurityGrade.B),("purity-elevated",PurityGrade.C),("purity-d",PurityGrade.D),("purity-high",PurityGrade.F)}){
   var g=Scenes.All(app).First(x=>x.Name==scene).Open();app.Controller.Prefs.Accent="#3478F6";((MeterWindow)g).Refresh();g.Show();Jobs();Check(app.Controller.Purity.Result?.Grade==grade&&Texts(g).Contains(PurityText.GradeTitle(grade)),"demo grade "+grade);Score(g,"accent-"+scene);g.Close();
  }
  app.PrepareVisualCheck();service=app.Controller.Service;sample=service.Snapshot;
@@ -331,7 +472,7 @@ void SettingsPage(){
  void Key1(Window w,Control c,Key key,PhysicalKey physical){c.Focus(NavigationMethod.Tab);w.KeyPress(key,RawInputModifiers.None,physical,null);w.KeyRelease(key,RawInputModifiers.None,physical,null);Jobs();}
  app.PrepareVisualCheck();var s=new SettingsWindow(app);s.Show();Jobs();
  var titles=s.GetVisualDescendants().OfType<Border>().Select(b=>AutomationProperties.GetAutomationId(b)).Where(x=>x?.StartsWith("group-")==true).ToArray();
- Check(titles.SequenceEqual(["group-常用","group-外观","group-Codex","group-Antigravity","group-网络纯净度"]),"settings groups "+string.Join(",",titles));
+ Check(titles.SequenceEqual(["group-常用","group-外观","group-Codex","group-Antigravity","group-网络纯净度","group-软件更新"]),"settings groups "+string.Join(",",titles));
  Check(!s.IsOpen("Codex")&&!s.IsOpen("Antigravity")&&!By<Button>(s,"codex-pick").IsEffectivelyVisible&&!By<Button>(s,"records-pick").IsEffectivelyVisible&&!By<Button>(s,"agy-pick").IsEffectivelyVisible,"advanced choices start folded");
  var more=By<Button>(s,"more-Codex");Check(AutomationProperties.GetName(more)=="Codex 高级选项，已收起","folded state is spoken");
  Key1(s,more,Key.Enter,PhysicalKey.Enter);Check(s.IsOpen("Codex")&&new[]{"codex-pick","codex-auto","records-pick","records-auto"}.All(id=>By<Button>(s,id).IsEffectivelyVisible)&&AutomationProperties.GetName(more)=="Codex 高级选项，已展开"&&more.IsFocused,"advanced opens by keyboard and keeps focus");
@@ -351,6 +492,80 @@ void SettingsPage(){
  s.SetOpen("Codex",false);s.RefreshStatus();Jobs();Check(!s.IsOpen("Codex"),"a part the user folded stays folded");s.Close();
  app.PrepareVisualCheck(codex:Failing(MeterState.Unavailable));s=new SettingsWindow(app);s.Show();Jobs();Check(!s.IsOpen("Codex"),"ordinary read failure keeps it folded");s.Close();
  app.PrepareVisualCheck(new AntigravityService(demo:null));s=new SettingsWindow(app);s.Show();Jobs();Check(s.IsOpen("Antigravity")&&!s.IsOpen("Codex"),"missing Antigravity opens its advanced part only");s.Close();
+ app.PrepareVisualCheck();
+}
+
+// The update group: every state, every button, and what happens while the window is closed. Nothing leaves the machine.
+void Updates(){
+ void Jobs()=>Dispatcher.UIThread.RunJobs();
+ var saves=0;app.PrepareVisualCheck(saveAction:_=>saves++);var u=app.Controller.Updates;var p=app.Controller.Prefs;
+ IEnumerable<string> Texts(Window w)=>w.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsEffectivelyVisible).Select(t=>t.Text??"");
+ T? Maybe<T>(Window w,string id) where T:Control=>w.GetVisualDescendants().OfType<T>().FirstOrDefault(b=>AutomationProperties.GetAutomationId(b)==id&&b.IsEffectivelyVisible);
+ string? Said(Window w,string id)=>Maybe<TextBlock>(w,id)?.Text;
+ bool Has(Window w,params string[] ids)=>ids.All(id=>Maybe<Button>(w,id) is {IsEffectivelyEnabled:true});
+ bool Lacks(Window w,params string[] ids)=>ids.All(id=>Maybe<Button>(w,id) is null);
+ void Press(Window w,string id){Maybe<Button>(w,id)!.Focus(NavigationMethod.Tab);w.KeyPress(Key.Enter,RawInputModifiers.None,PhysicalKey.Enter,null);w.KeyRelease(Key.Enter,RawInputModifiers.None,PhysicalKey.Enter,null);Jobs();}
+ string? Focus(Window w)=>w.FocusManager?.GetFocusedElement() is Control f?AutomationProperties.GetAutomationId(f):null;
+ string?[] Tray()=>app.TrayMenu().Items.Select(i=>i is NativeMenuItemSeparator?"-":((NativeMenuItem)i).Header).ToArray();
+ string?[] plain=["打开面板","用量分析…","设置…","-","退出"];
+ SettingsWindow Open(){var w=new SettingsWindow(app);w.Show();Jobs();return w;}
+ string[] actions=["update-install","update-later","update-skip","update-cancel","update-retry","update-web","update-show"];
+ // No key: nothing to press and nothing that suggests otherwise.
+ var s=Open();
+ Check(!u.Enabled&&Said(s,"update-status")=="更新功能尚未启用"&&!Maybe<Button>(s,"update-check")!.IsEnabled&&Maybe<CheckBox>(s,"update-auto") is {IsEnabled:false,IsChecked:false}&&Lacks(s,actions),"updates not enabled");
+ Check(Tray().SequenceEqual(plain)&&app.UpdateNotice is null&&p.AutoCheckUpdates&&saves==0,"no notice and no saved choice without a key");
+ Check(Texts(s).Contains("启动后和每天各检查一次，不会自动安装。")&&Texts(s).Contains("当前版本")&&Texts(s).Contains(MeterVersion.Name),"explanation and current version");
+ // Everything below happens in the same open window, driven only by the service.
+ Demo.Update(u,"idle");Jobs();Check(Has(s,"update-check")&&Said(s,"update-status")=="本次启动后还没有检查"&&Maybe<CheckBox>(s,"update-auto") is {IsEnabled:true,IsChecked:true},"enabled but not checked yet");
+ Maybe<CheckBox>(s,"update-auto")!.IsChecked=false;Jobs();Check(!p.AutoCheckUpdates&&saves==1,"automatic check switched off and saved once");
+ Maybe<CheckBox>(s,"update-auto")!.IsChecked=true;Jobs();Check(p.AutoCheckUpdates&&saves==2,"automatic check switched on again");
+ Demo.Update(u,"checking");Jobs();Check(Said(s,"update-status")=="正在检查更新…","checking");
+ Demo.Update(u,"current");Jobs();Check(Said(s,"update-status")=="已是最新版本 · 上次检查：今天 10:20"&&Lacks(s,actions),"up to date with time");
+ Check(SettingsWindow.When(DateTime.Today.AddDays(-1).AddHours(9))=="昨天 09:00"&&SettingsWindow.When(new DateTime(2020,3,5,8,1,0))=="3月5日 08:01","older check times");
+ Demo.Update(u,"portable");Jobs();
+ Check(Texts(s).Contains("此版本未登记安装，请到发布页下载安装包。")&&Has(s,"update-web","update-skip")&&Lacks(s,"update-install","update-retry"),"portable release only offers web download");
+ Demo.Update(u,"available");Jobs();
+ Check(Said(s,"update-title")=="新版本 1.0.0"&&Texts(s).Contains("大小约 49 MB")&&Said(s,"update-notes")=="新增软件内更新\n网络纯净度检测更快\n修复几处显示问题"&&Has(s,"update-install","update-later","update-skip")&&Lacks(s,"update-cancel","update-retry","update-show"),"new version details");
+ Check(Tray().SequenceEqual(["打开面板","用量分析…","设置…","有新版本 1.0.0","-","退出"]),"tray offers the new version");
+ var before=saves;Press(s,"update-later");
+ Check(Lacks(s,"update-install","update-skip")&&Has(s,"update-show")&&saves==before&&p.SkippedUpdateBuild==0&&u.ShouldNotify,"later folds without skipping");
+ Check(Focus(s)=="update-check","focus stays in the group and off the install button");
+ Press(s,"update-show");Check(Has(s,"update-install"),"folded version opens again");
+ Press(s,"update-later");Press(s,"update-check");Check(Has(s,"update-install"),"checking by hand shows it again");
+ Press(s,"update-install");Check(u.State==UpdateState.Downloading&&Said(s,"update-title")=="正在下载 1.0.0"&&Texts(s).Contains("42%")&&Texts(s).Contains("21 / 49 MB")&&Has(s,"update-cancel")&&Lacks(s,"update-install","update-skip","update-later")&&!Maybe<Button>(s,"update-check")!.IsEnabled&&Focus(s)=="update-cancel","downloading shows progress and cancel");
+ // More data moves the numbers but keeps the same button and its focus.
+ var cancel=Maybe<Button>(s,"update-cancel");u.Simulate(UpdateState.Downloading,"正在下载安装包…",u.Release,u.Release!.Package.Bytes*3/4,install:true);Jobs();
+ Check(ReferenceEquals(cancel,Maybe<Button>(s,"update-cancel"))&&cancel!.IsFocused&&Texts(s).Any(t=>t is "74%" or "75%"),"progress updates in place");
+ // Closing leaves the download alone; the closed window hears nothing more; a new one shows the present state.
+ var stale=Said(s,"update-title");var closed=s.GetVisualDescendants().OfType<TextBlock>().First(t=>AutomationProperties.GetAutomationId(t)=="update-title");
+ int Listeners()=>((Delegate?)typeof(UpdateService).GetField("Changed",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(u))?.GetInvocationList().Length??0;
+ var listening=Listeners();s.Close();Jobs();Check(Listeners()==listening-1&&u.State==UpdateState.Downloading,"closing settings unsubscribes and keeps downloading");
+ Demo.Update(u,"preparing");Jobs();Check(closed.Text==stale,"closed window is left alone");
+ s=Open();Check(Said(s,"update-title")=="正在准备安装 1.0.0"&&Has(s,"update-cancel"),"reopened window shows the present state");
+ Demo.Update(u,"installing");Jobs();Check(Said(s,"update-title")=="正在安装 1.0.0"&&Lacks(s,actions),"no cancel once the installer runs");
+ Demo.Update(u,"downloading");Jobs();Press(s,"update-cancel");Check(u.State==UpdateState.Cancelled&&Said(s,"update-status")!.StartsWith("已取消")&&Has(s,"update-install")&&Focus(s)=="update-check","cancel returns to the version, focus off the install button");
+ foreach(var scene in new[]{"failed","interrupted"}){
+  Demo.Update(u,scene);Jobs();Check(Said(s,"update-title")=="没有更新成功"&&Said(s,"update-reason")!.Contains("网络")&&Said(s,"update-reason")!.EndsWith("现在的 "+MeterVersion.Name+" 不受影响。")&&Has(s,"update-retry","update-web"),scene+" explains itself");
+  Press(s,"update-retry");Check(u.State==UpdateState.Downloading,scene+" retries the installation");
+ }
+ Demo.Update(u,"check-failed");Jobs();Check(Said(s,"update-title")=="没能检查更新"&&Has(s,"update-retry","update-web"),"failed check");
+ Press(s,"update-retry");Check(u.State==UpdateState.Current,"a failed check only checks again");
+ Demo.Update(u,"failed");u.Simulate(UpdateState.Failed,"更新请求超时，请重试。",u.Release);Jobs();Press(s,"update-retry");Check(u.State==UpdateState.Available,"a failed check never installs, even with a known version");
+ Demo.Update(u,"restored");Jobs();Check(Said(s,"update-title")=="没有更新成功"&&Said(s,"update-reason")!.Contains("已保留原版本")&&Has(s,"update-retry","update-web"),"rolled-back installation is reported");
+ u.Simulate(UpdateState.Available,"可更新到 1.0.0",Scenes.Release(app),previousFailure:true);Jobs();Check(Said(s,"update-restored")?.Contains("已还原")==true&&Has(s,"update-install"),"rollback stays visible after the next check");
+ // A long description scrolls inside its own box.
+ Demo.Update(u,"long-notes");Jobs();var notes=s.GetVisualDescendants().OfType<ScrollViewer>().First(v=>AutomationProperties.GetName(v)=="更新说明");
+ Check(notes.Bounds.Height<=170.5&&notes.Extent.Height>notes.Viewport.Height&&Has(s,"update-install"),"long notes stay in their box, and new notes for the same build appear");
+ // A rebuild (theme or colour change) keeps the folded state.
+ Demo.Update(u,"available");Jobs();Press(s,"update-later");s.RefreshColors();Jobs();Check(Has(s,"update-show")&&Lacks(s,"update-install"),"folded state survives a rebuild");
+ Press(s,"update-show");before=saves;Press(s,"update-skip");
+ Check(p.SkippedUpdateBuild==MeterVersion.Build+1&&saves==before+1&&!u.ShouldNotify&&Lacks(s,actions)&&Said(s,"update-status")!.StartsWith("已跳过此版本")&&Tray().SequenceEqual(plain),"skip is saved and silences the notice");
+ p.SkippedUpdateBuild=0;s.Close();
+ // The tray entry opens settings at the group.
+ Demo.Update(u,"available");app.ShowUpdate();Jobs();Jobs();s=app.Settings!;
+ var group=s.GetVisualDescendants().OfType<Border>().First(b=>AutomationProperties.GetAutomationId(b)=="group-软件更新");var box=new Rect(group.Bounds.Size).TransformToAABB(group.TransformToVisual(s)!.Value);
+ Check(box.Y>=0&&box.Bottom<=s.Bounds.Height+.5,$"tray entry shows the whole group, {box.Y:F0} to {box.Bottom:F0}");
+ Press(s,"update-later");app.ShowUpdate();Jobs();Check(ReferenceEquals(s,app.Settings)&&Has(s,"update-install"),"tray entry unfolds the open window");s.Close();Jobs();
  app.PrepareVisualCheck();
 }
 
@@ -418,40 +633,56 @@ static class Scenes {
  static void Fresh(MeterApp app,Action<Preferences>? saveAction=null){var old=app.Controller.Prefs;app.PrepareVisualCheck(saveAction:saveAction);var p=app.Controller.Prefs;p.Theme=old.Theme;p.FontSize=old.FontSize;p.Background=old.Background;p.UsagePalette=old.UsagePalette;p.CustomColors=old.CustomColors;app.ApplyTheme();Dispatcher.UIThread.RunJobs();}
  // Shows the whole page at once, so nothing is skipped for being below the fold.
  public static void Stretch(Window w){w.MaxHeight=double.PositiveInfinity;w.Height=((Control)w.GetVisualDescendants().OfType<ScrollViewer>().First().Content!).DesiredSize.Height;Dispatcher.UIThread.RunJobs();}
- static MeterWindow Details(MeterWindow w){w.TogglePurityDetails();return w;}
+ public static void Run(MeterApp app,PurityState state,PurityResult? result)=>Check(app,state,result);
+ // A check over an existing old result, stopped in the middle.
+ static MeterWindow Running(MeterApp app,int done,string? country=null){
+  Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.F));var c=app.Controller;var never=new TaskCompletionSource<(PurityState,PurityResult?)>();c.DemoReport=null;c.DemoCheck=()=>never.Task;_=c.CheckPurityAsync();Until(()=>c.DemoReport is not null);
+  var sites=Demo.PurityScene("partial").Result!.Sites;foreach(var i in new[]{4,0,3,5,1,2}.Take(done)){var step=Demo.Step(sites[i]);c.DemoReport!(country is null||step.LatencyMs is null?step:step with{LatencyMs=4999,CountryCode=country});}
+  return Panel(app,true);
+ }
+ static MeterWindow Address(MeterWindow w){w.ToggleAddress();return w;}
+ public static UpdateRelease Release(MeterApp app){Demo.Update(app.Controller.Updates,"available");return app.Controller.Updates.Release!;}
+ public static SettingsWindow Update(MeterApp app,string scene){Demo.Update(app.Controller.Updates,"disabled");if(scene!="disabled")Demo.Update(app.Controller.Updates,scene);var w=new SettingsWindow(app);w.Closed+=(_,_)=>Fresh(app);return w;}
  static SettingsWindow Advanced(MeterApp app){var w=new SettingsWindow(app);w.SetOpen("Codex",true);w.SetOpen("Antigravity",true);return w;}
  public static IEnumerable<(string Name,Func<Window> Open)> All(MeterApp app)=>[
   ("antigravity",()=>Panel(app,tool:"antigravity")),
   ("single-tool",()=>{app.Controller.SetAntigravityEnabled(false);var w=Panel(app);app.Controller.SetAntigravityEnabled(true);app.Controller.SetAntigravityEnabled(false);w.Closed+=(_,_)=>app.Controller.SetAntigravityEnabled(true);return w;}),
   ("purity-idle",()=>{Fresh(app);return Panel(app,true);}),
   ("purity-checking",()=>{Fresh(app);var never=new TaskCompletionSource<(PurityState,PurityResult?)>();app.Controller.DemoCheck=()=>never.Task;_=app.Controller.CheckPurityAsync();return Panel(app,true);}),
-  ("purity-very-clean",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.VeryClean));return Panel(app,true);}),
-  ("purity-clean",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.Clean));return Panel(app,true);}),
-  ("purity-clean-details",()=>Details(Panel(app,true))),
-  ("purity-moderate",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.Moderate));return Panel(app,true);}),
-  ("purity-elevated",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.Elevated));return Panel(app,true);}),
-  ("purity-elevated-flags",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.Moderate) with{Risk=63});return Panel(app,true);}),
-  ("purity-high",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.HighRisk));return Panel(app,true);}),
-  ("purity-high-details",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.HighRisk));return Details(Panel(app,true));}),
+  ("purity-running-start",()=>Running(app,0)),
+  ("purity-running-half",()=>Running(app,3)),
+  ("purity-running-query",()=>Running(app,6)),
+  ("purity-running-long-names",()=>Running(app,6,"AE")),
+  ("purity-very-clean",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.APlus));return Panel(app,true);}),
+  ("purity-clean",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.A));return Panel(app,true);}),
+  ("purity-clean-address",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.A));return Address(Panel(app,true));}),
+  ("purity-moderate",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.B));return Panel(app,true);}),
+  ("purity-elevated",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.C));return Panel(app,true);}),
+  ("purity-d",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.D));return Panel(app,true);}),
+  ("purity-high",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.F));return Panel(app,true);}),
+  ("purity-high-address",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.F));return Address(Panel(app,true));}),
+  ..Demo.PurityScenes.Where(x=>x!="needs-key").Select(scene=>("purity-"+scene,(Func<Window>)(()=>{Fresh(app);var (state,result)=Demo.PurityScene(scene);Check(app,state,result);return Panel(app,true);}))),
+  ("purity-long-names",()=>{var r=Demo.PurityScene("mixed").Result! with{CountryCode="AE",Provider="Example International Telecommunications and Hosting Services Company Limited"};Check(app,PurityState.Ready,r with{Sites=r.Sites.Select(x=>x.SameExit is null?x:x with{LatencyMs=4999,CountryCode="AE",Status=x.SameExit==true?"一致":"出口不同"}).ToArray()});return Panel(app,true);}),
+  ("purity-every-problem",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.F) with{CountryCode="HK",Warp=true,ExitCount=3,Sites=Demo.PurityScene("unsupported").Result!.Sites.Select((x,i)=>x with{SameExit=i<4}).ToArray()});return Panel(app,true);}),
   ("purity-unknown",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.Unknown));return Panel(app,true);}),
-  ("purity-previous",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.Clean));Check(app,PurityState.Failed,null);return Panel(app,true);}),
-  ("purity-no-score",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.HighRisk) with{Risk=null});return Panel(app,true);}),
-  ("purity-decimal",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.Moderate) with{Risk=42.5});return Panel(app,true);}),
-  ("purity-score-max",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.HighRisk) with{Risk=100});return Panel(app,true);}),
-  ("purity-capped",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.HighRisk) with{Risk=0});return Panel(app,true);}),
-  ("purity-previous-elevated",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.Elevated));Check(app,PurityState.Failed,null);return Panel(app,true);}),
-  ("purity-previous-risk",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.HighRisk));Check(app,PurityState.Failed,null);return Panel(app,true);}),
-  ("purity-needs-key",()=>{Fresh(app);Check(app,PurityState.NeedsKey,null);return Panel(app,true);}),
-  ("purity-quota",()=>{Check(app,PurityState.QuotaExhausted,null);return Panel(app,true);}),
-  ("purity-rate-limited",()=>{Check(app,PurityState.RateLimited,null);return Panel(app,true);}),
-  ("purity-denied",()=>{Check(app,PurityState.Denied,null);return Panel(app,true);}),
-  ("purity-invalid-key",()=>{Check(app,PurityState.InvalidKey,null);return Panel(app,true);}),
-  ("purity-offline",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.Clean));app.Controller.Purity.Network(false);return Panel(app,true);}),
+  ("purity-previous",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.A));Check(app,PurityState.Failed,null);return Panel(app,true);}),
+  ("purity-no-score",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.F) with{Tor=null});return Panel(app,true);}),
+  ("purity-ipv6",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.B) with{Ip="2001:db8:abcd:1234:1234:1234:1234:1234"});return Panel(app,true);}),
+  ("purity-previous-no-response",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.PurityScene("no-response").Result);Check(app,PurityState.Failed,null);return Panel(app,true);}),
+  ("purity-previous-elevated",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.C));Check(app,PurityState.Failed,null);return Panel(app,true);}),
+  ("purity-previous-risk",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.F));Check(app,PurityState.Failed,null);return Panel(app,true);}),
+  ("purity-needs-key",()=>{Fresh(app);var (state,result)=Demo.PurityScene("needs-key");Check(app,state,result);return Panel(app,true);}),
+  ("purity-quota",()=>{Check(app,PurityState.QuotaExhausted,Demo.Purity(PurityGrade.Unknown));return Panel(app,true);}),
+  ("purity-rate-limited",()=>{Check(app,PurityState.RateLimited,Demo.Purity(PurityGrade.Unknown));return Panel(app,true);}),
+  ("purity-denied",()=>{Check(app,PurityState.Denied,Demo.Purity(PurityGrade.Unknown));return Panel(app,true);}),
+  ("purity-invalid-key",()=>{Check(app,PurityState.InvalidKey,Demo.Purity(PurityGrade.Unknown));return Panel(app,true);}),
+  ("purity-offline",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.A));app.Controller.Purity.Network(false);return Panel(app,true);}),
   ("purity-reconnected",()=>{app.Controller.Purity.Network(true);return Panel(app,true);}),
   ("settings-tools",()=>new SettingsWindow(app)),
   ("settings-full",()=>new SettingsWindow(app)),
   ("settings-full-advanced",()=>Advanced(app)),
-  ("settings-save-failed",()=>{Fresh(app,_=>throw new IOException("simulated"));app.Controller.Save();var w=new SettingsWindow(app);w.Closed+=(_,_)=>Fresh(app);return w;})
+  ("settings-save-failed",()=>{Fresh(app,_=>throw new IOException("simulated"));app.Controller.Save();var w=new SettingsWindow(app);w.Closed+=(_,_)=>Fresh(app);return w;}),
+  ..Demo.UpdateScenes.Select(scene=>("settings-full-update-"+scene,(Func<Window>)(()=>Update(app,scene))))
  ];
 }
 
@@ -491,7 +722,7 @@ static class Pixels {
 static class OwnerPreview {
  public static int Export(MeterApp app,string folder){
   Directory.CreateDirectory(folder);app.Controller.Prefs.Background="solid";
-  var picks=new[]{("main-codex","主面板 · Codex",""),("main-antigravity","主面板 · Antigravity","antigravity"),("purity-clean","纯净度 · 收起","purity-clean"),("purity-clean-details","纯净度 · 展开","purity-clean-details"),("purity-risk","纯净度 · 有风险标记","purity-high"),("settings-top","打开设置时","settings-tools"),("settings-advanced","展开 Codex 高级","settings-tools"),("settings-full","设置（完整长图）","settings-tools")};
+  var picks=new[]{("main-codex","主面板 · Codex",""),("main-antigravity","主面板 · Antigravity","antigravity"),("purity-clean","纯净度 · 干净","purity-very-clean"),("purity-exits","纯净度 · 出口不一致","purity-two-exits"),("purity-risk","纯净度 · 地区不支持","purity-unsupported"),("settings-top","打开设置时","settings-tools"),("settings-advanced","展开 Codex 高级","settings-tools"),("settings-full","设置（完整长图）","settings-tools")};
   foreach(var theme in new[]{"dark","light"}){
    app.Controller.Prefs.Theme=theme;app.ApplyTheme();Dispatcher.UIThread.RunJobs();var shots=new List<(Bitmap Image,string Title)>();
    foreach(var (file,title,scene) in picks){
@@ -508,6 +739,28 @@ static class OwnerPreview {
     var path=Path.Combine(folder,"purity-grade5-"+name+"-"+theme+".png");window.CaptureRenderedFrame()!.Save(path,PngBitmapEncoderOptions.Default);Console.WriteLine(path);window.Close();Dispatcher.UIThread.RunJobs();
    }
    Overview(shots,theme=="dark",Path.Combine(folder,"overview-"+theme+".png"));
+  }
+  return 0;
+ }
+ // The agreed purity states, one picture each per theme.
+ public static int ExportPurity(MeterApp app,string folder){
+  Directory.CreateDirectory(folder);
+  foreach(var theme in new[]{"dark","light"})foreach(var (file,scene) in new[]{("1-A+","purity-very-clean"),("2-C-VPN和机房","purity-elevated"),("3-B-两个出口","purity-two-exits"),("4-F-不支持地区","purity-unsupported"),("5-无法判断","purity-unmarked"),("6-需要密钥","purity-needs-key"),("7-检测前","purity-idle"),("8-上次结果","purity-reconnected"),("9-部分无响应","purity-partial"),("10-部分无响应且有扣分","purity-partial-deducted"),("11-全部无响应","purity-no-response"),("12-检测中-刚开始","purity-running-start"),("13-检测中-一半","purity-running-half"),("14-检测中-正在查标记","purity-running-query")}){
+   var p=app.Controller.Prefs;p.Theme=theme;p.FontSize="standard";p.Background="solid";app.ApplyTheme();Dispatcher.UIThread.RunJobs();
+   if(scene=="purity-reconnected")Scenes.All(app).First(x=>x.Name=="purity-offline").Open().Close();
+   var window=Scenes.All(app).First(x=>x.Name==scene).Open();window.SetRenderScaling(2);window.Show();Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(20);Dispatcher.UIThread.RunJobs();
+   var path=Path.Combine(folder,file+(theme=="dark"?"-深色":"-浅色")+".png");window.CaptureRenderedFrame()!.Save(path,PngBitmapEncoderOptions.Default);Console.WriteLine(path);window.Close();Dispatcher.UIThread.RunJobs();
+  }
+  return 0;
+ }
+ // The update group as it appears in the settings window, and the panel with its dot.
+ public static int ExportUpdates(MeterApp app,string folder){
+  Directory.CreateDirectory(folder);
+  foreach(var theme in new[]{"dark","light"})foreach(var size in new[]{"standard","extraLarge"}){
+   void Shoot(Window window,string name){window.SetRenderScaling(2);window.Show();Dispatcher.UIThread.RunJobs();if(window is SettingsWindow s){s.FocusUpdate();Dispatcher.UIThread.RunJobs();}AvaloniaHeadlessPlatform.ForceRenderTimerTick(20);Dispatcher.UIThread.RunJobs();var path=Path.Combine(folder,theme+"-"+name+(size=="standard"?"":"-"+size)+".png");window.CaptureRenderedFrame()!.Save(path,PngBitmapEncoderOptions.Default);Console.WriteLine(path);window.Close();Dispatcher.UIThread.RunJobs();}
+   void Setup(){var p=app.Controller.Prefs;p.Theme=theme;p.FontSize=size;p.Background="solid";app.ApplyTheme();Dispatcher.UIThread.RunJobs();}
+   foreach(var scene in Demo.UpdateScenes){Setup();Shoot(Scenes.Update(app,scene),"update-"+scene);}
+   Setup();Demo.Update(app.Controller.Updates,"available");Shoot(CodexPanel(app),"panel-dot");
   }
   return 0;
  }

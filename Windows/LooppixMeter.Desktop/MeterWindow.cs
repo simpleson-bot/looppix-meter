@@ -18,7 +18,8 @@ sealed partial class MeterWindow:Window {
     Task RefreshTool()=>Codex?M.Service.Refresh(manual:true):M.Antigravity.Refresh(manual:true);
     internal void SelectTool(QuotaToolId tool){M.Prefs.SelectedTool=tool==QuotaToolId.Antigravity?"antigravity":"codex";M.Save();Refresh();if(IsVisible)PositionAtTray();}
     public MeterWindow(MeterApp app){this.app=app;Title="Looppix Meter";Width=340;SizeToContent=SizeToContent.Height;CanResize=false;ShowInTaskbar=false;Topmost=true;WindowDecorations=Avalonia.Controls.WindowDecorations.None;Background=Brushes.Transparent;Ui.Fit(this);
-        Deactivated+=(_,_)=>{if(!Program.Preview)Hide();};KeyDown+=(_,e)=>{if(e.Key==Key.Escape){e.Handled=true;if(purityPage)ClosePurity();else Hide();}else if(e.Key==Key.R&&e.KeyModifiers.HasFlag(KeyModifiers.Control)&&!purityPage)_ =RefreshTool();};
+        var purity=M.Purity;purity.Progressed+=PurityProgressed;Closed+=(_,_)=>purity.Progressed-=PurityProgressed;
+        Deactivated+=(_,_)=>{if(!Program.Preview)Hide();};KeyDown+=(_,e)=>{if(e.Key==Key.Escape){e.Handled=true;if(purityPage)ClosePurity();else Hide();}else if(e.Key==Key.R&&e.KeyModifiers.HasFlag(KeyModifiers.Control)&&!purityPage)_ =RefreshTool();else if(purityPage&&!e.Handled)e.Handled=ScrollByKey(e.Key);};
         // Hiding the panel counts as leaving the page: the address is masked again next time; showing resumes countdown.
         PropertyChanged+=(_,e)=>{if(e.Property!=IsVisibleProperty)return;if(!IsVisible){showAddress=false;countdown?.Stop();countdown=null;}else if(purityPage&&purityCheckButton is not null){UpdateCheckButton(purityCheckButton);}};}
     public void PositionAtTray(){var screen=Screens.ScreenFromPoint(Position)??Screens.Primary;if(screen is null)return;var area=screen.WorkingArea;var scale=screen.Scaling;var h=Height>0&&double.IsFinite(Height)?Height:520;if(Content is Control content){content.Measure(new Size(340,double.PositiveInfinity));h=content.DesiredSize.Height;}Position=new PixelPoint(area.Right-(int)(352*scale),Math.Max(area.Y+8,area.Bottom-(int)((h+12)*scale)));}
@@ -33,15 +34,21 @@ sealed partial class MeterWindow:Window {
         var hint=p.Background switch{"frosted"=>new[]{WindowTransparencyLevel.AcrylicBlur,WindowTransparencyLevel.Transparent,WindowTransparencyLevel.None},"translucent"=>new[]{WindowTransparencyLevel.Transparent,WindowTransparencyLevel.None},_=>new[]{WindowTransparencyLevel.None}};TransparencyLevelHint=hint;TransparencyBackgroundFallback=Ui.Brush(Ui.Surface(app.Dark));
         var alpha=p.Background switch{"solid"=>1d,"translucent"=>1-p.Transparency*(app.Dark?.0028:.002),_=>.94-p.Transparency*(app.Dark?.003:.002)};var bg=Color.Parse(Ui.Surface(app.Dark));var background=new SolidColorBrush(Color.FromArgb((byte)(255*alpha),bg.R,bg.G,bg.B));
         var root=new StackPanel();if(purityPage){root.Children.Add(PurityHeader());root.Children.Add(PurityBody());Present(root,background);return;}
-        purityCheckButton=null;
+        purityCheckButton=null;progressView=null;
         var brand=new StackPanel{Orientation=Orientation.Horizontal,Spacing=9,Children={Brand.Mark(Ui.Brush(Ui.Ink(app.Dark))),Ui.Column(Ui.Text(app,"L O O P P I X",10.5,true),Ui.Text(app,"Meter",10,color:Ui.Secondary(app.Dark)))}};
         var refresh=Ui.Button(app,"↻",()=>_ =RefreshTool(),15,"刷新 "+Tool.DisplayName()+" 额度（最短间隔 15 秒）");refresh.IsEnabled=!ToolBusy;AutomationProperties.SetName(refresh,"刷新额度");AutomationProperties.SetAutomationId(refresh,"refresh");
         var shield=Ui.Button(app,"",OpenPurity,help:"网络纯净度");shield.Content=new StackPanel{Orientation=Orientation.Horizontal,Spacing=5,Children={Ui.Icon(app,Icons.Shield,14),Ui.Text(app,"网络",11)}};shield.Padding=new Thickness(7,2);shield.VerticalContentAlignment=VerticalAlignment.Center;shield.Background=Ui.Brush(app.Dark?"#2B2C30":"#ECECE9");AutomationProperties.SetName(shield,"网络纯净度");AutomationProperties.SetAutomationId(shield,"purity-open");
         var right=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8,Children={shield,refresh}};if(!TabsVisible)right.Children.Insert(0,Ui.Text(app,"CODEX",9.5,true,color:Ui.Secondary(app.Dark)));
         brand.VerticalAlignment=VerticalAlignment.Center;right.VerticalAlignment=VerticalAlignment.Center;var header=Ui.Row(brand,right);header.Height=48;header.Margin=new Thickness(22,0);root.Children.Add(header);if(TabsVisible)root.Children.Add(Tabs());
         root.Children.Add(Body());
-        var footer=Ui.Row(Ui.Button(app,"☷ 设置",app.ShowSettings,10.5),Ui.Button(app,"关于",app.ShowAbout,10.5));footer.Height=38;footer.Margin=new Thickness(22,0);root.Children.Add(footer);
+        var footer=Ui.Row(SettingsButton(),Ui.Button(app,"关于",app.ShowAbout,10.5));footer.Height=38;footer.Margin=new Thickness(22,0);root.Children.Add(footer);
         Present(root,background);
+    }
+    // A new version adds a small dot and nothing else, so the panel keeps its size and layout.
+    Button SettingsButton(){
+        var notice=app.UpdateNotice;var b=Ui.Button(app,"☷ 设置",notice is null?app.ShowSettings:app.ShowUpdate,10.5);AutomationProperties.SetAutomationId(b,"settings-open");if(notice is null)return b;
+        var label=(Control)b.Content!;b.Content=null;var dot=Ui.Dot(Ui.Good(app.Dark));AutomationProperties.SetAutomationId(dot,"update-dot");
+        b.Content=new StackPanel{Orientation=Orientation.Horizontal,Spacing=6,Children={label,dot}};AutomationProperties.SetName(b,"设置，有新版本");ToolTip.SetTip(b,notice);return b;
     }
     // Both tools get the height of the taller one, shared out between the sections, so switching never moves the panel.
     // Sign-in, missing and error pages carry different content and keep their own height.
@@ -75,7 +82,10 @@ sealed partial class MeterWindow:Window {
         return (parts,reserve);
     }
     void Present(Control root,IBrush background){
-        Content=new Border{Background=background,CornerRadius=new CornerRadius(14),BorderBrush=Ui.Brush(app.Dark?"#55565A":"#CCCCCF"),BorderThickness=new Thickness(.5),Child=new ScrollViewer{Content=root,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled},ClipToBounds=true};
+        var offset=purityPage&&page is not null?page.Offset:default;var scroll=new ScrollViewer{Content=root,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};page=purityPage?scroll:null;
+        Content=new Border{Background=background,CornerRadius=new CornerRadius(14),BorderBrush=Ui.Brush(app.Dark?"#55565A":"#CCCCCF"),BorderThickness=new Thickness(.5),Child=scroll,ClipToBounds=true};
+        // A rebuild (the eye, a finished check) must not throw a scrolled reader back to the top.
+        if(offset!=default){UpdateLayout();scroll.Offset=offset;}
         RestoreFocus();
     }
     Control Tabs(){

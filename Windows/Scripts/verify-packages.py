@@ -2,14 +2,19 @@
 from pathlib import Path
 import hashlib,json,os,shutil,struct,subprocess,sys,tempfile,zipfile
 ROOT=Path(__file__).resolve().parents[2]
-# Windows NSIS defaults to the local ANSI code page. Unix NSIS uses UTF-8.
-NSIS=['makensis','/INPUTCHARSET','UTF8','/OUTPUTCHARSET','UTF8'] if os.name=='nt' else ['makensis']
+from package import NSIS,VERSION,BUILD
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 def pe(p):
  data=p.read_bytes();assert data[:2]==b'MZ';offset=struct.unpack_from('<I',data,0x3c)[0];assert data[offset:offset+4]==b'PE\0\0';return struct.unpack_from('<H',data,offset+4)[0]
 
+def verify_version(folder):
+ manifest=f'<assemblyIdentity version="{VERSION}.{BUILD}" name="Looppix.Meter"/>'.encode()
+ assert manifest in (folder/'LooppixMeter.exe').read_bytes(),folder
+ files=json.loads((folder/'meter-files.json').read_text(encoding='utf-8'))
+ assert {p.relative_to(folder).as_posix():sha(p) for p in folder.rglob('*') if p.is_file() and p.name!='meter-files.json'}==files
+
 def verify_universal():
- setup=ROOT/'dist/Looppix-Meter-0.9.5-beta-windows-Setup.exe'
+ setup=ROOT/f'dist/Looppix-Meter-{VERSION}-beta-windows-Setup.exe'
  stages={arch:ROOT/f'.build/windows-universal-publish/win-{arch}' for arch in ['x64','arm64']}
  prefix='/' if os.name=='nt' else '-'
  # Inspect the actual expanded NSIS script, including the installed x64.nsh macros.
@@ -49,7 +54,7 @@ def verify_universal():
    if p.is_file():extracted.setdefault(sha(p),[]).append(p)
   result={}
   for arch,machine in [('x64',0x8664),('arm64',0xaa64)]:
-   folder=stages[arch];files=[p for p in folder.rglob('*') if p.is_file()]
+   folder=stages[arch];verify_version(folder);files=[p for p in folder.rglob('*') if p.is_file()]
    for p in files:assert sha(p) in extracted,(arch,str(p.relative_to(folder)))
    native={}
    for name in ['LooppixMeter.exe','coreclr.dll','clrjit.dll','e_sqlite3.dll','libSkiaSharp.dll','libHarfBuzzSharp.dll']:
@@ -73,7 +78,8 @@ if '--single-arch' not in sys.argv:
  raise SystemExit(0)
 result={}
 for arch,machine in [('x64',0x8664),('arm64',0xaa64)]:
- setup=ROOT/f'dist/Looppix-Meter-0.9.5-beta-windows-{arch}-Setup.exe';portable=ROOT/f'dist/Looppix-Meter-0.9.5-beta-windows-{arch}-portable.zip';payload=ROOT/f'.build/windows-publish/win-{arch}'
+ setup=ROOT/f'dist/Looppix-Meter-{VERSION}-beta-windows-{arch}-Setup.exe';portable=ROOT/f'dist/Looppix-Meter-{VERSION}-beta-windows-{arch}-portable.zip';payload=ROOT/f'.build/windows-publish/win-{arch}'
+ verify_version(payload)
  with zipfile.ZipFile(portable) as archive:
   assert archive.testzip() is None
   assert archive.read('Looppix Meter/LooppixMeter.exe')==(payload/'LooppixMeter.exe').read_bytes()

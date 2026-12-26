@@ -1,6 +1,6 @@
 # Looppix Meter 开发进度
 
-更新于 2026-12-27 · 当前 0.9.5 测试版
+更新于 2026-12-27 · 当前 Windows 0.9.6、Mac 0.9.5 测试版
 
 ## 现在做到哪里
 
@@ -8,20 +8,24 @@
 |---|---|---|
 | Codex 额度、重置机会、Token 分布 | 已完成 | 已完成 |
 | Antigravity 额度 | 已完成 | 已完成，未实测真实额度 |
-| 网络纯净度 | 已完成 | 已完成 |
+| 网络纯净度 | 六站检测、新评分、新版界面和逐站进度已完成，未实测真实网络 | 仍用原有五档规则 |
+| 应用内更新 | 已配置主备公钥，更新清单尚未发布 | 未实现 |
 
-- **Windows**：.NET 10 + Avalonia 12。核心检查 464 项通过，离屏界面检查深浅色各 1313 项通过，全部使用模拟数据。安装、升级、启动和额度读取在一台 Windows 11（x64）电脑上实测过。
+- **Windows**：.NET 10 + Avalonia 12。核心检查 671 项通过，离屏检查深浅色分跑各 6382 项通过（各 259 个窗口）。以上使用模拟数据。安装、升级、启动和额度读取在一台 Windows 11（x64）电脑上实测过。
 - **Mac**：SwiftUI + AppKit，Apple 芯片、macOS 14 起。已在一台 Apple 芯片 Mac 上完成编译、打包和安装试用，核心检查 3630 条断言、界面检查 511 项和预览图尺寸检查通过，这些检查全部使用模拟数据。
 
 ## 还没验证
 
+- Windows 更新清单尚未发布，未做真实联网更新测试，界面只用模拟状态检查过。没有实机点过托盘的“有新版本”菜单，没有用读屏软件听过圆点和更新组，没有在真实慢速网络下载过。未测试生产包在线升级、真实私钥签发、磁盘写满、断电、系统提交文件事务瞬间中止、杀毒软件干预或升级中的系统重启。
 - Windows 10、Windows ARM64、高 DPI、读屏软件和卸载的实机测试。
-- Windows 上的断网恢复、睡眠唤醒实机测试。
+- Windows 六站检测和 proxycheck 只在一台电脑的一条线路上实测成功过一次，尚未实测各类 VPN 节点、断网恢复和睡眠唤醒。新版界面和检测中的逐站进度只做过离屏渲染检查，没有在真实窗口、小屏幕、高 DPI 和读屏软件下试过。
 - Mac 上的真实 Antigravity 额度。真实网络检测、钥匙串读写、断网恢复和睡眠唤醒还没有逐项实测记录。
 - Mac 发布版构建有 27 处异步代码使用锁的警告，切换到 Swift 6 语言模式前需要处理。
 - 两个系统的安装包都没有正式代码签名，Mac 版没有公证。
 
 ## Windows 开发
+
+纯净度只在点“检测”后并发访问 `api.anthropic.com`、`claude.ai`、`platform.claude.com`、`anthropic.auth0.com`、`challenges.cloudflare.com`、`chatgpt.com`，再向 `proxycheck.io` 查询主出口。Windows 已停用 ipify.org，改为从 96 分起扣，支持 IPv4 和 IPv6。Mac 仍用 ipify.org 和旧评分。共用样例中的 `windowsScore` 记录 Windows 预期分数，`grade` 保留 Mac 预期等级。详见 [Windows 说明](Windows/README.md#网络纯净度)。
 
 准备 .NET 10 SDK 和 Python 3。在仓库根目录运行，最后一条启动模拟界面，不连接账号：
 
@@ -36,6 +40,28 @@ dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview
 ```powershell
 .\Windows\Scripts\build.ps1
 python Windows/Scripts/verify-packages.py
+```
+
+### Windows 更新底层
+
+- 版本与构建号只改 `Windows/Directory.Build.props`。发布时逐次增加构建号。只接受验签通过且构建号严格更高的 beta 版本。已配置两把不同的 P-256 正式公钥，默认自动检查。清单尚未发布时，模拟 HTTP 404 已验证自动检查不显示圆点或错误，手动检查提示“暂时找不到更新信息，请稍后再试。”配置位置在 `Windows/LooppixMeter.Core/UpdateManifest.cs`，包括有序地址列表、域名限制和公钥。2026-12-27 对本仓库现有预发布安装包发起匿名 HEAD，实测从 `github.com` 经 302 到 `release-assets.githubusercontent.com`。自动化检查使用内存中的假 HTTP 服务和临时密钥，不需要 GitHub。
+- 本次复查本地单架构安装包，此前也检查过通用安装包。解包比对均通过，每个架构核对 246 个文件、处理器类型、嵌入的应用清单与便携 ZIP。此前用两包生成过测试草稿，签名和自检使用内存临时密钥。正式公钥已通过格式、曲线及两把公钥互不相同的检查。
+- 界面在 `Windows/LooppixMeter.Desktop/UpdateSection.cs`（设置页“软件更新”一组），托盘菜单和面板圆点只看 `ShouldNotify`。只有用户点“更新并重新打开”或安装失败后的“重试”才调用 `InstallAsync()`。设置窗口关闭时解除订阅，下载继续。主面板不写版本文字。点带圆点的“设置”会直接定位到更新组。
+- 下载连续 30 秒没有收到数据才算超时，总上限 60 分钟。启动后清理上次留下的 `.exe` 和 `.part`，只删自己命名格式的文件。
+- 用 `--preview --update available` 可预览新版本提示。预览和离屏检查显式使用空公钥，不发更新请求、不写正式设置。正式更新服务拒绝模拟状态。
+- 有新版时和开始下载前分别检查卸载登记、安装目录的 `meter-files.json` 和安装卷的文件事务支持。便携版、未登记安装或不支持时，说明原因，只提供“去网页下载”。可用 `--preview --update portable` 预览。
+- 单架构 NSIS 包在临时目录解压，文件之间检查取消。新进程在原安装卷复制、刷盘，复制期间检查取消和父进程存活。取消、退出、断网和休眠共用取消路径，安装程序退出后才允许重试。旧版只发出取消或放行中的一个信号。放行后停止接受取消，等待旧进程退出最多 15 秒。
+- 应用内更新在同一笔 [Windows 文件事务](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-movefiletransactedw)内切换文件并复核哈希，最后处理 Core、主程序和文件清单。文件名比较忽略大小写。旧版独有的文件只在内容与旧清单一致时移到备份，修改过的保留。提交前中断由系统取消整笔操作，无需登记登录恢复项或之后再执行下载包。若新版未在 30 秒内确认启动，另开一笔事务还原旧文件并重启。下次启动成功后清理安装目录中 `.meter-<32 位十六进制>` 内本程序命名的备份和暂存文件，跳过链接与未知文件。
+- [微软已不建议新项目依赖 TxF](https://learn.microsoft.com/windows/win32/fileio/deprecation-of-txf)，未来可能不再支持。这里使用它是为了避免半新半旧的文件和登录时运行可替换的安装包。事务失败时不改用逐文件覆盖。需要临时目录和安装卷均有额外空间，磁盘损坏或持续锁定可能阻止回退。卸载登记的版本号单独写入，中断时可能滞后。手动安装仍沿用原向导和覆盖方式。
+- Windows x64 上运行 `python Windows/Scripts/test-update.py`，五组并行场景使用独立的真实 NSIS 测试包、最小程序、注册表、模拟启动项、快捷方式、互斥量、设置与含空格中文目录。验证取消后立即重试、解压及许可前后取消、父进程被杀、超时、复制失败、暂存文件篡改、文件占用、启动失败回退、删后加回、大小写变更、保留用户修改、跳过目录链接和清理临时目录。仅在测试副本注入强制退出，分别在部分文件已移入、主程序或清单刚移走时终止替换，原版文件一致且能启动。反向回退中终止时保留完整新版。未在已安装的正式程序上执行，未实测断电或重启。
+
+发布前在仓库外保管两把 P-256 私钥。客户端已在 primary 和 backup 中内置对应的 Base64 DER SubjectPublicKeyInfo 公钥。清单是单个 UTF-8 JSON（最多 64 KiB），含 keyId、Base64 原始载荷和 Base64 签名（ECDSA SHA-256，P1363 固定 64 字节）。签名命令用已配置的公钥重新验签并检查版本，拒绝覆盖文件。下面的参数由维护者提供，说明文件为纯文本，私钥文件为 PEM。先核对草稿和安装包，签名后只发布安装包和最终信封，清单放在固定的 update-channel 发布附件下。
+
+```powershell
+python Windows/Scripts/package.py --single-arch
+python Windows/Scripts/verify-packages.py --single-arch
+dotnet run --project Windows/LooppixMeter.Sign -c Release -- draft $tag $notes $x64Setup $arm64Setup draft.json
+dotnet run --project Windows/LooppixMeter.Sign -c Release -- sign draft.json primary $externalPrivateKey update-v1.json
 ```
 
 ## Mac 开发

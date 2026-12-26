@@ -1,11 +1,19 @@
 using Avalonia;
 namespace LooppixMeter.Desktop;
 static class Program {
+    internal const string ProductId="LooppixMeter";
     static Mutex? mutex;
     internal static bool VisualTesting;
     public static bool Preview=>VisualTesting||!OperatingSystem.IsWindows()||Environment.GetCommandLineArgs().Contains("--preview");
+    // --preview --update <state> shows one simulated update state; --preview --purity <scene> picks the simulated check result.
+    internal static string? PreviewUpdate=>After("--update");
+    internal static string? PreviewPurity=>After("--purity");
+    static string? After(string name){var a=Environment.GetCommandLineArgs();var i=Array.IndexOf(a,name);return i>=0&&i+1<a.Length?a[i+1]:null;}
     [STAThread] public static int Main(string[] args) {
-        if(OperatingSystem.IsWindows()&&!Preview){mutex=new Mutex(true,"Local\\LooppixMeter-"+Environment.UserName,out var first);if(!first){try{using var show=EventWaitHandle.OpenExisting("Local\\LooppixMeterShow-"+Environment.UserName);show.Set();}catch{}return 0;}}
+        if(OperatingSystem.IsWindows()&&!Preview){
+            if(args is ["--apply-update"])return UpdateInstaller.Apply();
+            if(args is not (["--updated"] or ["--update-failed"])&&UpdateInstaller.Updating())return 0;
+            mutex=new Mutex(true,"Local\\LooppixMeter-"+Environment.UserName,out var first);if(!first){try{using var show=EventWaitHandle.OpenExisting("Local\\LooppixMeterShow-"+Environment.UserName);show.Set();}catch{}return 0;}}
         try{BuildAvaloniaApp().StartWithClassicDesktopLifetime(args,Avalonia.Controls.ShutdownMode.OnExplicitShutdown);return 0;}
         catch{if(!Preview)try{Directory.CreateDirectory(LooppixMeter.Core.Preferences.DataDirectory);File.AppendAllText(Path.Combine(LooppixMeter.Core.Preferences.DataDirectory,"diagnostics.log"),DateTimeOffset.Now.ToString("O")+" startup failed; no account details logged\n");}catch{}return 1;}
         finally{mutex?.Dispose();}

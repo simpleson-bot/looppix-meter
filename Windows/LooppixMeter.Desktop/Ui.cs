@@ -27,11 +27,24 @@ static class Ui {
         // Disabled must not look clickable: outline only, quieter text that still meets the contrast rule.
         b.Resources["ButtonBackgroundDisabled"]=Brushes.Transparent;b.Resources["ButtonBorderBrushDisabled"]=Brush(app.Dark?"#3A3B3E":"#DADADC");
         b.PropertyChanged+=(_,e)=>{if(e.Property==Avalonia.Input.InputElement.IsEnabledProperty&&b.Content is TextBlock label){label.Foreground=Brush(b.IsEnabled?Ink(app.Dark):Secondary(app.Dark));label.FontWeight=b.IsEnabled?FontWeight.SemiBold:FontWeight.Normal;}};AutomationProperties.SetAutomationId(b,id);return b;}
+    // The page's main action in the Looppix green. Disabled keeps the quiet outline of ActionButton.
+    public static Button FilledAction(MeterApp app,string text,string id,Action action){
+        var b=ActionButton(app,text,id,action,true);b.Background=b.BorderBrush=Brush("#157F50");States(b,Brush("#0F6640"),Brush("#0A4A2E"),Brush("#0F6640"));
+        void Label(){if(b.IsEnabled&&b.Content is TextBlock t)t.Foreground=Brushes.White;}Label();
+        b.PropertyChanged+=(_,e)=>{if(e.Property==Avalonia.Input.InputElement.IsEnabledProperty)Label();};return b;
+    }
     // A visible edge and fill, for places where a bare word would not read as something to click.
     public static Button Outlined(MeterApp app,string text,string id,Action action,string? help=null){
         var b=Button(app,text,action,11,help);b.Height=30;b.Padding=new Thickness(10,2);b.CornerRadius=new CornerRadius(7);b.HorizontalContentAlignment=HorizontalAlignment.Center;b.VerticalContentAlignment=VerticalAlignment.Center;b.BorderThickness=new Thickness(1);
         var (fill,edge,hover,pressed)=app.Dark?("#34363A","#5F6167","#45484E","#2C2E31"):("#F3F3F0","#BDBEC3","#E6E7E3","#DADBD7");
         b.Background=Brush(fill);b.BorderBrush=Brush(edge);States(b,Brush(hover),Brush(pressed),Brush(edge));AutomationProperties.SetAutomationId(b,id);return b;
+    }
+    // Marks that stand for "good" or "new", readable on both surfaces.
+    public static string Good(bool dark)=>dark?"#3DB37C":"#157F50";
+    // The one recommended choice of a group.
+    public static Button Accented(MeterApp app,string text,string id,Action action){
+        var b=Outlined(app,text,id,action);b.Background=b.BorderBrush=Brush("#157F50");States(b,Brush("#0F6640"),Brush("#0A4A2E"),Brush("#0F6640"));
+        if(b.Content is TextBlock t){t.Foreground=Brushes.White;t.FontWeight=FontWeight.SemiBold;}return b;
     }
     // The theme swaps a button's own colours for its grey ones on hover; these keep them.
     static void States(Button b,IBrush hover,IBrush pressed,IBrush edge){b.Resources["ButtonBackgroundPointerOver"]=hover;b.Resources["ButtonBackgroundPressed"]=pressed;b.Resources["ButtonBorderBrushPointerOver"]=b.Resources["ButtonBorderBrushPressed"]=edge;}
@@ -72,11 +85,11 @@ static class Ui {
 }
 // Several texts that belong together, read out as one sentence.
 sealed class Spoken:Decorator {
-    readonly string name;
-    public Spoken(string name,Control child){this.name=name;Child=child;}
+    internal string Words;
+    public Spoken(string words,Control child){Words=words;Child=child;}
     protected override Avalonia.Automation.Peers.AutomationPeer OnCreateAutomationPeer()=>new Peer(this);
     sealed class Peer(Spoken owner):Avalonia.Automation.Peers.ControlAutomationPeer(owner) {
-        protected override string GetNameCore()=>owner.name;
+        protected override string GetNameCore()=>owner.Words;
         protected override Avalonia.Automation.Peers.AutomationControlType GetAutomationControlTypeCore()=>Avalonia.Automation.Peers.AutomationControlType.Text;
         protected override IReadOnlyList<Avalonia.Automation.Peers.AutomationPeer> GetOrCreateChildrenCore()=>[];
         protected override bool IsContentElementCore()=>true;

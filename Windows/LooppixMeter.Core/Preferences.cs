@@ -14,6 +14,8 @@ public sealed class Preferences {
     public string? RecordsPath {get;set;}
     public bool? AntigravityEnabled {get;set;}
     public string? AntigravityPath {get;set;}
+    public bool AutoCheckUpdates {get;set;}=true;
+    public int SkippedUpdateBuild {get;set;}
     public string SelectedTool {get;set;}="codex";
     public double FontScale=>FontSize switch {"small"=>.9,"large"=>1.15,"extraLarge"=>1.3,_=>1};
     public static string DataDirectory=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Looppix Meter");
