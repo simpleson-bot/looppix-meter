@@ -13,6 +13,10 @@ import ServiceManagement
     @Published var isRefreshing = false
     @Published var resetDetailsVisible = false
     @Published var frostControlsVisible = false
+    // The purity page replaces the quota page inside the same panel. None of these flags sends a request.
+    @Published private(set) var purityPageVisible = false
+    @Published private(set) var purityDetailsVisible = false
+    @Published private(set) var purityAddressVisible = false
     @Published var showPercentage: Bool = UserDefaults.standard.bool(forKey: "showPercentage") {
         didSet { if !isPreview { UserDefaults.standard.set(showPercentage, forKey: "showPercentage") }; onChange?() }
     }
@@ -133,53 +137,404 @@ import ServiceManagement
             setUsageColor(hex, index: index)
         }
     }
+    // Mac 界面已接入 Antigravity。正式启动会在后台查找并读取 agy；
+    // 用户在设置里关闭后不再运行。检查可用初始化参数关掉。
+    nonisolated static let antigravityAutoStartEnabled = true
+
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
     @Published var settingError: String?
+    @Published var antigravityPathError: String?
+    @Published private(set) var antigravitySearching = false
+    @Published var selectedToolRaw: String = "codex" {
+        didSet {
+            if selectedToolRaw != "codex" && selectedToolRaw != "antigravity" { selectedToolRaw = "codex"; return }
+            if !isPreview { defaults.set(selectedToolRaw, forKey: "selectedTool") }
+            onChange?()
+        }
+    }
+    var selectedTool: QuotaToolId { QuotaToolId(rawValue: selectedToolRaw) ?? .codex }
+    // Without a usable second tool the panel stays exactly the Codex panel it always was.
+    var toolTabsVisible: Bool {
+        let status = antigravity.status
+        return status.enabled && status.state != .missing
+    }
+    var visibleTool: QuotaToolId { toolTabsVisible ? selectedTool : .codex }
+    var visibleToolBusy: Bool { visibleTool == .codex ? isRefreshing : antigravity.busy }
+    private final class PathBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var path: String?
+        init(_ initial: String?) { self.path = initial }
+        var value: String? {
+            get { lock.lock(); defer { lock.unlock() }; return path }
+            set { lock.lock(); path = newValue; lock.unlock() }
+        }
+    }
+    var antigravityPath: String? {
+        get { storedAntigravityPath.value }
+        set {
+            storedAntigravityPath.value = newValue
+            if !isPreview {
+                if let newValue { defaults.set(newValue, forKey: "antigravityPath") }
+                else { defaults.removeObject(forKey: "antigravityPath") }
+            }
+        }
+    }
+    var antigravityEnabledPreference: Bool? {
+        get { storedAntigravityEnabled }
+        set {
+            storedAntigravityEnabled = newValue
+            if !isPreview {
+                if let newValue { defaults.set(newValue, forKey: "antigravityEnabled") }
+                else { defaults.removeObject(forKey: "antigravityEnabled") }
+            }
+        }
+    }
+    private let defaults: UserDefaults
+    private let allowAntigravityAutoStart: Bool
+    private let storedAntigravityPath: PathBox
+    private var storedAntigravityEnabled: Bool?
+    let antigravity: AntigravityService
+    let purity: PurityService
+    var tools: [QuotaToolStatus] {
+        let codexState = displayedState
+        let codexStatus = QuotaToolStatus(
+            id: .codex,
+            name: QuotaToolId.codex.displayName,
+            enabled: true,
+            busy: isRefreshing,
+            state: codexState,
+            snapshot: snapshot,
+            statusTitle: codexState.title(for: .codex),
+            statusDetail: codexState.detail(for: .codex)
+        )
+        return [codexStatus, antigravity.status]
+    }
+    var trayTool: QuotaToolStatus? { QuotaSummary.selectTrayTool(tools) }
+    var trayState: MeterState { QuotaSummary.trayState(tools) }
+    var trayTooltip: String { "Looppix Meter\n" + QuotaSummary.trayText(tools) }
+    var purityState: PurityState { purity.state }
+    var purityResult: PurityResult? { purity.result }
+    var purityBusy: Bool { purity.busy }
+    var purityResultIsPrevious: Bool { purity.resultIsPrevious }
+    var purityRetryAfter: TimeInterval { purity.retryAfter }
+    var hasPurityKey: Bool { purity.hasKey }
+    var canClearPurityKey: Bool { purity.canClearKey }
+    var purityKeyState: PurityKeyState { purity.keyState }
     var onChange: (() -> Void)?
     var onShowColorPicker: (() -> Void)?
     var onShowAnalysis: (() -> Void)?
+    var onShowToolSettings: (() -> Void)?
     var onShowUsagePart: ((UsageGrouping, UsageDistribution.Part?) -> Void)?
     var isPreview = false
     private var reader = CodexRPC()
     private var timer: Timer?
     private let monitor = NWPathMonitor()
+    private var lastRouteSignature: String?
     private var online = true, sleeping = false, stopped = false
     private var lastAttempt: Date?
     private var job: Task<Void, Never>?
     private var generation = 0
+    private var agyProbeGeneration = 0
+    private var agyProbeTask: Task<Void, Never>?
+    private let agyProbe: @Sendable (String?) -> String?
+    private let agyProbeTimeout: TimeInterval
     private let executableResolver: (() -> String?)?
-    init(executableResolver: (() -> String?)? = nil) { self.executableResolver = executableResolver; super.init() }
+    init(
+        executableResolver: (() -> String?)? = nil,
+        antigravityService: AntigravityService? = nil,
+        antigravityProbe: (@Sendable (String?) -> String?)? = nil,
+        antigravityProbeTimeout: TimeInterval = 5,
+        purityService: PurityService? = nil,
+        purityKeyStore: PurityKeyStore? = nil,
+        defaults: UserDefaults = .standard,
+        allowAntigravityAutoStart: Bool = MeterModel.antigravityAutoStartEnabled,
+        preview: Bool = false
+    ) {
+        self.executableResolver = executableResolver
+        self.agyProbe = antigravityProbe ?? { custom in AntigravityLocator.find(custom: custom) }
+        self.agyProbeTimeout = antigravityProbeTimeout
+        self.defaults = defaults
+        self.allowAntigravityAutoStart = allowAntigravityAutoStart
+        self.isPreview = preview
+        let initialSelectedTool = preview ? "codex" : (defaults.string(forKey: "selectedTool") == "antigravity" ? "antigravity" : "codex")
+        _selectedToolRaw = Published(initialValue: initialSelectedTool)
+        let initialPath = preview ? nil : defaults.string(forKey: "antigravityPath")
+        let initialEnabled = preview ? nil : (defaults.object(forKey: "antigravityEnabled") as? Bool)
+        let pathBox = PathBox(initialPath)
+        self.storedAntigravityPath = pathBox
+        self.storedAntigravityEnabled = initialEnabled
+        if let antigravityService {
+            self.antigravity = antigravityService
+        } else if preview {
+            self.antigravity = AntigravityService(demo: nil, enabled: false)
+        } else {
+            let probe = self.agyProbe
+            // Never probe agy synchronously on the main actor; default-off until auto-start is enabled and probe finds it.
+            self.antigravity = AntigravityService(
+                resolver: { probe(pathBox.value) },
+                enabled: allowAntigravityAutoStart && initialEnabled == true
+            )
+        }
+        if let purityService {
+            self.purity = purityService
+        } else if preview {
+            self.purity = PurityService(demo: nil, keyStore: purityKeyStore ?? MemoryPurityKeyStore())
+        } else {
+            #if canImport(Security)
+            let store: PurityKeyStore = purityKeyStore ?? KeychainPurityKeyStore()
+            #else
+            let store: PurityKeyStore = purityKeyStore ?? MemoryPurityKeyStore()
+            #endif
+            self.purity = PurityService(client: PurityClient(), keyStore: store)
+        }
+        super.init()
+        self.antigravity.onChange = { [weak self] in
+            Task<Void, Never> { @MainActor [weak self] in
+                guard let self, !self.stopped else { return }
+                self.objectWillChange.send()
+                self.onChange?()
+            }
+        }
+        self.purity.onChange = { [weak self] in
+            Task<Void, Never> { @MainActor [weak self] in
+                guard let self, !self.stopped else { return }
+                self.objectWillChange.send()
+                self.onChange?()
+            }
+        }
+    }
     var codexPath: String? {
         if let executableResolver { return executableResolver() }
-        return CodexApplications.find(custom: UserDefaults.standard.string(forKey: "codexPath"))
+        return CodexApplications.find(custom: defaults.string(forKey: "codexPath"))
     }
     var displayedState: MeterState {
         if state.isQuota, let snapshot, !snapshot.isFresh(at: Date()) { return .stale }
         return state
     }
-    var tooltip: String {
-        guard displayedState.isQuota, let quota = snapshot?.tightest else { return "Looppix Meter · \(displayedState.title)" }
-        return "Codex 剩余 \(quota.percentageText)% · \(quota.periodText)"
-    }
     func start() {
+        guard !isPreview, !stopped else { return }
         monitor.pathUpdateHandler = { [weak self] path in
-            Task { @MainActor in self?.networkChanged(path.status == .satisfied) }
+            let available = path.status == .satisfied
+            let signature = available ? Self.routeSignature(for: path) : nil
+            Task<Void, Never> { @MainActor [weak self] in
+                guard let self else { return }
+                self.handleNetworkPath(available: available, signature: signature)
+            }
         }
         monitor.start(queue: DispatchQueue(label: "studio.looppix.meter.network"))
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
+            Task<Void, Never> { @MainActor [weak self] in
+                guard let self, !self.stopped else { return }
                 if self.state.isQuota, let s = self.snapshot, !s.isFresh(at: Date()) { self.state = .stale; self.onChange?() }
                 self.refresh()
+                if self.allowAntigravityAutoStart {
+                    _ = self.antigravity.refresh()
+                }
             }
         }
         refresh()
+        if allowAntigravityAutoStart {
+            if antigravityEnabledPreference == nil {
+                probeAntigravity(customPath: antigravityPath)
+            } else {
+                _ = antigravity.refresh()
+            }
+        }
+    }
+    private nonisolated static func routeSignature(for path: NWPath) -> String {
+        let interfaces = path.availableInterfaces.map(\.name).sorted().joined(separator: ",")
+        let gateways = path.gateways.map { "\($0)" }.sorted().joined(separator: ",")
+        return "\(interfaces)|\(gateways)"
+    }
+    private func handleNetworkPath(available: Bool, signature: String?) {
+        guard !stopped, !isPreview else { return }
+        if available != online {
+            lastRouteSignature = signature
+            networkChanged(available)
+            return
+        }
+        if available, let signature {
+            if let previous = lastRouteSignature, previous != signature {
+                networkAddressChanged()
+            }
+            lastRouteSignature = signature
+        }
     }
     func networkChanged(_ available: Bool) {
-        guard !stopped else { return }
+        guard !stopped, !isPreview else { return }
         let previous = online; online = available
+        if allowAntigravityAutoStart {
+            antigravity.network(available)
+        }
+        purity.network(available)
         if !online { interrupt(); state = .offline; onChange?() }
         else if !previous { lastAttempt = nil; refresh(manual: true) }
+    }
+    func networkAddressChanged() {
+        guard !stopped, !isPreview else { return }
+        purity.networkChanged()
+    }
+    func refreshAll(manual: Bool = false, panelOpened: Bool = false) {
+        guard !isPreview, !stopped else { return }
+        refresh(manual: manual, panelOpened: panelOpened)
+        _ = antigravity.refresh(manual: manual, panelOpened: panelOpened)
+    }
+    func checkPurity() async {
+        guard !isPreview, !stopped else { return }
+        await purity.check()
+    }
+    func refreshPurityKeyState() async {
+        guard !isPreview, !stopped else { return }
+        await purity.refreshKeyState()
+    }
+    func savePurityKey(_ key: String?) async throws {
+        try await purity.saveKey(key)
+    }
+    func clearPurityKey() async throws {
+        try await purity.clearKey()
+    }
+    func selectTool(_ tool: QuotaToolId) {
+        resetDetailsVisible = false
+        selectedToolRaw = tool.rawValue
+    }
+    func refreshVisibleTool() {
+        guard !isPreview, !stopped else { return }
+        if visibleTool == .codex { refresh(manual: true) }
+        else { _ = antigravity.refresh(manual: true) }
+    }
+    func openPurityPage() {
+        resetDetailsVisible = false; frostControlsVisible = false
+        purityDetailsVisible = false; purityAddressVisible = false
+        purityPageVisible = true
+        onChange?()
+    }
+    func closePurityPage() {
+        purityDetailsVisible = false; purityAddressVisible = false
+        purityPageVisible = false
+        onChange?()
+    }
+    // Closing the details also masks the address, so opening them again never shows it by surprise.
+    func togglePurityDetails() {
+        purityAddressVisible = false
+        purityDetailsVisible.toggle()
+        onChange?()
+    }
+    func togglePurityAddress() { purityAddressVisible.toggle() }
+    // Hiding the panel masks the address again but keeps the page.
+    func panelClosed() {
+        resetDetailsVisible = false; frostControlsVisible = false
+        purityAddressVisible = false
+    }
+    // Existence only. A state learned from a real read says more than this query, so keep it.
+    func prepareToolSettings() async {
+        guard purityKeyState != .ready, purityKeyState != .unreadable else { return }
+        await refreshPurityKeyState()
+    }
+    // An automatic search that found nothing is not the same as a tool the user switched off.
+    var antigravityStatusText: String {
+        let status = antigravity.status
+        if !status.enabled && antigravityEnabledPreference == nil && !isPreview {
+            if antigravitySearching { return "正在查找 agy…" }
+            return antigravityPath == nil
+                ? "没有自动找到 agy，暂不读取。已安装的话，请选择 agy。"
+                : "所选的 agy 不能使用，暂不读取。请重新选择，或恢复自动查找。"
+        }
+        return "当前状态：" + status.statusTitle + "。" + (status.state.isQuota ? "" : status.statusDetail)
+    }
+    func setAntigravityEnabled(_ enabled: Bool) {
+        agyProbeGeneration += 1
+        agyProbeTask?.cancel()
+        agyProbeTask = nil
+        antigravitySearching = false
+        antigravityEnabledPreference = enabled
+        if !isPreview {
+            antigravity.setEnabled(enabled)
+        }
+        objectWillChange.send()
+        onChange?()
+    }
+    func setAntigravityPath(_ path: String?) {
+        let automatic = antigravityEnabledPreference == nil
+        agyProbeGeneration += 1
+        agyProbeTask?.cancel()
+        agyProbeTask = nil
+        antigravitySearching = false
+        antigravityPathError = nil
+        antigravityPath = path
+        if !isPreview {
+            if automatic {
+                antigravity.awaitPath()
+                probeAntigravity(customPath: path)
+            } else {
+                antigravity.reconnect()
+            }
+        }
+        objectWillChange.send()
+        onChange?()
+    }
+    @discardableResult
+    func probeAntigravity(customPath: String?) -> Task<Void, Never> {
+        guard !isPreview, !stopped else { return Task<Void, Never> {} }
+        agyProbeGeneration += 1
+        let gen = agyProbeGeneration
+        agyProbeTask?.cancel()
+        antigravitySearching = true
+        let probe = self.agyProbe
+        let timeout = self.agyProbeTimeout
+        let task = Task<Void, Never> { [weak self] in
+            let found = await Self.runBoundedProbe(probe: probe, customPath: customPath, timeout: timeout)
+            guard let self, !self.stopped, !Task.isCancelled else { return }
+            guard self.agyProbeGeneration == gen else { return }
+            self.antigravitySearching = false
+            guard self.antigravityEnabledPreference == nil else { return }
+            if found != nil && self.antigravity.enabled {
+                self.antigravity.reconnect()
+            } else {
+                self.antigravity.setEnabled(found != nil)
+            }
+        }
+        agyProbeTask = task
+        return task
+    }
+    private final class ProbeBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<String?, Never>?
+        private var finished = false
+        func attach(_ continuation: CheckedContinuation<String?, Never>) {
+            lock.lock()
+            if finished {
+                lock.unlock()
+                continuation.resume(returning: nil)
+                return
+            }
+            self.continuation = continuation
+            lock.unlock()
+        }
+        func finish(_ value: String?) {
+            lock.lock()
+            finished = true
+            let cont = continuation
+            continuation = nil
+            lock.unlock()
+            cont?.resume(returning: value)
+        }
+    }
+    private static func runBoundedProbe(probe: @escaping @Sendable (String?) -> String?, customPath: String?, timeout: TimeInterval) async -> String? {
+        let box = ProbeBox()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                box.attach(continuation)
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
+                    box.finish(nil)
+                }
+                DispatchQueue.global(qos: .utility).async {
+                    let result = probe(customPath)
+                    box.finish(result)
+                }
+            }
+        } onCancel: {
+            box.finish(nil)
+        }
     }
     func refresh(manual: Bool = false, panelOpened: Bool = false) {
         guard !isPreview, !stopped, !sleeping, online, !isRefreshing,
@@ -188,12 +543,16 @@ import ServiceManagement
         lastAttempt = Date(); isRefreshing = true
         if snapshot == nil { state = .loading }
         generation += 1; let requestGeneration = generation
+        let previousJob = job
         let reader = CodexRPC(); self.reader = reader
-        job = Task { [weak self] in
+        job = Task<Void, Never> { [weak self] in
+            // Wait for any cancelled previous request to finish cleaning up its subprocess before starting a new one.
+            if let previousJob { await previousJob.value }
+            guard let self, self.generation == requestGeneration, !self.stopped else { return }
             let result = await Task.detached(priority: .utility) { () -> Result<UsageSnapshot, Error> in
                 Result { try reader.fetch(path: path) }
             }.value
-            guard let self, self.generation == requestGeneration, !self.stopped else { return }
+            guard self.generation == requestGeneration, !self.stopped else { return }
             self.isRefreshing = false
             switch result {
             case .success(let snapshot): self.snapshot = snapshot; self.state = snapshot.state
@@ -201,6 +560,7 @@ import ServiceManagement
                 switch error as? ReaderError {
                 case .login: self.state = .login
                 case .missing: self.state = .missing
+                case .cancelled: return
                 default: self.state = .unavailable
                 }
             }
@@ -208,19 +568,54 @@ import ServiceManagement
         }
     }
     private func interrupt(waitForExit: Bool = false) {
-        generation += 1; reader.cancel(waitForExit: waitForExit); job?.cancel(); job = nil; isRefreshing = false
+        generation += 1; reader.cancel(waitForExit: waitForExit); job?.cancel(); isRefreshing = false
     }
     func reconnect() {
+        guard !isPreview, !stopped else { return }
         interrupt(); lastAttempt = nil
         refresh(manual: true)
     }
-    func sleep() { sleeping = true; interrupt(); state = .stale; onChange?() }
+    func sleep() {
+        guard !stopped else { return }
+        sleeping = true; interrupt(); state = .stale
+        if !isPreview { antigravity.sleep() }
+        onChange?()
+    }
     func wake() {
+        guard !stopped, !isPreview else { return }
         sleeping = false; lastAttempt = nil
+        if allowAntigravityAutoStart {
+            antigravity.wake()
+        }
+        purity.networkChanged()
         if !online { state = .offline; onChange?(); return }
         refresh(manual: true)
     }
-    func stop() { stopped = true; timer?.invalidate(); monitor.cancel(); interrupt(waitForExit: true) }
+    func stop() {
+        stopped = true
+        agyProbeGeneration += 1
+        agyProbeTask?.cancel(); agyProbeTask = nil
+        timer?.invalidate()
+        monitor.cancel()
+        antigravity.stop(waitUpTo: 0.75)
+        purity.stop()
+        interrupt(waitForExit: true)
+        job = nil
+    }
+    func chooseAntigravityExecutable() {
+        let picker = NSOpenPanel()
+        picker.title = "选择 Antigravity 命令行程序（agy）"
+        picker.message = "请选择可执行的 agy 文件；不要选择登录凭据文件。"
+        picker.canChooseFiles = true; picker.canChooseDirectories = false; picker.showsHiddenFiles = true
+        picker.treatsFilePackagesAsDirectories = false
+        if picker.runModal() == .OK, let path = picker.url?.path {
+            guard AntigravityLocator.resolve(path) != nil else {
+                antigravityPathError = "所选文件不是可执行的 agy 命令，请重新选择。"
+                return
+            }
+            setAntigravityPath(path)
+        }
+    }
     func toggleLogin(_ enabled: Bool) {
         do {
             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
@@ -235,7 +630,7 @@ import ServiceManagement
         picker.treatsFilePackagesAsDirectories = false
         if picker.runModal() == .OK, let path = picker.url?.path {
             guard CodexLocator.resolve(path) != nil else { settingError = "所选项目中没有找到 Codex 命令。请选择 Codex 应用，或可执行的 codex 文件。"; return }
-            UserDefaults.standard.set(path, forKey: "codexPath"); reconnect()
+            defaults.set(path, forKey: "codexPath"); reconnect()
         }
     }
     func openCodex() {

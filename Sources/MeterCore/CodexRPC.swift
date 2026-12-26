@@ -15,6 +15,10 @@ public final class CodexRPC: @unchecked Sendable {
     private var current: Process?
     private var activeInbox: Inbox?
     private var cancelled = false
+    private var isCancelled: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return cancelled
+    }
     public init() {}
     public func cancel(waitForExit: Bool = false) {
         lock.lock(); cancelled = true; let process = current; let inbox = activeInbox; lock.unlock()
@@ -71,13 +75,23 @@ public final class CodexRPC: @unchecked Sendable {
         }
         let deadline = Date().addingTimeInterval(timeout)
         func send(_ object: [String: Any]) throws {
+            if isCancelled { throw ReaderError.cancelled }
             do {
                 var data = try JSONSerialization.data(withJSONObject: object); data.append(10)
                 try input.fileHandleForWriting.write(contentsOf: data)
-            } catch { throw ReaderError.processExited }
+            } catch {
+                if isCancelled { throw ReaderError.cancelled }
+                throw ReaderError.processExited
+            }
         }
         func response(_ id: Int) throws -> [String: Any] {
-            let message = try inbox.wait(id: id, deadline: deadline)
+            let message: [String: Any]
+            do { message = try inbox.wait(id: id, deadline: deadline) }
+            catch {
+                if isCancelled { throw ReaderError.cancelled }
+                throw error
+            }
+            if isCancelled { throw ReaderError.cancelled }
             if let error = message["error"] as? [String: Any] {
                 let text = (error["message"] as? String ?? "").lowercased()
                 if ["auth", "login", "sign in", "unauthorized", "not logged"].contains(where: text.contains) { throw ReaderError.login }

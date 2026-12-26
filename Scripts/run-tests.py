@@ -3,13 +3,17 @@
 import pathlib,re,subprocess,tempfile
 root=pathlib.Path(__file__).resolve().parents[1]
 s=(root/'Tests/MeterCoreTests/QuotaTests.swift').read_text().replace('import XCTest','import Foundation').replace('@testable import MeterCore','').replace('final class QuotaTests: XCTestCase','struct QuotaTests')
-s=s.replace('Bundle.module.url(forResource: "quota-cases", withExtension: "json", subdirectory: "Fixtures")!', 'URL(fileURLWithPath: '+str(root/'Tests/MeterCoreTests/Fixtures/quota-cases.json').__repr__().replace("'",'"')+')')
+for fixture in ['quota-cases', 'antigravity-quota-cases', 'purity-cases']:
+    s=s.replace(
+        f'Bundle.module.url(forResource: "{fixture}", withExtension: "json", subdirectory: "Fixtures")!',
+        'URL(fileURLWithPath: '+str(root/f'Tests/MeterCoreTests/Fixtures/{fixture}.json').__repr__().replace("'",'"')+')'
+    )
 checks='''
 var count = 0
 func XCTAssertEqual<T: Equatable>(_ a: T, _ b: T, _ message: String = "") { count += 1; if a != b { fatalError("Assertion failed: \\(a) != \\(b) \\(message)") } }
-func XCTAssertTrue(_ a: Bool) { XCTAssertEqual(a, true) }
-func XCTAssertFalse(_ a: Bool) { XCTAssertEqual(a, false) }
-func XCTAssertNil<T>(_ a: T?) { count += 1; if a != nil { fatalError("Expected nil") } }
+func XCTAssertTrue(_ a: Bool, _ message: String = "") { XCTAssertEqual(a, true, message) }
+func XCTAssertFalse(_ a: Bool, _ message: String = "") { XCTAssertEqual(a, false, message) }
+func XCTAssertNil<T>(_ a: T?, _ message: String = "") { count += 1; if a != nil { fatalError("Expected nil \\(message)") } }
 '''
 with tempfile.TemporaryDirectory(prefix='looppix-check-') as folder:
  p=pathlib.Path(folder)/'main.swift'
