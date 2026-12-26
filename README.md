@@ -10,13 +10,13 @@ Looppix Meter 是一款中文桌面小工具，常驻 Windows 右下角托盘或
 |:---:|:---:|:---:|
 | <img src="Design/readme/codex.png" width="250" alt="Codex 额度页：剩余 72%，列出 5 小时和每周额度、重置机会和 Token 分布"> | <img src="Design/readme/antigravity.png" width="250" alt="Antigravity 额度页：最低剩余 46%，按模型分组列出 5 小时和每周额度"> | <img src="Design/readme/purity.png" width="250" alt="网络纯净度页：很干净，数值 100，出口在日本，住宅网络"> |
 
-<sub>截图来自 Windows 版，全部是模拟数据。</sub>
+<sub>截图来自 Windows 版，全部是模拟数据。网络纯净度图展示的是旧版规则。</sub>
 
 ## 能做什么
 
 - **看剩余额度**：绿、黄、红三色提醒，列出 5 小时、每周等额度和重置时间。
 - **看 Token 用在哪里**：按项目或任务统计本机 Codex 的 Token 分布。
-- **查网络纯净度**：点一下“检测”，得到五个等级和 0–100 的数值，越高越干净。结果仅供参考。
+- **查网络纯净度**：Windows 当前源码比较六个站点的出口，从 96 分起扣，分为 A+、A、B、C、D、F 六档。Mac 仍用 0–100 分和五档等级。分数越高越干净，结果仅供参考。
 - **按自己的习惯显示**：深浅色、四档字号、配色和背景透明度都能调。
 
 ## 支持情况
@@ -40,7 +40,7 @@ Windows 版推荐 Windows 11。Windows 10 和 ARM64 还没有实机测试。Mac 
 
 - 不读取密码和登录凭据，不上传对话。额度通过本机已登录的 Codex 和 Antigravity 命令行程序读取。
 - Token 统计只在本机处理。
-- 网络纯净度只在你点“检测”时联网：先向 ipify.org 查询出口地址，再发给 proxycheck.io 查询风险，结果不保存。
+- 网络纯净度只在你点“检测”时联网，结果不保存。Windows 同时访问 `api.anthropic.com`、`claude.ai`、`platform.claude.com`、`anthropic.auth0.com`、`challenges.cloudflare.com`、`chatgpt.com`，把最常出现的公网 IPv4 或 IPv6 发给 `proxycheck.io`。六站都没有有效出口时跳过查询。Windows 已停用 ipify.org，Mac 仍先向 ipify.org 查询出口，再发给 proxycheck.io。
 
 完整说明：[Windows](Windows/Docs/隐私说明.md) · [Mac](Docs/隐私说明.md)
 

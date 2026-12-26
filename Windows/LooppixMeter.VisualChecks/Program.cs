@@ -67,7 +67,10 @@ void Score(Window w,string tag){
  var current=purity.Result is not null&&!purity.ResultIsPrevious;var score=purity.Result is {} r?PurityEvaluator.Score(r):null;
  Expect(texts.Any(t=>t.Text=="纯净度")==(purity.Result is not null&&!current),"score row in the card only for a previous result");
  Expect(texts.Any(t=>t.Text=="数值未知")==(current&&score is null),"unknown score is written out");
- Expect(texts.Any(t=>t.Text=="网站风险分")==(purity.Result is not null&&((MeterWindow)w).PurityDetails)&&texts.Any(t=>t.Text?.Contains("/ 100")==true)==(purity.Result?.Risk is not null&&((MeterWindow)w).PurityDetails),"website score only in the details");
+ Expect(texts.Any(t=>t.Text=="WARP")==(purity.Result is not null&&((MeterWindow)w).PurityDetails)&&!texts.Any(t=>t.Text=="网站风险分"),"WARP only in details, no raw risk score");
+ if(current&&purity.State==PurityState.NeedsKey)
+    Expect(texts.Any(t=>t.Text=="无法判断")&&texts.Any(t=>t.Text=="去设置填写密钥")&&texts.Any(t=>t.Text=="德国")&&!texts.Any(t=>t.Text=="上次结果"),"lookup error shows fresh traces and key action");
+ if(current&&purity.Result!.ExitCount==0)Expect(texts.Any(t=>t.Text=="出口无响应")&&score==20,"no responses");
  if(!current||score is null){Expect(number is null&&spoken is null,"no large score");return;}
  if(number is null||spoken is null){Expect(false,"large score missing");return;}
  var grade=texts.First(t=>t.Text==PurityText.GradeTitle(purity.Result!.Grade));Rect Box(Visual v)=>new Rect(v.Bounds.Size).TransformToAABB(v.TransformToVisual(w)!.Value);var (a,b)=(Box(grade),Box(number));
@@ -75,7 +78,7 @@ void Score(Window w,string tag){
  Expect(((ISolidColorBrush)number.Foreground!).Color==((ISolidColorBrush)grade.Foreground!).Color,"score shares the grade colour");
  Expect(b.X>a.Right+4&&Math.Abs((a.Y+grade.TextLayout.Baseline)-(b.Y+number.TextLayout.Baseline))<=3,$"score sits on the grade line, {a.Y+grade.TextLayout.Baseline:F1} / {b.Y+number.TextLayout.Baseline:F1}");
  // The colour family follows the grade even when the user picked another colour for a sufficient quota.
- var hue=((ISolidColorBrush)number.Foreground!).Color.ToHsl().H;var (from,to)=purity.Result!.Grade switch{PurityGrade.VeryClean or PurityGrade.Clean=>(85,165),PurityGrade.Moderate=>(35,50),PurityGrade.Elevated=>(15,32),_=>(345,370)};
+ var hue=((ISolidColorBrush)number.Foreground!).Color.ToHsl().H;var (from,to)=purity.Result!.Grade switch{PurityGrade.APlus or PurityGrade.A=>(85,165),PurityGrade.B=>(35,50),PurityGrade.C or PurityGrade.D=>(15,32),_=>(345,370)};
  Expect((hue<180&&to>360?hue+360:hue) is var h&&h>=from&&h<=to,$"{purity.Result.Grade} hue {hue:F0}");
  var peer=Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(spoken);
  Expect(peer.GetName()==PurityText.ScoreSpoken(score)&&peer.GetChildren().Count==0&&peer.IsControlElement(),"score is read out as "+peer.GetName());
@@ -180,16 +183,16 @@ void Interactions(){
  // The first Tab after the shield must reach refresh, then the two tools.
  Find(w,"purity-open").Focus();var order=new List<string?>();for(int i=0;i<3;i++){w.KeyPress(Key.Tab,RawInputModifiers.None,PhysicalKey.Tab,null);Jobs();order.Add(FocusId(w));}
  Check(order.SequenceEqual(["refresh","tool-Codex","tool-Antigravity"]),"tab order "+string.Join(",",order));
- Press(w,"purity-open");Check(w.PurityOpen&&c.Purity.State==PurityState.Idle&&Texts(w).Any(t=>t.Contains("ipify.org")&&t.Contains("proxycheck.io")),"purity explains before first check");
- c.DemoCheck=()=>Task.FromResult<(PurityState,PurityResult?)>((PurityState.Ready,Demo.Purity(PurityGrade.HighRisk)));
+ Press(w,"purity-open");Check(w.PurityOpen&&c.Purity.State==PurityState.Idle&&Texts(w).Any(t=>t.Contains("六个站点")&&t.Contains("proxycheck.io")),"purity explains before first check");
+ c.DemoCheck=()=>Task.FromResult<(PurityState,PurityResult?)>((PurityState.Ready,Demo.Purity(PurityGrade.F)));
  Press(w,"purity-check");Scenes.Until(()=>!c.Purity.Busy);w.Refresh();Jobs();
- Check(Texts(w).Contains("高风险")&&!Texts(w).Any(t=>t.Contains("203.0."))&&!w.GetVisualDescendants().OfType<Button>().Any(b=>AutomationProperties.GetAutomationId(b)=="purity-eye"),"address and eye stay out of the summary");
- Check(Texts(w).Contains("查到这些标记：VPN、代理、机房、受感染、匿名")&&Texts(w).Contains("美国 · California · Los Angeles")&&Texts(w).Contains("网络类型")&&Texts(w).Contains("8")&&Texts(w).Contains("纯净度 · 越高越干净")&&!Texts(w).Any(t=>t.Contains("/ 100")||t=="纯净度"||t=="网站风险分"),"summary names every risk flag, place, type and score");
- Check(!Texts(w).Any(t=>t is "运营商" or "识别为 VPN" or "识别为代理" or "识别为 Tor" or "其他标记" or "网站风险分" or "检测时间"),"the rest waits in the details");
- Press(w,"purity-details");Check(w.PurityDetails&&FocusId(w)=="purity-details"&&Texts(w).Contains("收起详情")&&new[]{"运营商","识别为 VPN","识别为代理","识别为 Tor","其他标记","网站风险分","92 / 100","检测时间"}.All(x=>Texts(w).Contains(x)),"details open by keyboard and keep focus");
+ Check(Texts(w).Contains("F")&&!Texts(w).Any(t=>t.Contains("203.0."))&&!w.GetVisualDescendants().OfType<Button>().Any(b=>AutomationProperties.GetAutomationId(b)=="purity-eye"),"address and eye stay out of the summary");
+ Check(Texts(w).Contains("Tor -35、滥用记录 -24、VPN 或代理 -18、机房 -14")&&Texts(w).Contains("美国 · California · Los Angeles")&&Texts(w).Contains("网络类型")&&Texts(w).Contains("10")&&Texts(w).Contains("纯净度 · 越高越干净")&&!Texts(w).Any(t=>t.Contains("/ 100")||t=="纯净度"||t=="网站风险分"),"summary names every risk flag, place, type and score");
+ Check(!Texts(w).Any(t=>t is "运营商" or "识别为 VPN" or "识别为代理" or "识别为 Tor" or "滥用记录" or "WARP" or "检测时间"),"the rest waits in the details");
+ Press(w,"purity-details");Check(w.PurityDetails&&FocusId(w)=="purity-details"&&Texts(w).Contains("收起详情")&&new[]{"运营商","识别为 VPN","识别为代理","识别为 Tor","滥用记录","WARP","检测时间"}.All(x=>Texts(w).Contains(x)),"details open by keyboard and keep focus");
  Check(Texts(w).Contains("203.0.*.*")&&!Texts(w).Any(t=>t.Contains("203.0.113.90")),"address masked by default");
  Check(!Find(w,"purity-check").IsEnabled&&Texts(w).Any(t=>t.EndsWith("秒后可再次检测")),"wait shown on disabled button");
- Check(Texts(w).Contains("未知"),"missing Tor flag shown as unknown");
+ Check(Texts(w).Contains("未知"),"missing WARP flag shown as unknown");
  Press(w,"purity-eye");Check(Texts(w).Contains("203.0.113.90")&&FocusId(w)=="purity-eye","eye shows address");
  Press(w,"purity-details");Check(!w.PurityDetails&&!w.AddressVisible,"closing details masks the address");Press(w,"purity-details");Check(Texts(w).Contains("203.0.*.*"),"reopened details start masked");Press(w,"purity-eye");
  w.KeyPress(Key.Escape,RawInputModifiers.None,PhysicalKey.Escape,null);Jobs();Check(!w.PurityOpen&&w.IsVisible&&!w.AddressVisible,"escape returns from purity page");
@@ -200,7 +203,7 @@ void Interactions(){
  w.Show();Jobs();Check(w.CountdownActive,"showing resumes purity countdown during cooldown");
  // Rework #6: network address change and wake mark purity result as previous with updated copy, no auto-recheck
  c.DemoClock+=TimeSpan.FromSeconds(20);
- c.DemoCheck=()=>Task.FromResult<(PurityState,PurityResult?)>((PurityState.Ready,Demo.Purity(PurityGrade.VeryClean)));
+ c.DemoCheck=()=>Task.FromResult<(PurityState,PurityResult?)>((PurityState.Ready,Demo.Purity(PurityGrade.APlus)));
  Press(w,"purity-check");Scenes.Until(()=>!c.Purity.Busy);w.Refresh();Jobs();
  Check(!c.Purity.ResultIsPrevious,"fresh purity result is current");
  c.SimulateNetworkAddressChanged();w.Refresh();Jobs();
@@ -210,7 +213,7 @@ void Interactions(){
  c.SimulateWake();w.Refresh();Jobs();
  Check(c.Purity.ResultIsPrevious&&!c.Purity.Busy,"wake marks purity previous without auto-recheck");
  foreach(var b in w.GetVisualDescendants().OfType<Button>().Where(b=>b.Content is Avalonia.Controls.Shapes.Path))Check(!string.IsNullOrEmpty(AutomationProperties.GetName(b))&&ToolTip.GetTip(b) is not null,"icon button named");
- Check(Texts(w).Contains("上次结果")&&Texts(w).Contains("参考等级")&&Texts(w).Contains("纯净度")&&Texts(w).Contains("100"),"previous result keeps its label in the summary");
+ Check(Texts(w).Contains("上次结果")&&Texts(w).Contains("参考等级")&&Texts(w).Contains("纯净度")&&Texts(w).Contains("96"),"previous result keeps its label in the summary");
  Press(w,"purity-back");Check(!w.PurityOpen,"back button returns");
  IEnumerable<string?> Names(Window x)=>x.GetVisualDescendants().OfType<Button>().Select(b=>AutomationProperties.GetName(b));
  Check(!Names(w).Contains("退出")&&Names(w).Any(n=>n=="关于")&&Names(w).Any(n=>n?.EndsWith("设置")==true),"exit left the panel, settings and about stay");
@@ -344,9 +347,16 @@ void Interactions(){
  app.PrepareVisualCheck(signedOut);app.Controller.Prefs.SelectedTool="antigravity";w=new MeterWindow(app);w.Refresh();w.Show();Jobs();Check(Texts(w).Contains("请先登录 Antigravity"),"signed-out antigravity page");w.Close();
  SettingsPage();
  Updates();
- // Demo data covers all five grades, and a blue quota colour never turns a clean result blue.
+ app.PrepareVisualCheck();
+ var ipv6=(MeterWindow)Scenes.All(app).First(x=>x.Name=="purity-ipv6").Open();ipv6.Show();Jobs();
+ Check(Texts(ipv6).Contains("2001:db8:*")&&!Texts(ipv6).Contains(app.Controller.Purity.Result!.Ip!),"IPv6 masked");
+ Press(ipv6,"purity-eye");Check(Texts(ipv6).Contains(app.Controller.Purity.Result!.Ip!)&&!Layout.Problems(ipv6).Any(),"full IPv6 visible without clipping");
+ app.Controller.DemoCheck=()=>Task.FromResult<(PurityState,PurityResult?)>((PurityState.Ready,Demo.Purity(PurityGrade.B)));
+ Press(ipv6,"purity-check");Scenes.Until(()=>!app.Controller.Purity.Busy);ipv6.Refresh();Jobs();
+ Check(!ipv6.AddressVisible&&Texts(ipv6).Contains("203.0.*.*"),"new check hides next address");ipv6.Close();
+ // Demo data covers all six grades, and a blue quota colour never turns a clean result blue.
  app.PrepareVisualCheck();app.Controller.Prefs.Accent="#3478F6";
- foreach(var (scene,grade) in new[]{("purity-very-clean",PurityGrade.VeryClean),("purity-clean",PurityGrade.Clean),("purity-moderate",PurityGrade.Moderate),("purity-elevated",PurityGrade.Elevated),("purity-high",PurityGrade.HighRisk)}){
+ foreach(var (scene,grade) in new[]{("purity-very-clean",PurityGrade.APlus),("purity-clean",PurityGrade.A),("purity-moderate",PurityGrade.B),("purity-elevated",PurityGrade.C),("purity-d",PurityGrade.D),("purity-high",PurityGrade.F)}){
   var g=Scenes.All(app).First(x=>x.Name==scene).Open();app.Controller.Prefs.Accent="#3478F6";((MeterWindow)g).Refresh();g.Show();Jobs();Check(app.Controller.Purity.Result?.Grade==grade&&Texts(g).Contains(PurityText.GradeTitle(grade)),"demo grade "+grade);Score(g,"accent-"+scene);g.Close();
  }
  app.PrepareVisualCheck();service=app.Controller.Service;sample=service.Snapshot;
@@ -527,28 +537,28 @@ static class Scenes {
   ("single-tool",()=>{app.Controller.SetAntigravityEnabled(false);var w=Panel(app);app.Controller.SetAntigravityEnabled(true);app.Controller.SetAntigravityEnabled(false);w.Closed+=(_,_)=>app.Controller.SetAntigravityEnabled(true);return w;}),
   ("purity-idle",()=>{Fresh(app);return Panel(app,true);}),
   ("purity-checking",()=>{Fresh(app);var never=new TaskCompletionSource<(PurityState,PurityResult?)>();app.Controller.DemoCheck=()=>never.Task;_=app.Controller.CheckPurityAsync();return Panel(app,true);}),
-  ("purity-very-clean",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.VeryClean));return Panel(app,true);}),
-  ("purity-clean",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.Clean));return Panel(app,true);}),
+  ("purity-very-clean",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.APlus));return Panel(app,true);}),
+  ("purity-clean",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.A));return Panel(app,true);}),
   ("purity-clean-details",()=>Details(Panel(app,true))),
-  ("purity-moderate",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.Moderate));return Panel(app,true);}),
-  ("purity-elevated",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.Elevated));return Panel(app,true);}),
-  ("purity-elevated-flags",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.Moderate) with{Risk=63});return Panel(app,true);}),
-  ("purity-high",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.HighRisk));return Panel(app,true);}),
-  ("purity-high-details",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.HighRisk));return Details(Panel(app,true));}),
+  ("purity-moderate",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.B));return Panel(app,true);}),
+  ("purity-elevated",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.C));return Panel(app,true);}),
+  ("purity-d",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.D));return Panel(app,true);}),
+  ("purity-high",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.F));return Panel(app,true);}),
+  ("purity-high-details",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.F));return Details(Panel(app,true));}),
   ("purity-unknown",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.Unknown));return Panel(app,true);}),
-  ("purity-previous",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.Clean));Check(app,PurityState.Failed,null);return Panel(app,true);}),
-  ("purity-no-score",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.HighRisk) with{Risk=null});return Panel(app,true);}),
-  ("purity-decimal",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.Moderate) with{Risk=42.5});return Panel(app,true);}),
-  ("purity-score-max",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.HighRisk) with{Risk=100});return Panel(app,true);}),
-  ("purity-capped",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.HighRisk) with{Risk=0});return Panel(app,true);}),
-  ("purity-previous-elevated",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.Elevated));Check(app,PurityState.Failed,null);return Panel(app,true);}),
-  ("purity-previous-risk",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.HighRisk));Check(app,PurityState.Failed,null);return Panel(app,true);}),
-  ("purity-needs-key",()=>{Fresh(app);Check(app,PurityState.NeedsKey,null);return Panel(app,true);}),
-  ("purity-quota",()=>{Check(app,PurityState.QuotaExhausted,null);return Panel(app,true);}),
-  ("purity-rate-limited",()=>{Check(app,PurityState.RateLimited,null);return Panel(app,true);}),
-  ("purity-denied",()=>{Check(app,PurityState.Denied,null);return Panel(app,true);}),
-  ("purity-invalid-key",()=>{Check(app,PurityState.InvalidKey,null);return Panel(app,true);}),
-  ("purity-offline",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.Clean));app.Controller.Purity.Network(false);return Panel(app,true);}),
+  ("purity-previous",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.A));Check(app,PurityState.Failed,null);return Panel(app,true);}),
+  ("purity-no-score",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.F) with{Tor=null});return Panel(app,true);}),
+  ("purity-ipv6",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.B) with{Ip="2001:db8:abcd:1234:1234:1234:1234:1234"});return Details(Panel(app,true));}),
+  ("purity-no-response",()=>{Check(app,PurityState.Ready,new PurityResult(null,DateTimeOffset.Now,ExitCount:0));return Panel(app,true);}),
+  ("purity-two-exits",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.APlus) with{ExitCount=2});return Panel(app,true);}),
+  ("purity-previous-elevated",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.C));Check(app,PurityState.Failed,null);return Panel(app,true);}),
+  ("purity-previous-risk",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.F));Check(app,PurityState.Failed,null);return Panel(app,true);}),
+  ("purity-needs-key",()=>{Fresh(app);Check(app,PurityState.NeedsKey,Demo.Purity(PurityGrade.Unknown));return Panel(app,true);}),
+  ("purity-quota",()=>{Check(app,PurityState.QuotaExhausted,Demo.Purity(PurityGrade.Unknown));return Panel(app,true);}),
+  ("purity-rate-limited",()=>{Check(app,PurityState.RateLimited,Demo.Purity(PurityGrade.Unknown));return Panel(app,true);}),
+  ("purity-denied",()=>{Check(app,PurityState.Denied,Demo.Purity(PurityGrade.Unknown));return Panel(app,true);}),
+  ("purity-invalid-key",()=>{Check(app,PurityState.InvalidKey,Demo.Purity(PurityGrade.Unknown));return Panel(app,true);}),
+  ("purity-offline",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.A));app.Controller.Purity.Network(false);return Panel(app,true);}),
   ("purity-reconnected",()=>{app.Controller.Purity.Network(true);return Panel(app,true);}),
   ("settings-tools",()=>new SettingsWindow(app)),
   ("settings-full",()=>new SettingsWindow(app)),

@@ -32,9 +32,9 @@ sealed partial class MeterWindow {
         var purity=M.Purity;var state=purity.State;var result=purity.Result;var previous=purity.ResultIsPrevious;var current=result is not null&&!previous;
         var secondary=Ui.Secondary(app.Dark);var body=new StackPanel{Spacing=10,Margin=new Thickness(22,2,22,14)};
         // A Ready state restored after a network change or wake still describes the old route, so it needs its own headline.
-        var title=state==PurityState.Ready&&previous?"需要重新检测":PurityText.Title(state,result?.Grade);
-        var detail=state==PurityState.Ready&&previous?"网络有变化，下面是上次结果，可能已不准确。":current?PurityText.ResultDetail(result!):PurityText.Detail(state,result?.Grade);
-        var found=current&&PurityText.FoundFlags(result!) is not null;
+        var title=state==PurityState.Ready&&previous?"需要重新检测":purity.StatusTitle;
+        var detail=state==PurityState.Ready&&previous?"网络有变化，下面是上次结果，可能已不准确。":purity.StatusDetail;
+        var found=current&&result!.Deductions.Count>0;
         var color=current?GradeColor(result!.Grade):Ui.Ink(app.Dark);
         var headline=Ui.Text(app,title,24,true,color);AutomationProperties.SetLiveSetting(headline,AutomationLiveSetting.Polite);
         var hero=new StackPanel{Spacing=current?8:4};
@@ -43,26 +43,26 @@ sealed partial class MeterWindow {
 
         var actions=new StackPanel{Spacing=8};
         if(state is PurityState.NeedsKey or PurityState.InvalidKey or PurityState.QuotaExhausted or PurityState.KeyUnreadable){var key=Ui.ActionButton(app,"去设置填写密钥","purity-settings",()=>app.ShowSettings(focusKey:true),primary:true);actions.Children.Add(key);}
-        var check=Ui.ActionButton(app,"检测","purity-check",()=>_ =M.CheckPurityAsync(),primary:actions.Children.Count==0);actions.Children.Add(check);body.Children.Add(actions);
+        var check=Ui.ActionButton(app,"检测","purity-check",()=>{showAddress=false;_ =M.CheckPurityAsync();},primary:actions.Children.Count==0);actions.Children.Add(check);body.Children.Add(actions);
         purityCheckButton=check;
         UpdateCheckButton(check);
 
         if(result is not null){
             if(previous){var heading=Ui.Row(Ui.Text(app,"上次结果",11,true),Ui.Text(app,When(result.CheckedAt),10.5,color:secondary));body.Children.Add(heading);}
             var rows=new StackPanel{Spacing=7};
-            if(previous){rows.Children.Add(Fact("参考等级",PurityText.GradeTitle(result.Grade)));if(PurityText.FoundFlags(result) is {} marks)rows.Children.Add(Fact("查到标记",marks));}
+            if(previous){rows.Children.Add(Fact("参考等级",PurityText.GradeTitle(result.Grade)));if(result.Deductions.Count>0)rows.Children.Add(Fact("扣分项",PurityText.ResultDetail(result)));}
             rows.Children.Add(Fact("出口地区",PurityText.Place(result)));
-            rows.Children.Add(Fact("网络类型",PurityText.NetworkType(result.NetworkType)));
+            rows.Children.Add(Fact("网络类型",result.LineType));
             if(previous)rows.Children.Add(Fact("纯净度",PurityEvaluator.Score(result)?.ToString()??"未知"));
             var toggle=Ui.Disclosure(app,"purity-details",TogglePurityDetails);var toggleText=purityDetails?"收起详情":"查看详情";Ui.SetDisclosure(app,toggle,toggleText,toggleText,purityDetails);toggle.Margin=new Thickness(0,4,0,purityDetails?4:0);rows.Children.Add(toggle);
             if(purityDetails){
-            rows.Children.Add(AddressRow(result));
+            if(result.Ip is not null)rows.Children.Add(AddressRow(result));
             rows.Children.Add(Fact("运营商",result.Provider??"未知"));
             rows.Children.Add(Fact("识别为 VPN",PurityText.Flag(result.Vpn)));
             rows.Children.Add(Fact("识别为代理",PurityText.Flag(result.Proxy)));
             rows.Children.Add(Fact("识别为 Tor",PurityText.Flag(result.Tor)));
-            if(PurityText.OtherFlags(result) is {} other)rows.Children.Add(Fact("其他标记",other));
-            rows.Children.Add(Fact("网站风险分",PurityText.Risk(result.Risk)));
+            rows.Children.Add(Fact("滥用记录",PurityText.Flag(result.Compromised)));
+            rows.Children.Add(Fact("WARP",PurityText.Flag(result.Warp)));
             rows.Children.Add(Fact("检测时间",When(result.CheckedAt)));
             }
             body.Children.Add(Ui.Card(app,rows));
@@ -88,11 +88,11 @@ sealed partial class MeterWindow {
 
     string GradeColor(PurityGrade grade)=>Palette.Readable(grade switch {
         // Always greens, whatever colour the user picked for a sufficient quota.
-        PurityGrade.VeryClean=>"#199A61",
-        PurityGrade.Clean=>"#5FA02E",
-        PurityGrade.Moderate=>Palette.Status(M.Prefs,MeterState.Yellow,app.Dark),
-        PurityGrade.Elevated=>"#FF6410",
-        PurityGrade.HighRisk=>Palette.Status(M.Prefs,MeterState.Red,app.Dark),
+        PurityGrade.APlus=>"#199A61",
+        PurityGrade.A=>"#5FA02E",
+        PurityGrade.B=>Palette.Status(M.Prefs,MeterState.Yellow,app.Dark),
+        PurityGrade.C or PurityGrade.D=>"#FF6410",
+        PurityGrade.F=>Palette.Status(M.Prefs,MeterState.Red,app.Dark),
         _=>Ui.Secondary(app.Dark)
     },app.Dark,Ui.Surface(app.Dark));
     static string When(DateTimeOffset time)=>time.ToLocalTime().ToString("M月d日 HH:mm");
@@ -104,7 +104,7 @@ sealed partial class MeterWindow {
     }
     Control AddressRow(PurityResult result){
         var name=Ui.Text(app,"出口地址",11,color:Ui.Secondary(app.Dark));
-        var text=Ui.Text(app,showAddress?result.Ip:result.MaskedIp,11,true);
+        var text=Ui.Wrapped(app,showAddress?result.Ip!:result.MaskedIp,11,Ui.Ink(app.Dark));text.MaxWidth=165;text.FontWeight=FontWeight.SemiBold;
         var eye=Ui.IconButton(app,showAddress?Icons.EyeOff:Icons.Eye,"purity-eye",showAddress?"隐藏完整地址":"显示完整地址",ToggleAddress);eye.Height=20;eye.VerticalAlignment=VerticalAlignment.Center;eye.Width=26;eye.Padding=new Thickness(0);eye.Margin=new Thickness(0,-2,-5,-2);
         var right=new StackPanel{Orientation=Orientation.Horizontal,Spacing=4,HorizontalAlignment=HorizontalAlignment.Right,Children={text,eye}};
         return Pair(name,right);

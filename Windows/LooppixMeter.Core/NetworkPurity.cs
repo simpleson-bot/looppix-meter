@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Http;
@@ -5,33 +6,44 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 namespace LooppixMeter.Core;
 
 public enum PurityState { Idle, Checking, Ready, Offline, QuotaExhausted, RateLimited, NeedsKey, InvalidKey, KeyUnreadable, Denied, Failed }
-public enum PurityGrade { VeryClean, Clean, Moderate, Elevated, HighRisk, Unknown }
+public enum PurityGrade { APlus, A, B, C, D, F, Unknown }
 public enum PurityKeyState { Missing, Ready, Unreadable }
 
+public sealed record PurityDeduction(string Reason,int Points);
+public sealed record PuritySite(string Name,long? LatencyMs,string? CountryCode,string Status) {
+    public string Country=>PurityText.ChineseCountry(CountryCode);
+}
+
 public sealed record PurityResult(
-    string Ip,
-    string? Country,
-    string? Region,
-    string? City,
-    string? Provider,
-    string? NetworkType,
-    bool? Proxy,
-    bool? Vpn,
-    bool? Tor,
-    bool? Hosting,
-    bool? Compromised,
-    bool? Scraper,
-    bool? Anonymous,
-    double? Risk,
-    double? Confidence,
+    [property:JsonIgnore] string? Ip,
     DateTimeOffset CheckedAt,
-    string? CountryCode=null) {
-    public string MaskedIp=>IpAddressValidator.MaskIPv4(Ip);
-    public PurityGrade Grade=>PurityEvaluator.Grade(this);
+    string? CountryCode=null,
+    string? Region=null,
+    string? City=null,
+    string? Provider=null,
+    string? NetworkType=null,
+    bool? Proxy=null,
+    bool? Vpn=null,
+    bool? Tor=null,
+    bool? Hosting=null,
+    bool? Compromised=null,
+    bool? Warp=null,
+    int ExitCount=1) {
+    public IReadOnlyList<PuritySite> Sites {get;init;}=[];
+    public string MaskedIp=>IpAddressValidator.Mask(Ip);
+    public override string ToString()=>$"PurityResult ({MaskedIp}, {Grade})";
+    public string Country=>PurityText.ChineseCountry(CountryCode);
+    public bool? Supported=>PurityEvaluator.Supported(CountryCode);
+    public bool? VpnOrProxy=>Vpn|Proxy;
+    public string LineType=>PurityText.LineType(this);
+    public IReadOnlyList<PurityDeduction> Deductions=>PurityEvaluator.Deductions(this);
+    public int? Score=>PurityEvaluator.Score(this);
+    public PurityGrade Grade=>PurityEvaluator.Grade(Score);
 }
 
 public static class PurityText {
@@ -48,10 +60,10 @@ public static class PurityText {
         PurityState.Denied=>"请求被拒绝",
         _=>"检测失败"
     };
-    public static string Detail(PurityState state,PurityGrade? grade=null)=>state switch {
-        PurityState.Idle=>"点“检测”后，会把当前出口地址发给 ipify.org 和 proxycheck.io 查询。结果不保存，退出软件就清除。",
+    public static string Detail(PurityState state)=>state switch {
+        PurityState.Idle=>"点“检测”后，会访问 Claude、登录和人机验证服务、ChatGPT 共六个站点，再把主出口地址发给 proxycheck.io。结果不保存。",
         PurityState.Checking=>"正在查询出口地址和风险标记，最多等 20 秒。",
-        PurityState.Ready=>GradeDetail(grade??PurityGrade.Unknown),
+        PurityState.Ready=>"检测结果仅供参考。",
         PurityState.Offline=>"连上网络后，再点一次“检测”。",
         PurityState.QuotaExhausted=>"该网站的免费次数用完了。请明天再试，或在设置里填入自己的密钥。",
         PurityState.RateLimited=>"该网站提示请求太快。请稍等一会儿再检测。",
@@ -62,75 +74,55 @@ public static class PurityText {
         _=>"没能完成查询。请检查网络，稍后再试。"
     };
     public static string GradeTitle(PurityGrade grade)=>grade switch {
-        PurityGrade.VeryClean=>"很干净",
-        PurityGrade.Clean=>"较干净",
-        PurityGrade.Moderate=>"一般",
-        PurityGrade.Elevated=>"风险偏高",
-        PurityGrade.HighRisk=>"高风险",
-        _=>"无法判断"
+        PurityGrade.APlus=>"A+",
+        PurityGrade.Unknown=>"无法判断",
+        _=>grade.ToString()
     };
-    public static string GradeDetail(PurityGrade grade)=>grade switch {
-        PurityGrade.VeryClean=>"没有查到风险标记，网站风险分很低。",
-        PurityGrade.Clean=>"没有查到风险标记，网站风险分略高。",
-        PurityGrade.Moderate=>"查到 VPN、机房等标记，或网站风险分偏高。",
-        PurityGrade.Elevated=>"网站风险分较高。",
-        PurityGrade.HighRisk=>"查到代理、Tor、受感染标记，或网站风险分很高。",
-        _=>"缺少部分信息，给不出可靠等级。"
-    };
-    // Unmapped or missing types stay unknown; never guess from the provider name.
-    public static string NetworkType(string? raw)=>raw?.Trim().ToLowerInvariant() switch {
-        "residential"=>"住宅",
-        "business"=>"商业",
-        "wireless" or "mobile" or "cellular"=>"移动",
-        "hosting" or "data center" or "datacenter"=>"机房",
-        _=>"未知"
+    // proxycheck v3, Network Types: https://proxycheck.io/api/
+    public static string LineType(PurityResult r)=>r.ExitCount>1?"多个出口轮换":r.NetworkType?.Trim().ToLowerInvariant() switch {
+        "residential" or "wireless"=>"住宅宽带",
+        "business" when r.Hosting==false=>"商业宽带",
+        _ when r.Hosting==true=>"机房托管线路",
+        "hosting"=>"机房托管线路",
+        null or ""=>"没查到",
+        "business" when r.Hosting is null=>"没查到",
+        _=>"普通海外线路"
     };
     public static string Flag(bool? value)=>value switch {true=>"是",false=>"否",_=>"未知"};
-    public static string Risk(double? value)=>value is {} n?n.ToString("0.#",CultureInfo.InvariantCulture)+" / 100":"未知";
-    public static string ScoreSpoken(int? score)=>score is {} n?$"纯净度 {n}，满分 100，越高越干净":"数值未知";
-    public static string Place(PurityResult r) {
-        var parts=new[]{r.Country,r.Region,r.City}.Where(x=>x is not null).Distinct().ToArray();
-        if(r.Country is not null)parts[0]=ChineseCountry(r.CountryCode,r.Country);
-        return parts.Length==0?"未知":string.Join(" · ",parts);
-    }
-    // Windows already knows country names in Chinese; provinces and cities have no such list and keep the original text.
-    public static string ChineseCountry(string? code,string name) {
+    public static string ScoreSpoken(int? score)=>score is {} n?$"纯净度 {n}，越高越干净":"数值未知";
+    public static string Place(PurityResult r)=>string.Join(" · ",new[]{r.Country,r.Region,r.City}.OfType<string>().Distinct());
+    public static string ChineseCountry(string? code) {
+        if(code is null)return "未知";
         try {
-            var iso=code is {Length:2}&&code.All(char.IsAsciiLetter)?code.ToUpperInvariant():CountryCodes.Value.GetValueOrDefault(name);
-            // Asking for the region alone would answer in its own language, such as "Deutschland".
-            var shown=iso is null or "ZZ"?null:new RegionInfo("zh-Hans-"+iso).DisplayName;
-            return shown?.Any(c=>c is >='\u4e00' and <='\u9fff')==true?shown:name;
-        }catch(ArgumentException){return name;}
+            var name=new RegionInfo("zh-Hans-"+code).NativeName;
+            return name.Any(c=>c is >='\u4e00' and <='\u9fff')?name:code;
+        }catch(ArgumentException){return "未知";}
     }
-    static readonly Lazy<Dictionary<string,string>> CountryCodes=new(()=>{
-        var all=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
-        foreach(var culture in CultureInfo.GetCultures(CultureTypes.SpecificCultures))try{var region=new RegionInfo(culture.Name);all.TryAdd(region.EnglishName,region.TwoLetterISORegionName);}catch(ArgumentException){}
-        return all;
-    });
-    // Every flag that was found, for the part of the page that is always visible.
-    public static string? FoundFlags(PurityResult r) {
-        var names=new[]{(r.Vpn,"VPN"),(r.Proxy,"代理"),(r.Tor,"Tor")}.Where(x=>x.Item1==true).Select(x=>x.Item2).Append(OtherFlags(r)).OfType<string>().ToArray();
-        return names.Length==0?null:string.Join("、",names);
-    }
-    // Gives the actual reason: the flags that were found, the website's score, or both when the flags alone would grade higher.
-    public static string ResultDetail(PurityResult r) {
-        var level=r.Grade switch {PurityGrade.Moderate=>"偏高",PurityGrade.Elevated=>"较高",PurityGrade.HighRisk=>"很高",_=>null};
-        if(FoundFlags(r) is {} found) {
-            var scoreToo=!PurityEvaluator.HasHighRiskFlag(r)&&r.Grade is (PurityGrade.Elevated or PurityGrade.HighRisk);
-            return "查到这些标记："+found+(scoreToo?"；网站风险分也"+level:"");
-        }
-        if(level is null)return GradeDetail(r.Grade);
-        return "网站风险分"+level+"，"+(PurityEvaluator.AllFlagsKnown(r)?"但没有查到风险标记。":"部分标记没有结果。");
-    }
-    // Flags that can lower the grade but have no row of their own.
-    public static string? OtherFlags(PurityResult r) {
-        var names=new[]{(r.Hosting,"机房"),(r.Compromised,"受感染"),(r.Scraper,"爬虫"),(r.Anonymous,"匿名")}.Where(x=>x.Item1==true).Select(x=>x.Item2).ToArray();
-        return names.Length==0?null:string.Join("、",names);
-    }
+    public static string ResultDetail(PurityResult r)=>r.ExitCount==0?"出口无响应":
+        r.Score is null?"缺少部分风险标记，无法判断。":
+        r.Deductions.Count==0?"未发现扣分项。":string.Join("、",r.Deductions.Select(d=>$"{d.Reason} -{d.Points}"));
 }
 
 public static class IpAddressValidator {
     static readonly Regex DottedQuad=new(@"^(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d{0,2})$",RegexOptions.Compiled);
+    public static bool TryParsePublic(string? raw,out string normalized) {
+        normalized="";
+        var ip=raw?.Trim();
+        if(ip is null||!ip.Contains(':'))return TryParsePublicIPv4(ip,out normalized);
+        if(ip.Any(c=>c is not (':' or '.')&&!char.IsAsciiHexDigit(c))||!IPAddress.TryParse(ip,out var address)||address.AddressFamily!=AddressFamily.InterNetworkV6)return false;
+        // Global unicast only. Exclude IETF special assignments, documentation, 6bone and 6to4.
+        var b=address.GetAddressBytes();
+        if((b[0]&0xe0)!=0x20||b is [0x20,0x01,0 or 1,..] or [0x20,0x01,0x0d,0xb8,..] or [0x20,0x02,..] or [0x3f,0xfe,..] or [0x3f,0xff,<0x10,..])return false;
+        normalized=address.ToString();
+        return true;
+    }
+    public static string Mask(string? ip) {
+        if(ip is null)return "未知";
+        if(!ip.Contains(':'))return MaskIPv4(ip);
+        if(!IPAddress.TryParse(ip,out var address))return "*:*:*";
+        var b=address.GetAddressBytes();
+        return $"{b[0]*256+b[1]:x}:{b[2]*256+b[3]:x}:*";
+    }
     public static bool TryParsePublicIPv4(string? raw,out string normalized) {
         normalized="";
         if(string.IsNullOrWhiteSpace(raw))return false;
@@ -172,29 +164,43 @@ public static class IpAddressValidator {
 }
 
 public static class PurityEvaluator {
-    public static bool HasHighRiskFlag(PurityResult r)=>r.Proxy==true||r.Tor==true||r.Compromised==true;
-    public static bool AllFlagsKnown(PurityResult r)=>r is {Proxy:not null,Vpn:not null,Tor:not null,Hosting:not null,Compromised:not null,Scraper:not null,Anonymous:not null};
-    static bool HasMediumFlag(PurityResult r)=>r.Vpn==true||r.Hosting==true||r.Scraper==true||r.Anonymous==true;
-    // The whole-number score is the only thing that decides the grade, so the two can never disagree.
-    // Clean grades also need every flag to be known; without a score only a flag that was found can give a grade.
-    public static PurityGrade Grade(PurityResult r)=>Number(r) switch {
-        null=>HasHighRiskFlag(r)?PurityGrade.HighRisk:HasMediumFlag(r)?PurityGrade.Moderate:PurityGrade.Unknown,
-        <25=>PurityGrade.HighRisk,
-        <50=>PurityGrade.Elevated,
-        <75=>PurityGrade.Moderate,
-        _ when !AllFlagsKnown(r)=>PurityGrade.Unknown,
-        <90=>PurityGrade.Clean,
-        _=>PurityGrade.VeryClean
+    public static bool? Supported(string? code)=>code?.ToUpperInvariant() switch {
+        null=>null,
+        "CN" or "HK" or "MO" or "RU" or "BY" or "KP" or "IR" or "SY" or "CU" or "VE" or "AF" or "CF" or "SD" or "SS"=>false,
+        _=>true
     };
-    // The displayed number, higher is cleaner. No risk score or no reliable grade means no number; never fall back to 0 or 100.
-    public static int? Score(PurityResult r)=>Grade(r)==PurityGrade.Unknown?null:Number(r);
-    // 100 minus the website's risk score, rounded, then capped by what was found: proxy, Tor or compromised allow
-    // at most 24; VPN, hosting, scraper or anonymous at most 74.
-    static int? Number(PurityResult r)=>r.Risk is not {} risk?null:
-        Math.Clamp((int)Math.Round(100-risk,MidpointRounding.AwayFromZero),0,HasHighRiskFlag(r)?24:HasMediumFlag(r)?74:100);
+    public static PurityGrade Grade(int? score)=>score switch {
+        null=>PurityGrade.Unknown,
+        >=90=>PurityGrade.APlus,
+        >=80=>PurityGrade.A,
+        >=68=>PurityGrade.B,
+        >=52=>PurityGrade.C,
+        >=35=>PurityGrade.D,
+        _=>PurityGrade.F
+    };
+    static bool CanScore(PurityResult r)=>r is {ExitCount:>0,Proxy:not null,Vpn:not null,Tor:not null,Hosting:not null,Compromised:not null};
+    public static int Limit(int score)=>Math.Clamp(score,10,99);
+    public static int? Score(PurityResult r)=>r.ExitCount==0?20:CanScore(r)?Limit(96-r.Deductions.Sum(d=>d.Points)):null;
+    public static IReadOnlyList<PurityDeduction> Deductions(PurityResult r) {
+        if(!CanScore(r))return [];
+        var list=new List<PurityDeduction>();
+        if(r.Supported==false)list.Add(new("地区不支持",50));
+        if(r.Tor==true)list.Add(new("Tor",35));
+        if(r.ExitCount>=3)list.Add(new("三个及以上出口",30));
+        if(r.Compromised==true)list.Add(new("滥用记录",24));
+        if(r.ExitCount==2)list.Add(new("两个出口",22));
+        if(r.VpnOrProxy==true)list.Add(new("VPN 或代理",18));
+        if(r.Hosting==true)list.Add(new("机房",14));
+        if(r.Warp==true)list.Add(new("WARP 开启",8));
+        return list;
+    }
 }
 
 public static class PurityParser {
+    internal static string? CountryCode(string? value) {
+        var code=value?.Trim().ToUpperInvariant();
+        return code is {Length:2} and not ("XX" or "ZZ")&&code.All(char.IsAsciiLetter)?code:null;
+    }
     public static (PurityState State,PurityResult? Result) ParseProxyCheck(string requestedIp,HttpStatusCode statusCode,string body,DateTimeOffset checkedAt,bool hasKey=false) {
         JsonDocument doc;
         try{doc=JsonDocument.Parse(body);}
@@ -213,6 +219,11 @@ public static class PurityParser {
             if(statusCode!=HttpStatusCode.OK||(status!="ok"&&status!="warning"))
                 return (PurityState.Failed,null);
             var entry=root.Get(requestedIp);
+            if(entry.ValueKind==JsonValueKind.Undefined&&requestedIp.Contains(':')&&IPAddress.TryParse(requestedIp,out var requested)) {
+                // The response may expand zero groups or change hex casing.
+                foreach(var item in root.EnumerateObject())
+                    if(IpAddressValidator.TryParsePublic(item.Name,out var canonical)&&canonical==requested.ToString()){entry=item.Value;break;}
+            }
             if(entry.ValueKind!=JsonValueKind.Object)return (PurityState.Failed,null);
             var network=entry.Get("network");
             var location=entry.Get("location");
@@ -220,7 +231,7 @@ public static class PurityParser {
             var provider=NonEmpty(network.Get("provider").Str())??NonEmpty(network.Get("organisation").Str());
             var result=new PurityResult(
                 Ip:requestedIp,
-                Country:NonEmpty(location.Get("country_name").Str()),
+                CountryCode:CountryCode(location.Get("country_code").Str()),
                 Region:NonEmpty(location.Get("region_name").Str()),
                 City:NonEmpty(location.Get("city_name").Str()),
                 Provider:provider,
@@ -230,12 +241,7 @@ public static class PurityParser {
                 Tor:StrictBool(detections.Get("tor")),
                 Hosting:StrictBool(detections.Get("hosting")),
                 Compromised:StrictBool(detections.Get("compromised")),
-                Scraper:StrictBool(detections.Get("scraper")),
-                Anonymous:StrictBool(detections.Get("anonymous")),
-                Risk:BoundedScore(detections.Get("risk")),
-                Confidence:BoundedScore(detections.Get("confidence")),
-                CheckedAt:checkedAt,
-                CountryCode:NonEmpty(location.Get("country_code").Str()));
+                CheckedAt:checkedAt);
             return (PurityState.Ready,result);
         }
     }
@@ -254,7 +260,6 @@ public static class PurityParser {
     }
     static string? NonEmpty(string? s)=>string.IsNullOrWhiteSpace(s)?null:s.Trim();
     static bool? StrictBool(JsonElement e)=>e.ValueKind switch {JsonValueKind.True=>true,JsonValueKind.False=>false,_=>null};
-    static double? BoundedScore(JsonElement e)=>e.Num() is {} n&&n>=0&&n<=100?n:null;
 }
 
 public interface IPurityKeyStore {
@@ -342,18 +347,25 @@ public sealed class MemoryPurityKeyStore:IPurityKeyStore {
 public sealed class PurityClient:IDisposable {
     public static readonly string UserAgent="LooppixMeter/"+MeterVersion.Name;
     public const int MaxResponseBytes=64*1024;
-    const string IpifyUrl="https://api.ipify.org?format=json";
+    public static readonly IReadOnlyList<(string Host,string Name)> Targets=Array.AsReadOnly(new[]{
+        ("api.anthropic.com","Claude 接口"),("claude.ai","Claude 网页"),("platform.claude.com","Claude 控制台"),
+        ("anthropic.auth0.com","Claude 登录"),("challenges.cloudflare.com","人机验证"),("chatgpt.com","ChatGPT")
+    });
+    readonly record struct Trace(string Name,string? Ip=null,long? LatencyMs=null,string? CountryCode=null,bool? Warp=null) {
+        public PuritySite Site(string? mainIp)=>new(Name,LatencyMs,CountryCode,Ip is null?"无响应":
+            PurityEvaluator.Supported(CountryCode)==false?"不支持地区":Ip==mainIp?"一致":"出口不同");
+        public override string ToString()=>Name;
+    }
     readonly HttpClient http;
-    readonly bool ownsClient;
 
     public PurityClient(HttpMessageHandler? handler=null) {
         var effectiveHandler=handler??CreateDefaultHandler();
         http=new HttpClient(effectiveHandler,disposeHandler:handler is null){Timeout=Timeout.InfiniteTimeSpan};
-        ownsClient=true;
     }
 
     public static HttpMessageHandler CreateDefaultHandler()=>new SocketsHttpHandler {
         AllowAutoRedirect=false,
+        UseCookies=false,
         // Never reuse a connection: after a VPN switch an old one would still leave through the previous route.
         PooledConnectionLifetime=TimeSpan.Zero,
         UseProxy=true,
@@ -364,28 +376,61 @@ public sealed class PurityClient:IDisposable {
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(timeout??TimeSpan.FromSeconds(20));
         var token=deadline.Token;
+        cancellation.ThrowIfCancellationRequested();
+        // WhenAll preserves the configured order, irrespective of which site responded first.
+        var traces=await Task.WhenAll(Targets.Select(t=>TraceAsync(t.Host,t.Name,token))).ConfigureAwait(false);
+        cancellation.ThrowIfCancellationRequested();
+        var exits=traces.Where(t=>t.Ip is not null).GroupBy(t=>t.Ip).ToArray();
+        var ip=exits.MaxBy(group=>group.Count())?.Key;
+        var result=new PurityResult(ip,now??DateTimeOffset.Now,
+            CountryCode:traces.FirstOrDefault(t=>t.CountryCode is not null).CountryCode,
+            Warp:traces.FirstOrDefault(t=>t.Warp.HasValue).Warp,ExitCount:exits.Length) {
+            Sites=traces.Select(t=>t.Site(ip)).ToArray()
+        };
+        if(ip is null)return token.IsCancellationRequested?(PurityState.Failed,null):(PurityState.Ready,result);
         try {
             token.ThrowIfCancellationRequested();
-            var step1=await GetBoundedAsync(IpifyUrl,token);
-            if(!step1.Ok||step1.StatusCode!=HttpStatusCode.OK)return (PurityState.Failed,null);
-            string? rawIp;
-            try {
-                using var ipDoc=JsonDocument.Parse(step1.Body);
-                rawIp=ipDoc.RootElement.Get("ip").Str();
-            }catch(JsonException){return (PurityState.Failed,null);}
-            if(!IpAddressValidator.TryParsePublicIPv4(rawIp,out var publicIp))return (PurityState.Failed,null);
-
-            token.ThrowIfCancellationRequested();
-            var url=$"https://proxycheck.io/v3/{publicIp}?ver=24-June-2026&tag=0";
+            var url=$"https://proxycheck.io/v3/{ip}?ver=24-June-2026&tag=0";
             if(!string.IsNullOrWhiteSpace(apiKey))url+="&key="+Uri.EscapeDataString(apiKey.Trim());
-            var step2=await GetBoundedAsync(url,token);
-            if(!step2.Ok)return (PurityState.Failed,null);
-            return PurityParser.ParseProxyCheck(publicIp,step2.StatusCode,step2.Body,now??DateTimeOffset.Now,!string.IsNullOrWhiteSpace(apiKey));
-        }catch(OperationCanceledException) when(cancellation.IsCancellationRequested) {
-            throw;
+            var response=await GetBoundedAsync(url,token).WaitAsync(token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if(!response.Ok)return (PurityState.Failed,result);
+            var (state,lookup)=PurityParser.ParseProxyCheck(ip,response.StatusCode,response.Body,result.CheckedAt,!string.IsNullOrWhiteSpace(apiKey));
+            if(lookup is null)return (state,result);
+            return (state,lookup with {CountryCode=lookup.CountryCode??result.CountryCode,Warp=result.Warp,ExitCount=result.ExitCount,Sites=result.Sites});
         }catch {
-            // Never propagate exception messages because they may include the request URL and API key.
-            return (PurityState.Failed,null);
+            // Never propagate a handler exception (including cancellation) containing the URL or key.
+            cancellation.ThrowIfCancellationRequested();
+            return (PurityState.Failed,result);
+        }
+    }
+
+    async Task<Trace> TraceAsync(string host,string name,CancellationToken token) {
+        using var site=CancellationTokenSource.CreateLinkedTokenSource(token);
+        site.CancelAfter(TimeSpan.FromSeconds(5));
+        var start=Stopwatch.GetTimestamp();
+        try {
+            var response=await GetBoundedAsync($"https://{host}/cdn-cgi/trace",site.Token).WaitAsync(site.Token).ConfigureAwait(false);
+            var ms=(long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            if(!response.Ok||(int)response.StatusCode is <200 or >=300||site.IsCancellationRequested)return new(name);
+            string? rawIp=null,code=null;
+            bool? warp=null;
+            using var reader=new StringReader(response.Body);
+            while(reader.ReadLine() is {} line) {
+                var split=line.IndexOf('=');
+                if(split<=0)continue;
+                var value=line[(split+1)..].Trim();
+                if(value.Length==0)continue;
+                switch(line[..split]) {
+                    case "ip":rawIp=value;break;
+                    case "loc":code=PurityParser.CountryCode(value);break;
+                    case "warp":warp=!value.Equals("off",StringComparison.OrdinalIgnoreCase);break;
+                }
+            }
+            return IpAddressValidator.TryParsePublic(rawIp,out var ip)?new(name,ip,ms,code,warp):new(name);
+        }catch {
+            // One failed site does not cancel its peers. The caller handles external cancellation.
+            return new(name);
         }
     }
 
@@ -393,23 +438,25 @@ public sealed class PurityClient:IDisposable {
         using var request=new HttpRequestMessage(HttpMethod.Get,url);
         request.Headers.UserAgent.Clear();
         request.Headers.UserAgent.ParseAdd(UserAgent);
-        using var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct);
+        using var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct).ConfigureAwait(false);
         var code=(int)response.StatusCode;
         if(code is >=300 and <400)return (false,response.StatusCode,"");
         if(response.Content.Headers.ContentLength is >MaxResponseBytes)return (false,response.StatusCode,"");
-        await using var stream=await response.Content.ReadAsStreamAsync(ct);
+        await using var stream=await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         var buffer=new byte[8192];
         using var ms=new MemoryStream();
         while(true) {
-            int n=await stream.ReadAsync(buffer,ct);
+            // For chunked bodies read at most one extra byte to distinguish exactly 64 KiB from overflow.
+            int remaining=MaxResponseBytes-(int)ms.Length;
+            int n=await stream.ReadAsync(buffer.AsMemory(0,Math.Min(buffer.Length,remaining+1)),ct).ConfigureAwait(false);
             if(n==0)break;
-            if(ms.Length+n>MaxResponseBytes)return (false,response.StatusCode,"");
+            if(n>remaining)return (false,response.StatusCode,"");
             ms.Write(buffer,0,n);
         }
         return (true,response.StatusCode,Encoding.UTF8.GetString(ms.ToArray()));
     }
 
-    public void Dispose(){if(ownsClient)http.Dispose();}
+    public void Dispose(){http.Dispose();}
 }
 
 public sealed class PurityService:IDisposable {
@@ -428,8 +475,8 @@ public sealed class PurityService:IDisposable {
     public PurityState State {get{lock(gate)return state;}}
     public PurityResult? Result {get;private set;}
     public bool Busy {get;private set;}
-    // True once a newer attempt started, failed or the network dropped: the kept result must be shown as the previous one.
-    public bool ResultIsPrevious {get{lock(gate)return Result is not null&&(outdated||state!=PurityState.Ready);}}
+    // A lookup failure may still carry fresh traces. Only retained results from earlier attempts are previous.
+    public bool ResultIsPrevious {get{lock(gate)return Result is not null&&outdated;}}
     public TimeSpan RetryAfter {
         get {
             lock(gate) {
@@ -442,14 +489,15 @@ public sealed class PurityService:IDisposable {
     public bool HasKey=>keyStore?.HasKey??false;
     public PurityKeyState KeyState=>keyStore?.KeyState??PurityKeyState.Missing;
     public bool CanClearKey=>keyStore?.CanClear??false;
-    public string StatusTitle=>PurityText.Title(State,Result?.Grade);
-    public string StatusDetail=>State==PurityState.Ready&&Result is {} r?PurityText.ResultDetail(r):PurityText.Detail(State);
+    public string StatusTitle=>!ResultIsPrevious&&Result is {} r?PurityText.GradeTitle(r.Grade):PurityText.Title(State,Result?.Grade);
+    public string StatusDetail=>State==PurityState.Ready&&Result is {} r?PurityText.ResultDetail(r):
+        Result is not null&&!ResultIsPrevious?$"{PurityText.Title(State)}。{PurityText.Detail(State)}":PurityText.Detail(State);
     public event Action? Changed;
 
     public PurityService(PurityClient client,IPurityKeyStore keyStore,Func<DateTimeOffset>? clock=null)
         :this((key,ct,at)=>client.CheckAsync(key,ct,now:at),keyStore,clock)=>this.client=client;
 
-    // The checker replaces both web requests, so previews and layout checks run the real state flow offline.
+    // The checker replaces all web requests, so previews and layout checks run the real state flow offline.
     public PurityService(Func<string?,CancellationToken,DateTimeOffset,Task<(PurityState State,PurityResult? Result)>> checker,IPurityKeyStore keyStore,Func<DateTimeOffset>? clock=null) {
         this.checker=checker;
         this.keyStore=keyStore;
@@ -473,6 +521,7 @@ public sealed class PurityService:IDisposable {
             if(keyStore is not null) {
                 var read=keyStore.Read();
                 if(read.State==PurityKeyState.Unreadable) {
+                    outdated=true;
                     state=PurityState.KeyUnreadable;
                     Changed?.Invoke();
                     return Task.CompletedTask;
@@ -502,7 +551,7 @@ public sealed class PurityService:IDisposable {
             lock(gate) {
                 if(disposed||!ReferenceEquals(job,owner))return;
                 state=nextState;
-                if(nextState==PurityState.Ready&&nextResult is not null){Result=nextResult;outdated=false;}
+                if(nextResult is not null){Result=nextResult;outdated=false;}
             }
         }catch(OperationCanceledException) {}
         catch {

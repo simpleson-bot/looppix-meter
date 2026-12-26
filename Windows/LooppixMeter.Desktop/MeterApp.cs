@@ -56,7 +56,7 @@ public sealed class MeterApp:Application {
     public void ShowSettings(bool focusKey){panel?.Hide();if(settings is null){settings=new SettingsWindow(this);settings.Closed+=(_,_)=>settings=null;}settings.Show();settings.Activate();if(focusKey)settings.FocusKey();}
     public void ShowUpdate(){ShowSettings(false);settings?.FocusUpdate();}
     public async void ShowAbout(){var w=Ui.Dialog(this,"关于 Looppix Meter",new TextBlock{Text=AboutText,TextWrapping=TextWrapping.Wrap,Foreground=Ui.Brush(Ui.Ink(Dark))});w.Show();await Task.CompletedTask;}
-    internal static readonly string AboutText=MeterVersion.Name+" Windows 测试版 · LOOPPIX STUDIO\n\n读取 Codex 和 Antigravity 两个工具的剩余额度，平时每五分钟更新一次。Antigravity 可在设置里关闭。\nToken 分布只统计本机 Codex 的输入＋输出（含缓存），不等于会员额度扣减。\n网络纯净度只在你点“检测”时联网，会把出口地址发给 ipify.org 和 proxycheck.io，结果不保存。\n不上传对话，不读取登录凭据，不使用重置机会。\n\n非 OpenAI、Google 官方产品。\n当前版本未进行 Windows 代码签名。";
+    internal static readonly string AboutText=MeterVersion.Name+" Windows 测试版 · LOOPPIX STUDIO\n\n读取 Codex 和 Antigravity 两个工具的剩余额度，平时每五分钟更新一次。Antigravity 可在设置里关闭。\nToken 分布只统计本机 Codex 的输入＋输出（含缓存），不等于会员额度扣减。\n网络纯净度只在你点“检测”时联网，先访问六个站点，再把主出口地址发给 proxycheck.io，结果不保存。\n不上传对话，不读取登录凭据，不使用重置机会。\n\n非 OpenAI、Google 官方产品。\n当前版本未进行 Windows 代码签名。";
     bool exiting;internal bool Exiting=>exiting;
     public async void Exit(){if(exiting)return;exiting=true;wait?.Unregister(null);showEvent?.Dispose();tray?.Dispose();await Controller.DisposeAsync();if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime d)d.Shutdown();}
 }
@@ -91,7 +91,7 @@ public sealed class MeterController: IAsyncDisposable {
     int agyProbeGeneration;
     readonly object agyProbeGate=new();
     // Simulated purity check for previews; layout checks swap it to reach every state without a network.
-    internal Func<Task<(PurityState State,PurityResult? Result)>> DemoCheck=async()=>{await Task.Delay(900);return (PurityState.Ready,Demo.Purity(PurityGrade.Moderate));};
+    internal Func<Task<(PurityState State,PurityResult? Result)>> DemoCheck=async()=>{await Task.Delay(900);return (PurityState.Ready,Demo.Purity(PurityGrade.B));};
     internal TimeSpan DemoClock;
     public MeterController(
         bool preview,
@@ -170,7 +170,7 @@ public sealed class MeterController: IAsyncDisposable {
         }
     }
     public Task RefreshAll(bool manual=false,bool opened=false)=>Task.WhenAll(Service.Refresh(manual,opened),Antigravity.Refresh(manual,opened));
-    public Task CheckPurityAsync()=>Purity.CheckAsync();
+    public Task CheckPurityAsync()=>sleeping?Task.CompletedTask:Purity.CheckAsync();
     public void SavePurityKey(string? key)=>Purity.SaveKey(key);
     public void ClearPurityKey()=>Purity.ClearKey();
     public void SetAntigravityEnabled(bool enabled){lock(agyProbeGate){Interlocked.Increment(ref agyProbeGeneration);Prefs.AntigravityEnabled=enabled;Antigravity.SetEnabled(enabled);}Save();}
@@ -189,7 +189,7 @@ public sealed class MeterController: IAsyncDisposable {
     void NetworkAddress(object? sender,EventArgs e)=>Purity.NetworkChanged();
     internal void SimulateNetworkAddressChanged()=>NetworkAddress(null,EventArgs.Empty);
     internal void SimulateWake(){sleeping=false;Dispatcher.UIThread.Post(()=>Updates.Sleep(false));Service.Wake();Antigravity.Wake();Purity.NetworkChanged();}
-    void Power(object sender,PowerModeChangedEventArgs e){if(!OperatingSystem.IsWindows())return;if(e.Mode==PowerModes.Suspend){sleeping=true;Dispatcher.UIThread.Post(()=>Updates.Sleep(true));Service.Sleep();Antigravity.Sleep();}else if(e.Mode==PowerModes.Resume){sleeping=false;Dispatcher.UIThread.Post(()=>Updates.Sleep(false));Service.Wake();Antigravity.Wake();Purity.NetworkChanged();}}
+    void Power(object sender,PowerModeChangedEventArgs e){if(!OperatingSystem.IsWindows())return;if(e.Mode==PowerModes.Suspend){sleeping=true;Dispatcher.UIThread.Post(()=>Updates.Sleep(true));Service.Sleep();Antigravity.Sleep();Purity.NetworkChanged();}else if(e.Mode==PowerModes.Resume){sleeping=false;Dispatcher.UIThread.Post(()=>Updates.Sleep(false));Service.Wake();Antigravity.Wake();Purity.NetworkChanged();}}
     async Task RunIndex(){while(!stopping.IsCancellationRequested){try{if(!sleeping){var home=Prefs.CodexHome;index??=new(home,Path.Combine(Preferences.DataDirectory,"usage-index-windows-v1.json"));var current=index;var result=await Task.Run(()=>current.Scan(stopping.Token));if(home!=Prefs.CodexHome||!ReferenceEquals(current,index))continue;
             var first=IndexedAt is null;var dataChanged=first||!result.Tasks.SequenceEqual(Usage.Tasks)||result.Files!=Usage.Files||result.Active!=Usage.Active||result.Unreadable!=Usage.Unreadable||result.Skipped!=Usage.Skipped;if(dataChanged){Usage=result;Titles=await Task.Run(()=>UsageIndex.Titles(home));IndexedAt=DateTimeOffset.Now;Notify();}}
             var priorCodex=Service.State;var priorAgy=Antigravity.State;_ =Service.Refresh();_ =Antigravity.Refresh();if(priorCodex!=Service.State||priorAgy!=Antigravity.State)Notify();await Task.Delay(5000,stopping.Token);
@@ -229,12 +229,20 @@ static class Demo {
         new("gemini-weekly","Gemini Models","Gemini Models",88,10080,DateTimeOffset.Now.AddDays(5)),new("gemini-5h","Gemini Models","Gemini Models",100,300,null),
         new("3p-weekly","Claude and GPT models","Claude and GPT models",61.5,10080,DateTimeOffset.Now.AddDays(4)),new("3p-5h","Claude and GPT models","Claude and GPT models",46,300,DateTimeOffset.Now.AddHours(2))],DateTimeOffset.Now,false,null);
     // 203.0.113.0/24 is reserved for documentation and never belongs to a real visitor.
-    public static PurityResult Purity(PurityGrade grade){var now=DateTimeOffset.Now;return grade switch {
-        PurityGrade.Clean=>new("203.0.113.31","Germany","Hesse","Frankfurt","示例宽带","Residential",false,false,false,false,false,false,false,18,97,now,"DE"),
-        PurityGrade.Elevated=>new("203.0.113.72","United Kingdom","England","London","示例通信","Business",false,false,false,false,false,false,false,63,90,now,"GB"),
-        PurityGrade.VeryClean=>new("203.0.113.24","Japan","Tokyo","Chiyoda","示例宽带","Residential",false,false,false,false,false,false,false,0,100,now,"JP"),
-        PurityGrade.HighRisk=>new("203.0.113.90","United States","California","Los Angeles","示例主机商","Hosting",true,true,null,true,true,false,true,92,96,now,"US"),
-        PurityGrade.Unknown=>new("203.0.113.61",null,null,null,null,null,null,null,null,null,null,null,null,null,null,now),
-        _=>new("203.0.113.57","Singapore","Singapore","Singapore","示例云服务","Hosting",false,true,false,true,false,false,true,42,95,now)};}
+    public static PurityResult Purity(PurityGrade grade) {
+        var sample=new PurityResult("203.0.113.24",DateTimeOffset.Now,"JP","Tokyo","Chiyoda","示例宽带","Residential",false,false,false,false,false,false);
+        var result=grade switch {
+            PurityGrade.A=>sample with {Warp=true},
+            PurityGrade.B=>sample with {Vpn=true},
+            PurityGrade.C=>sample with {Vpn=true,Hosting=true,NetworkType="Hosting"},
+            PurityGrade.D=>sample with {CountryCode="HK",Region=null,City=null,NetworkType="Business"},
+            PurityGrade.F=>sample with {Ip="203.0.113.90",CountryCode="US",Region="California",City="Los Angeles",
+                Provider="示例主机商",NetworkType="Hosting",Proxy=true,Vpn=true,Hosting=true,Compromised=true,Tor=true,Warp=null},
+            PurityGrade.Unknown=>new PurityResult("203.0.113.61",sample.CheckedAt,"DE"),
+            _=>sample
+        };
+        return result with {Sites=PurityClient.Targets.Select((t,i)=>new PuritySite(t.Name,65+i*10,result.CountryCode,
+            result.Supported==false?"不支持地区":"一致")).ToArray()};
+    }
     public static Snapshot Quota()=>new([new("codex:primary","codex","Codex",86,300,DateTimeOffset.Now.AddHours(3)),new("codex:secondary","codex","Codex",72,10080,DateTimeOffset.Now.AddDays(3))],DateTimeOffset.Now,false,new(2,[DateTimeOffset.Now.AddDays(2),DateTimeOffset.Now.AddDays(7)]));
 }

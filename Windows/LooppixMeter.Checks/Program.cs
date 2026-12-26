@@ -367,33 +367,17 @@ if mode=='tree':
    var expectedState=f.Get("serviceState").Str()!;
    var (st,res)=PurityParser.ParseProxyCheck(ip,httpStatus,body,now,hasKey:f.Get("hasKey").ValueKind==JsonValueKind.True);
    Check(st.ToString().Equals(expectedState,StringComparison.OrdinalIgnoreCase),"purity fixture state "+name);
-   if(f.Get("grade").Str() is {} expectedGrade){
-    Check(res is not null&&res.Grade.ToString().Equals(expectedGrade,StringComparison.OrdinalIgnoreCase),"purity fixture grade "+name);
-   }
+   if(f.TryGetProperty("windowsScore",out var expected))
+    Check(res is not null&&res.Score==(int?)expected.Num(),"purity fixture Windows score "+name);
    if(name=="missing-flag-is-unknown")Check(res is not null&&res.Tor is null,"purity missing flag stays null");
   }
  }
- // Grade boundary unit checks (25, 26, 75, 76 + all flags)
- PurityResult MakePurity(bool? proxy=false,bool? vpn=false,bool? tor=false,bool? hosting=false,bool? compromised=false,bool? scraper=false,bool? anonymous=false,double? risk=0)
-  =>new("198.51.100.1","Exampleland","Region","City","ISP","Residential",proxy,vpn,tor,hosting,compromised,scraper,anonymous,risk,100,now);
- Check(PurityEvaluator.Grade(MakePurity(risk:25))==PurityGrade.Clean,"purity grade boundary 25 clean");
- Check(PurityEvaluator.Grade(MakePurity(risk:26))==PurityGrade.Moderate,"purity grade boundary 26 moderate");
- Check(PurityEvaluator.Grade(MakePurity(risk:75))==PurityGrade.Elevated,"purity grade boundary 75 elevated");
- Check(PurityEvaluator.Grade(MakePurity(risk:76))==PurityGrade.HighRisk,"purity grade boundary 76 high");
- Check(PurityEvaluator.Grade(MakePurity(proxy:true,risk:0))==PurityGrade.HighRisk,"purity proxy high");
- Check(PurityEvaluator.Grade(MakePurity(compromised:true,risk:0))==PurityGrade.HighRisk,"purity compromised high");
- Check(PurityEvaluator.Grade(MakePurity(tor:true,risk:null,proxy:null))==PurityGrade.HighRisk,"purity tor high even with nulls");
- Check(PurityEvaluator.Grade(MakePurity(vpn:true,risk:0))==PurityGrade.Moderate,"purity vpn moderate");
- Check(PurityEvaluator.Grade(MakePurity(hosting:true,risk:0))==PurityGrade.Moderate,"purity hosting moderate");
- Check(PurityEvaluator.Grade(MakePurity(scraper:true,risk:0))==PurityGrade.Moderate,"purity scraper moderate");
- Check(PurityEvaluator.Grade(MakePurity(anonymous:true,risk:0))==PurityGrade.Moderate,"purity anonymous moderate");
- Check(PurityEvaluator.Grade(MakePurity(vpn:null,risk:0))==PurityGrade.Unknown,"purity missing flag unknown");
- Check(PurityEvaluator.Grade(MakePurity(risk:null))==PurityGrade.Unknown,"purity missing risk unknown");
-
+ PurityResult MakePurity(bool vpn=false)=>new("198.51.100.1",now,Proxy:false,Vpn:vpn,Tor:false,Hosting:false,Compromised:false);
+ await PurityChecks.Run(Check);
  // IPv4 public validator & masking
  Check(IpAddressValidator.TryParsePublicIPv4("93.184.216.34",out var normIp)&&normIp=="93.184.216.34","public ipv4 accepted");
  foreach(var badIp in new[]{"10.0.0.1","127.0.0.1","172.16.0.1","172.31.255.254","192.168.1.1","169.254.1.1","100.64.0.1","192.0.2.1","198.51.100.10","203.0.113.1","0.0.0.0","224.0.0.1","240.0.0.1","255.255.255.255","::1","2001:db8::1","93.184.216","01.2.3.4","not-ip",""})
-  Check(!IpAddressValidator.TryParsePublicIPv4(badIp,out _),"reject non-public/invalid ip "+badIp);
+  Check(!IpAddressValidator.TryParsePublic(badIp,out _),"reject non-public/invalid ip "+badIp);
  Check(IpAddressValidator.MaskIPv4("198.51.100.42")=="198.51.*.*","mask ipv4 first two octets");
  Check(IpAddressValidator.MaskIPv4("invalid")=="*.*.*.*","mask invalid ip");
 
@@ -467,129 +451,14 @@ if mode=='tree':
    var stream=peer.GetStream();var buf=new byte[4096];var pendingText="";int n;
    while((n=await stream.ReadAsync(buf))>0){pendingText+=Encoding.ASCII.GetString(buf,0,n);while(pendingText.Contains("\r\n\r\n")){pendingText=pendingText[(pendingText.IndexOf("\r\n\r\n")+4)..];await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok"u8.ToArray());}}
   }});}}catch(OperationCanceledException){}});
-  var handler=(SocketsHttpHandler)PurityClient.CreateDefaultHandler();handler.UseProxy=false;
+  var handler=(SocketsHttpHandler)PurityClient.CreateDefaultHandler();
+  Check(handler.UseProxy&&handler.Proxy is null&&!handler.AllowAutoRedirect&&!handler.UseCookies&&handler.PooledConnectionLifetime==TimeSpan.Zero,"purity system proxy, no redirects, cookies or reuse");
+  handler.UseProxy=false;
   using(var direct=new HttpClient(handler))for(int i=0;i<3;i++)Check(await direct.GetStringAsync($"http://127.0.0.1:{port}/")=="ok","purity loopback request");
   Check(accepted==3,"purity opens a new connection for every request");
   stop.Cancel();listener.Stop();await server;
  }
 
- // PurityService HTTP tests with fake HttpMessageHandler (zero real network requests)
- {
-  var pClock=new DateTimeOffset(2026,12,26,12,0,0,TimeSpan.Zero);
-  var keyStore=new DpapiPurityKeyStore(Path.Combine(temp,"dpapi2","key.dat"));
-  int httpCalls=0;string? lastUa=null;string? lastStep2Url=null;
-  Func<HttpRequestMessage,CancellationToken,Task<HttpResponseMessage>> responder=(req,_)=>{
-   httpCalls++;lastUa=req.Headers.UserAgent.ToString();
-   if(req.RequestUri!.Host=="api.ipify.org")return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{\"ip\":\"93.184.216.34\"}",Encoding.UTF8,"application/json")});
-   lastStep2Url=req.RequestUri.AbsoluteUri;
-   var body="{\"version\":\"24-June-2026\",\"status\":\"ok\",\"93.184.216.34\":{\"network\":{\"provider\":\"Example Net\",\"type\":\"Business\"},\"location\":{\"country_name\":\"Exampleland\",\"region_name\":\"Reg\",\"city_name\":\"City\"},\"detections\":{\"proxy\":false,\"vpn\":false,\"compromised\":false,\"scraper\":false,\"tor\":false,\"hosting\":false,\"anonymous\":false,\"risk\":10,\"confidence\":99}}}";
-   return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(body,Encoding.UTF8,"application/json")});
-  };
-  using var pSvc=new PurityService(new PurityClient(new FakeHandler((r,ct)=>responder(r,ct))),keyStore,()=>pClock);
-  // No automatic requests on construction or network change
-  pSvc.Network(false);pSvc.Network(true);
-  Check(httpCalls==0&&pSvc.State==PurityState.Idle,"purity sends no request until CheckAsync");
-  // Manual check succeeds & checks User-Agent
-  await pSvc.CheckAsync();
-  Check(httpCalls==2&&pSvc.State==PurityState.Ready&&pSvc.Result?.Grade==PurityGrade.VeryClean&&pSvc.Result.MaskedIp=="93.184.*.*","purity manual check succeeds");
-  Check(lastUa==PurityClient.UserAgent&&!lastUa.Contains(Environment.MachineName,StringComparison.OrdinalIgnoreCase),"purity fixed short User-Agent");
-  Check(lastStep2Url=="https://proxycheck.io/v3/93.184.216.34?ver=24-June-2026&tag=0","purity v3 URL without key");
-  // 15s throttle
-  pClock=pClock.AddSeconds(14);await pSvc.CheckAsync();Check(httpCalls==2,"purity throttled under 15s");
-  pClock=pClock.AddSeconds(2);await pSvc.CheckAsync();Check(httpCalls==4,"purity allowed after 15s");
-  // Offline stops requests
-  pSvc.Network(false);pClock=pClock.AddSeconds(20);await pSvc.CheckAsync();Check(httpCalls==4&&pSvc.State==PurityState.Offline,"purity offline skips network");
-  pSvc.Network(true);Check(httpCalls==4,"purity network recovery does not auto-check");
-  // Concurrent check: only one runs
-  var gate1=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-  var entered1=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-  int concCalls=0;
-  responder=async (req,ct)=>{
-   Interlocked.Increment(ref concCalls);
-   if(req.RequestUri!.Host=="api.ipify.org"){entered1.TrySetResult();await gate1.Task.WaitAsync(ct);return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{\"ip\":\"93.184.216.34\"}")};}
-   return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{\"status\":\"ok\",\"93.184.216.34\":{\"detections\":{\"proxy\":false,\"vpn\":false,\"compromised\":false,\"scraper\":false,\"tor\":false,\"hosting\":false,\"anonymous\":false,\"risk\":0}}}")};
-  };
-  pClock=pClock.AddSeconds(20);
-  var runA=pSvc.CheckAsync();await entered1.Task.WaitAsync(TimeSpan.FromSeconds(2));
-  var runB=pSvc.CheckAsync();await runB;
-  gate1.SetResult();await runA;
-  Check(concCalls==2,"purity concurrent call blocked (only 1 ipify + 1 proxycheck)");
-  // Step 1 invalid private IP -> rejected, Step 2 never called
-  int step2Calls=0;
-  responder=(req,_)=>{
-   if(req.RequestUri!.Host=="api.ipify.org")return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{\"ip\":\"192.168.1.5\"}")});
-   step2Calls++;return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
-  };
-  pClock=pClock.AddSeconds(20);await pSvc.CheckAsync();Check(pSvc.State==PurityState.Failed&&step2Calls==0,"purity rejects private IP before step 2");
-  // Step 1 failure
-  responder=(_,_)=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
-  pClock=pClock.AddSeconds(20);await pSvc.CheckAsync();Check(pSvc.State==PurityState.Failed,"purity step 1 500 fails");
-  // Step 1 redirect & oversize rejected
-  responder=(_,_)=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.MovedPermanently));
-  pClock=pClock.AddSeconds(20);await pSvc.CheckAsync();Check(pSvc.State==PurityState.Failed,"purity step 1 rejects redirect");
-  responder=(_,_)=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(new string('z',70*1024))});
-  pClock=pClock.AddSeconds(20);await pSvc.CheckAsync();Check(pSvc.State==PurityState.Failed,"purity step 1 rejects >64KB response");
-  // Step 2 redirect rejected
-  responder=(req,_)=>Task.FromResult(req.RequestUri!.Host=="api.ipify.org"?new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{\"ip\":\"93.184.216.34\"}")}:new HttpResponseMessage(HttpStatusCode.Found));
-  pClock=pClock.AddSeconds(20);await pSvc.CheckAsync();Check(pSvc.State==PurityState.Failed,"purity rejects redirect");
-  // Oversize response > 64KB rejected
-  responder=(req,_)=>Task.FromResult(req.RequestUri!.Host=="api.ipify.org"?new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{\"ip\":\"93.184.216.34\"}")}:new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(new string('a',70*1024))});
-  pClock=pClock.AddSeconds(20);await pSvc.CheckAsync();Check(pSvc.State==PurityState.Failed,"purity rejects >64KB response");
-  // Key mismatch fails
-  responder=(req,_)=>Task.FromResult(req.RequestUri!.Host=="api.ipify.org"?new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{\"ip\":\"93.184.216.34\"}")}:new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{\"status\":\"ok\",\"1.1.1.1\":{\"detections\":{\"risk\":0}}}")});
-  pClock=pClock.AddSeconds(20);await pSvc.CheckAsync();Check(pSvc.State==PurityState.Failed,"purity key mismatch fails");
-  // Shared timeout across step 1 + step 2
-  using var slowClient=new PurityClient(new FakeHandler(async (req,ct)=>{await Task.Delay(250,ct);return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{\"ip\":\"93.184.216.34\"}")};}));
-  var (tState,_)=await slowClient.CheckAsync(null,timeout:TimeSpan.FromMilliseconds(350));
-  Check(tState==PurityState.Failed,"purity shared timeout across both steps");
-  // Secret key NEVER appears in any error text or URL leak
-  var secretKey="pc-super-secret-xyz-123";
-  pSvc.SaveKey(secretKey);Check(pSvc.HasKey,"purity service saves key");
-  responder=(req,_)=>{
-   if(req.RequestUri!.Host=="api.ipify.org")return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{\"ip\":\"93.184.216.34\"}")});
-   throw new HttpRequestException("Connection failed for "+req.RequestUri.AbsoluteUri);
-  };
-  pClock=pClock.AddSeconds(20);await pSvc.CheckAsync();
-  Check(pSvc.State==PurityState.Failed&&!pSvc.StatusTitle.Contains(secretKey)&&!pSvc.StatusDetail.Contains(secretKey)&&!pSvc.StatusDetail.Contains("proxycheck.io"),"purity exception hides key and URL");
-  responder=(req,_)=>Task.FromResult(req.RequestUri!.Host=="api.ipify.org"?new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{\"ip\":\"93.184.216.34\"}")}:new HttpResponseMessage(HttpStatusCode.Unauthorized){Content=new StringContent("{\"status\":\"denied\",\"message\":\"Invalid API key "+secretKey+"\"}")});
-  pClock=pClock.AddSeconds(20);await pSvc.CheckAsync();
-  Check(pSvc.State==PurityState.InvalidKey&&!pSvc.StatusTitle.Contains(secretKey)&&!pSvc.StatusDetail.Contains(secretKey)&&!pSvc.StatusDetail.Contains("Invalid API key"),"purity denied hides key and raw server text");
-  pSvc.ClearKey();Check(!pSvc.HasKey,"purity service clears key");
-  // Rework #4: SaveKey / ClearKey cancels in-flight check so old key is never sent in step 2
-  {
-   var step1Started=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-   var step1Release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-   int leakedStep2=0;
-   pSvc.SaveKey("old-secret-key");
-   responder=async (req,ct)=>{
-    if(req.RequestUri!.Host=="api.ipify.org"){step1Started.TrySetResult();await step1Release.Task;return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{\"ip\":\"93.184.216.34\"}")};}
-    Interlocked.Increment(ref leakedStep2);
-    return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{\"status\":\"ok\",\"93.184.216.34\":{\"detections\":{\"proxy\":false,\"vpn\":false,\"compromised\":false,\"scraper\":false,\"tor\":false,\"hosting\":false,\"anonymous\":false,\"risk\":0}}}")};
-   };
-   pClock=pClock.AddSeconds(20);
-   var inFlight=pSvc.CheckAsync();
-   await step1Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
-   pSvc.SaveKey("new-secret-key");
-   step1Release.SetResult();
-   await inFlight;
-   Check(leakedStep2==0&&!pSvc.Busy&&pSvc.State!=PurityState.Checking&&pSvc.RetryAfter==TimeSpan.Zero,"purity SaveKey cancels in-flight check before step 2 and allows recheck");
-   // ClearKey also cancels in-flight check
-   var s1Start=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-   var s1Rel=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-   int leakedClearStep2=0;
-   responder=async (req,ct)=>{
-    if(req.RequestUri!.Host=="api.ipify.org"){s1Start.TrySetResult();await s1Rel.Task;return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{\"ip\":\"93.184.216.34\"}")};}
-    Interlocked.Increment(ref leakedClearStep2);
-    return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{\"status\":\"ok\",\"93.184.216.34\":{\"detections\":{\"risk\":0}}}")};
-   };
-   var inFlight2=pSvc.CheckAsync();
-   await s1Start.Task.WaitAsync(TimeSpan.FromSeconds(2));
-   pSvc.ClearKey();
-   s1Rel.SetResult();
-   await inFlight2;
-   Check(leakedClearStep2==0&&!pSvc.Busy&&pSvc.State!=PurityState.Checking&&pSvc.RetryAfter==TimeSpan.Zero,"purity ClearKey cancels in-flight check before step 2 and allows recheck");
-  }
- }
  // Rework #6: NetworkChanged marks existing result as previous, cancels in-flight check, never auto-rechecks
  {
   var at=new DateTimeOffset(2026,12,26,12,0,0,TimeSpan.Zero);
@@ -598,10 +467,10 @@ if mode=='tree':
   int calls=0;
   using var svc=new PurityService(async (_,ct,_)=>{
    int n=Interlocked.Increment(ref calls);
-   if(n==1)return (PurityState.Ready,MakePurity(risk:0));
+   if(n==1)return (PurityState.Ready,MakePurity());
    stepStart.TrySetResult();
    await stepRel.Task.WaitAsync(ct);
-   return (PurityState.Ready,MakePurity(risk:80));
+   return (PurityState.Ready,MakePurity(true));
   },new MemoryPurityKeyStore(),()=>at);
   await svc.CheckAsync();
   Check(svc.State==PurityState.Ready&&!svc.ResultIsPrevious,"purity initial result current");
@@ -613,7 +482,7 @@ if mode=='tree':
   svc.NetworkChanged();
   stepRel.TrySetResult();
   await runningCheck;
-  Check(!svc.Busy&&svc.ResultIsPrevious&&svc.Result?.Risk==0&&calls==2,"purity NetworkChanged cancels in-flight check and discards its result");
+  Check(!svc.Busy&&svc.ResultIsPrevious&&svc.Result?.Score==96&&calls==2,"purity NetworkChanged cancels in-flight check and discards its result");
  }
  // Rework #8: Preferences.SaveTo on read-only file throws cleanly without leaving .tmp
  if(OperatingSystem.IsWindows()){
@@ -626,7 +495,7 @@ if mode=='tree':
  }
  // Kept results are marked as previous, and the 15 s wait is reported.
  {
-  var at=new DateTimeOffset(2026,12,26,12,0,0,TimeSpan.Zero);var next=(PurityState.Ready,(PurityResult?)MakePurity(risk:0));
+  var at=new DateTimeOffset(2026,12,26,12,0,0,TimeSpan.Zero);var next=(PurityState.Ready,(PurityResult?)MakePurity());
   using var svc=new PurityService((_,_,_)=>Task.FromResult(next),new MemoryPurityKeyStore(),()=>at);
   Check(svc.RetryAfter==TimeSpan.Zero&&!svc.ResultIsPrevious,"purity ready to check at start");
   await svc.CheckAsync();Check(svc.State==PurityState.Ready&&!svc.ResultIsPrevious&&svc.RetryAfter==TimeSpan.FromSeconds(15),"purity new result is current");
@@ -634,47 +503,9 @@ if mode=='tree':
   at=at.AddSeconds(9);Check(svc.RetryAfter==TimeSpan.Zero,"purity wait over");
   next=(PurityState.Failed,null);await svc.CheckAsync();Check(svc.State==PurityState.Failed&&svc.Result is not null&&svc.ResultIsPrevious,"purity failure keeps result as previous");
   svc.Network(false);svc.Network(true);Check(svc.Result is not null&&svc.ResultIsPrevious,"purity recovery never relabels old result as current");
-  at=at.AddSeconds(20);next=(PurityState.Ready,MakePurity(risk:30));await svc.CheckAsync();Check(!svc.ResultIsPrevious&&svc.Result?.Grade==PurityGrade.Moderate,"purity success clears previous label");
+  at=at.AddSeconds(20);next=(PurityState.Ready,MakePurity(true));await svc.CheckAsync();Check(!svc.ResultIsPrevious&&svc.Result?.Grade==PurityGrade.B,"purity success clears previous label");
   svc.Network(false);svc.Network(true);Check(svc.ResultIsPrevious,"purity offline marks result as previous");
  }
- foreach(var (raw,label) in new[]{("Residential","住宅"),("Business","商业"),("Wireless","移动"),("Hosting","机房"),("VPN","未知"),(null,"未知")})Check(PurityText.NetworkType(raw)==label,"purity network type "+raw);
- {
-  PurityResult Seen(string? country,string? code=null,string? region=null,string? city=null,bool? proxy=false,bool? vpn=false,bool? tor=false,bool? hosting=false,double? risk=0)=>new("93.184.216.34",country,region,city,null,null,proxy,vpn,tor,hosting,false,false,false,risk,null,DateTimeOffset.Now,code);
-  foreach(var (code,name,shown) in new[]{("US","United States","美国"),("jp","Japan","日本"),("DE","Germany","德国"),((string?)null,"United Kingdom","英国"),(null,"Exampleland","Exampleland"),("??","Exampleland","Exampleland"),("ZZ","Exampleland","Exampleland")}){var got=PurityText.ChineseCountry(code,name);Check(got==shown,$"country {code}/{name} shown as {got}");}
-  Check(PurityText.Place(Seen("United States","US","California","Los Angeles"))=="美国 · California · Los Angeles","province and city keep the original text");
-  Check(PurityText.Place(Seen("Singapore","SG","Singapore","Singapore"))=="新加坡"&&PurityText.Place(Seen(null,"US"))=="未知"&&PurityText.Place(Seen(null,null,"Reg"))=="Reg","repeated or missing country");
-  Check(PurityText.FoundFlags(Seen(null)) is null&&PurityText.ResultDetail(Seen(null))==PurityText.GradeDetail(PurityGrade.VeryClean),"clean result names no flags");
-  Check(PurityText.ResultDetail(Seen(null,vpn:true,proxy:true,tor:true,hosting:true))=="查到这些标记：VPN、代理、Tor、机房","every found flag is named");
-  Check(PurityText.ResultDetail(Seen(null,risk:90))=="网站风险分很高，但没有查到风险标记。"&&PurityText.ResultDetail(Seen(null,risk:40,tor:null))=="网站风险分偏高，部分标记没有结果。","high score without flags is explained");
-  var withCode=PurityParser.ParseProxyCheck("93.184.216.34",HttpStatusCode.OK,"{\"status\":\"ok\",\"93.184.216.34\":{\"location\":{\"country_name\":\"Germany\",\"country_code\":\"DE\"}}}",DateTimeOffset.Now).Result;
-  Check(withCode?.CountryCode=="DE"&&PurityText.Place(withCode)=="德国","country code is read when present");
- }
- {
-  PurityResult Of(double? risk,bool? vpn=false,bool? proxy=false,bool? hosting=false,bool? tor=false)=>new("93.184.216.34",null,null,null,null,null,proxy,vpn,tor,hosting,false,false,false,risk,null,DateTimeOffset.Now);
-  foreach(var (result,score,grade) in new (PurityResult,int?,PurityGrade)[]{
-   (Of(0),100,PurityGrade.VeryClean),(Of(8),92,PurityGrade.VeryClean),(Of(10),90,PurityGrade.VeryClean),(Of(10.5),90,PurityGrade.VeryClean),(Of(10.6),89,PurityGrade.Clean),(Of(11),89,PurityGrade.Clean),(Of(24.5),76,PurityGrade.Clean),(Of(24.6),75,PurityGrade.Clean),(Of(25),75,PurityGrade.Clean),
-   (Of(25.4),75,PurityGrade.Clean),(Of(25.5),75,PurityGrade.Clean),(Of(25.6),74,PurityGrade.Moderate),(Of(42.5),58,PurityGrade.Moderate),(Of(26),74,PurityGrade.Moderate),(Of(50),50,PurityGrade.Moderate),(Of(50.5),50,PurityGrade.Moderate),(Of(50.6),49,PurityGrade.Elevated),(Of(51),49,PurityGrade.Elevated),(Of(75),25,PurityGrade.Elevated),
-   (Of(75.4),25,PurityGrade.Elevated),(Of(75.5),25,PurityGrade.Elevated),(Of(75.6),24,PurityGrade.HighRisk),(Of(76),24,PurityGrade.HighRisk),(Of(92),8,PurityGrade.HighRisk),(Of(100),0,PurityGrade.HighRisk),
-   (Of(0,vpn:true),74,PurityGrade.Moderate),(Of(3,hosting:true),74,PurityGrade.Moderate),(Of(60,vpn:true),40,PurityGrade.Elevated),(Of(80,vpn:true),20,PurityGrade.HighRisk),(Of(null,vpn:true),null,PurityGrade.Moderate),(Of(null,tor:true),null,PurityGrade.HighRisk),
-   (Of(0,proxy:true),24,PurityGrade.HighRisk),(Of(5,tor:true),24,PurityGrade.HighRisk),(Of(90,proxy:true),10,PurityGrade.HighRisk),
-   (Of(null),null,PurityGrade.Unknown),(Of(null,proxy:true),null,PurityGrade.HighRisk),(Of(5,vpn:null),null,PurityGrade.Unknown),(Of(25.4,vpn:null),null,PurityGrade.Unknown),(Of(26,vpn:null),74,PurityGrade.Moderate),(Of(60,vpn:null),40,PurityGrade.Elevated),(Of(90,vpn:null),10,PurityGrade.HighRisk)}){
-   var got=PurityEvaluator.Score(result);Check(got==score&&result.Grade==grade,$"purity score for risk {result.Risk} is {got} {result.Grade}, expected {score} {grade}");}
-  // Every possible score stays inside the band of its grade.
-  Check(Enumerable.Range(0,1001).All(i=>new[]{Of(i/10d),Of(i/10d,vpn:true),Of(i/10d,proxy:true)}.All(r=>PurityEvaluator.Score(r) is {} n&&n==Math.Clamp(n,r.Grade switch{PurityGrade.VeryClean=>90,PurityGrade.Clean=>75,PurityGrade.Moderate=>50,PurityGrade.Elevated=>25,_=>0},r.Grade switch{PurityGrade.VeryClean=>100,PurityGrade.Clean=>89,PurityGrade.Moderate=>74,PurityGrade.Elevated=>49,_=>24}))),"purity score never leaves its grade band");
-  // Each flag on its own: the cap, and the grade that stays when the score is missing.
-  foreach(var (flag,cap,grade) in new (Func<double?,PurityResult>,int,PurityGrade)[]{
-   (r=>MakePurity(proxy:true,risk:r),24,PurityGrade.HighRisk),(r=>MakePurity(tor:true,risk:r),24,PurityGrade.HighRisk),(r=>MakePurity(compromised:true,risk:r),24,PurityGrade.HighRisk),
-   (r=>MakePurity(vpn:true,risk:r),74,PurityGrade.Moderate),(r=>MakePurity(hosting:true,risk:r),74,PurityGrade.Moderate),(r=>MakePurity(scraper:true,risk:r),74,PurityGrade.Moderate),(r=>MakePurity(anonymous:true,risk:r),74,PurityGrade.Moderate)})
-   Check(PurityEvaluator.Score(flag(0))==cap&&flag(0).Grade==grade&&PurityEvaluator.Score(flag(null)) is null&&flag(null).Grade==grade,$"flag cap {cap} {grade}");
-  // Any single missing flag keeps a result out of both clean grades.
-  Check(new[]{MakePurity(proxy:null),MakePurity(vpn:null),MakePurity(tor:null),MakePurity(hosting:null),MakePurity(compromised:null),MakePurity(scraper:null),MakePurity(anonymous:null)}.All(r=>r.Grade==PurityGrade.Unknown&&PurityEvaluator.Score(r) is null&&PurityEvaluator.Score(r with{Risk=20}) is null),"clean grades need every flag");
-  Check(new[]{PurityGrade.VeryClean,PurityGrade.Clean,PurityGrade.Moderate,PurityGrade.Elevated,PurityGrade.HighRisk,PurityGrade.Unknown}.Select(PurityText.GradeTitle).SequenceEqual(["很干净","较干净","一般","风险偏高","高风险","无法判断"]),"purity grade names");
-  foreach(var (result,text) in new[]{(Of(0),"没有查到风险标记，网站风险分很低。"),(Of(20),"没有查到风险标记，网站风险分略高。"),(Of(40),"网站风险分偏高，但没有查到风险标记。"),(Of(60),"网站风险分较高，但没有查到风险标记。"),(Of(90),"网站风险分很高，但没有查到风险标记。"),(Of(60,vpn:null),"网站风险分较高，部分标记没有结果。"),
-   (Of(0,vpn:true),"查到这些标记：VPN"),(Of(60,vpn:true),"查到这些标记：VPN；网站风险分也较高"),(Of(90,vpn:true),"查到这些标记：VPN；网站风险分也很高"),(Of(90,proxy:true),"查到这些标记：代理"),(Of(null,vpn:true),"查到这些标记：VPN"),(Of(null),"缺少部分信息，给不出可靠等级。")})
-   Check(PurityText.ResultDetail(result)==text,"purity reason: "+PurityText.ResultDetail(result));
-  Check(PurityText.ScoreSpoken(92)=="纯净度 92，满分 100，越高越干净"&&PurityText.ScoreSpoken(null)=="数值未知","purity score is spoken in full");
- }
- Check(PurityText.Flag(null)=="未知"&&PurityText.Flag(false)=="否"&&PurityText.Risk(null)=="未知","purity missing fields read unknown");
  Check(PurityParser.ParseProxyCheck("192.0.2.1",HttpStatusCode.Unauthorized,"<html>",now).State==PurityState.Denied,"purity bare 401 without key is not an invalid key");
  // Antigravity grouping and tray wording
  {

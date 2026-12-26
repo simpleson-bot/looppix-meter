@@ -32,6 +32,7 @@
       }
     },
     "serviceState": "ready",
+    "windowsScore": 96,
     "grade": "veryClean"
   },
   {
@@ -63,6 +64,7 @@
       }
     },
     "serviceState": "ready",
+    "windowsScore": 96,
     "grade": "clean"
   },
   {
@@ -94,6 +96,7 @@
       }
     },
     "serviceState": "ready",
+    "windowsScore": 96,
     "grade": "moderate"
   },
   {
@@ -125,6 +128,7 @@
       }
     },
     "serviceState": "ready",
+    "windowsScore": 96,
     "grade": "elevated"
   },
   {
@@ -156,6 +160,7 @@
       }
     },
     "serviceState": "ready",
+    "windowsScore": 96,
     "grade": "highRisk"
   },
   {
@@ -189,6 +194,7 @@
       }
     },
     "serviceState": "ready",
+    "windowsScore": 78,
     "grade": "moderate"
   },
   {
@@ -205,6 +211,7 @@
       }
     },
     "serviceState": "ready",
+    "windowsScore": null,
     "grade": "highRisk"
   },
   {
@@ -228,6 +235,7 @@
       }
     },
     "serviceState": "ready",
+    "windowsScore": null,
     "grade": "unknown"
   },
   {
@@ -250,6 +258,7 @@
       }
     },
     "serviceState": "ready",
+    "windowsScore": 96,
     "grade": "unknown"
   },
   {
