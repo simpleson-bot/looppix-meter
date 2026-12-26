@@ -81,7 +81,7 @@ sealed partial class SettingsWindow:Window {
         var status=Ui.Row(Ui.Text(app,"proxycheck 密钥（可不填）",11),keyStatus);
         ShowKeyStatus();
         return Section("网络纯净度",
-            Ui.Wrapped(app,"不填也能检测，但该网站可能拒绝 VPN 或代理地址。密钥加密后只存在这台电脑，检测时才发给 proxycheck.io。",11,Ui.Secondary(app.Dark)),
+            Ui.Wrapped(app,"不填也能检测，但 proxycheck.io 可能拒绝 VPN 或代理地址，这时会显示“无法判断”。密钥加密后只存在这台电脑，检测时才发给它。",11,Ui.Secondary(app.Dark)),
             status,keyNotice,keyInput,new StackPanel{Orientation=Orientation.Horizontal,Spacing=8,Children={save,keyClear}},
             Wide(Ui.Outlined(app,"去 proxycheck.io 免费注册 ↗","key-guide",()=>Ui.OpenUrl("https://proxycheck.io/"))));
     }

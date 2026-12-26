@@ -14,8 +14,10 @@ public enum PurityState { Idle, Checking, Ready, Offline, QuotaExhausted, RateLi
 public enum PurityGrade { APlus, A, B, C, D, F, Unknown }
 public enum PurityKeyState { Missing, Ready, Unreadable }
 
-public sealed record PurityDeduction(string Reason,int Points);
-public sealed record PuritySite(string Name,long? LatencyMs,string? CountryCode,string Status) {
+// Short is used when several reasons share the line.
+public sealed record PurityDeduction(string Reason,int Points,string Short);
+// SameExit is null without a response. Status alone cannot tell, because an unsupported region hides a different exit.
+public sealed record PuritySite(string Name,long? LatencyMs,string? CountryCode,string Status,bool? SameExit=null) {
     public string Country=>PurityText.ChineseCountry(CountryCode);
 }
 
@@ -48,7 +50,7 @@ public sealed record PurityResult(
 
 public static class PurityText {
     public static string Title(PurityState state,PurityGrade? grade=null)=>state switch {
-        PurityState.Idle=>"尚未检测",
+        PurityState.Idle=>"还没检测",
         PurityState.Checking=>"正在检测",
         PurityState.Ready=>GradeTitle(grade??PurityGrade.Unknown),
         PurityState.Offline=>"当前没有网络",
@@ -61,16 +63,16 @@ public static class PurityText {
         _=>"检测失败"
     };
     public static string Detail(PurityState state)=>state switch {
-        PurityState.Idle=>"点“检测”后，会访问 Claude、登录和人机验证服务、ChatGPT 共六个站点，再把主出口地址发给 proxycheck.io。结果不保存。",
-        PurityState.Checking=>"正在查询出口地址和风险标记，最多等 20 秒。",
+        PurityState.Idle=>"点“检测”后，会访问 6 个 AI 相关网站，看它们看到的出口是否一致，再把出口地址发给 proxycheck.io 查询。结果不保存，退出就清除。",
+        PurityState.Checking=>"正在访问 6 个网站并查询线路标记，最多等 20 秒。",
         PurityState.Ready=>"检测结果仅供参考。",
         PurityState.Offline=>"连上网络后，再点一次“检测”。",
-        PurityState.QuotaExhausted=>"该网站的免费次数用完了。请明天再试，或在设置里填入自己的密钥。",
-        PurityState.RateLimited=>"该网站提示请求太快。请稍等一会儿再检测。",
-        PurityState.NeedsKey=>"该网站拒绝了未登记的 VPN 或代理地址。填入自己的免费密钥后可再试。",
-        PurityState.InvalidKey=>"该网站不认已保存的密钥。请到设置里重新填写，或清除后再试。",
+        PurityState.QuotaExhausted=>"proxycheck.io 的免费次数用完了。请明天再试，或在设置里填入自己的密钥。",
+        PurityState.RateLimited=>"proxycheck.io 提示请求太快。请稍等一会儿再检测。",
+        PurityState.NeedsKey=>"proxycheck.io 拒绝了未登记的 VPN 或代理地址。填入自己的免费密钥后可再试。",
+        PurityState.InvalidKey=>"proxycheck.io 不认已保存的密钥。请到设置里重新填写，或清除后再试。",
         PurityState.KeyUnreadable=>"已保存的密钥读不出来，请到设置里清除后重填。",
-        PurityState.Denied=>"该网站没有说明原因。请稍后再试，或换一个网络。",
+        PurityState.Denied=>"proxycheck.io 没有说明原因。请稍后再试，或换一个网络。",
         _=>"没能完成查询。请检查网络，稍后再试。"
     };
     public static string GradeTitle(PurityGrade grade)=>grade switch {
@@ -90,17 +92,62 @@ public static class PurityText {
     };
     public static string Flag(bool? value)=>value switch {true=>"是",false=>"否",_=>"未知"};
     public static string ScoreSpoken(int? score)=>score is {} n?$"纯净度 {n}，越高越干净":"数值未知";
-    public static string Place(PurityResult r)=>string.Join(" · ",new[]{r.Country,r.Region,r.City}.OfType<string>().Distinct());
     public static string ChineseCountry(string? code) {
-        if(code is null)return "未知";
+        switch(code?.ToUpperInvariant()) {
+            case null:return "未知";
+            // Windows spells these out in full, which does not fit the rows.
+            case "CN":return "中国大陆";
+            case "HK":return "中国香港";
+            case "MO":return "中国澳门";
+            case "TW":return "中国台湾";
+        }
         try {
             var name=new RegionInfo("zh-Hans-"+code).NativeName;
             return name.Any(c=>c is >='\u4e00' and <='\u9fff')?name:code;
         }catch(ArgumentException){return "未知";}
     }
     public static string ResultDetail(PurityResult r)=>r.ExitCount==0?"出口无响应":
-        r.Score is null?"缺少部分风险标记，无法判断。":
-        r.Deductions.Count==0?"未发现扣分项。":string.Join("、",r.Deductions.Select(d=>$"{d.Reason} -{d.Points}"));
+        r.Score is null?MissingDetail(r):
+        r.Deductions.Count==0?"没有发现问题":string.Join("，",r.Deductions.Select(d=>$"{(r.Deductions.Count>2?d.Short:d.Reason)}（−{d.Points}）"));
+    // The same line for screen readers, without brackets and minus signs.
+    public static string ResultSpoken(PurityResult r)=>r.Score is null||r.Deductions.Count==0?ResultDetail(r):
+        string.Join("；",r.Deductions.Select(d=>$"{d.Reason}，扣 {d.Points} 分"));
+    static string MissingDetail(PurityResult r) {
+        var silent=r.Sites.Any(s=>s.SameExit is null);
+        var start=r.ExitCount>1?$"有 {r.ExitCount} 个不同出口，也":silent?"有网站无响应，也":"出口一致，但";
+        if(r.VpnOrProxy is null&&r.Hosting is null)return start+"没查到是不是 VPN 或机房，所以不打分。";
+        var missing=new[]{(r.Vpn,"VPN"),(r.Proxy,"代理"),(r.Hosting,"机房"),(r.Tor,"Tor"),(r.Compromised,"滥用记录")}.Where(x=>x.Item1 is null).Select(x=>x.Item2);
+        return start+$"没查到这些标记：{string.Join("、",missing)}，所以不打分。";
+    }
+    public const string NotFound="没查到";
+    // A residential line may still carry the data-centre mark that costs points.
+    public static string Line(PurityResult r)=>r.Hosting==true&&r.LineType!="机房托管线路"?r.LineType+" · 识别为机房":r.LineType;
+    public static string Region(PurityResult r)=>r.Country=="未知"?NotFound:r.Country+(r.Supported==false?" · 不支持":" · 支持");
+    public static string VpnProxy(PurityResult r)=>(r.Vpn,r.Proxy) switch {
+        (true,true)=>"识别为 VPN 和代理",(true,_)=>"识别为 VPN",(_,true)=>"识别为代理",(false,false)=>"未发现",_=>NotFound
+    };
+    public static string TorAbuse(PurityResult r)=>(r.Tor,r.Compromised) switch {
+        (false,false)=>"未发现",(null,null)=>NotFound,
+        (true,true)=>"识别为 Tor，有滥用记录",(true,false)=>"识别为 Tor",(false,true)=>"有滥用记录",
+        (true,null)=>"识别为 Tor，滥用记录没查到",(null,true)=>"有滥用记录，Tor 没查到",
+        (false,null)=>"滥用记录没查到",(null,false)=>"Tor 没查到"
+    };
+    public static string WarpState(PurityResult r)=>r.Warp switch {true=>"已开启",false=>"未开启",_=>NotFound};
+    // Counts exits, not the status words, so an unsupported region never hides a second exit.
+    public static string SiteSummary(PurityResult r) {
+        var same=r.Sites.Count(s=>s.SameExit==true);
+        var silent=r.Sites.Count(s=>s.SameExit is null);
+        if(silent==r.Sites.Count)return "无响应";
+        if(r.ExitCount==1&&silent==0)return "出口一致";
+        var part=same>1?$"{same} 个一致":r.ExitCount>1?$"{r.ExitCount} 个不同出口":"1 个有响应";
+        return silent==0?part:$"{part}，{silent} 个无响应";
+    }
+    public static string SiteValue(PuritySite s)=>s.Status!="一致"?s.Status:s.Country=="未知"?NotFound:s.Country;
+    public static string SiteSpoken(PuritySite s) {
+        if(s.SameExit is null)return s.Name+"，无响应。";
+        var place=s.Country=="未知"?"地区没查到":"地区"+s.Country+(s.Status=="不支持地区"?"，不支持":"");
+        return $"{s.Name}，延迟 {s.LatencyMs} 毫秒，{place}，{(s.SameExit==true?"出口一致":"出口不同")}。";
+    }
 }
 
 public static class IpAddressValidator {
@@ -184,14 +231,14 @@ public static class PurityEvaluator {
     public static IReadOnlyList<PurityDeduction> Deductions(PurityResult r) {
         if(!CanScore(r))return [];
         var list=new List<PurityDeduction>();
-        if(r.Supported==false)list.Add(new("地区不支持",50));
-        if(r.Tor==true)list.Add(new("Tor",35));
-        if(r.ExitCount>=3)list.Add(new("三个及以上出口",30));
-        if(r.Compromised==true)list.Add(new("滥用记录",24));
-        if(r.ExitCount==2)list.Add(new("两个出口",22));
-        if(r.VpnOrProxy==true)list.Add(new("VPN 或代理",18));
-        if(r.Hosting==true)list.Add(new("机房",14));
-        if(r.Warp==true)list.Add(new("WARP 开启",8));
+        if(r.Supported==false)list.Add(new("地区不支持",50,"地区不支持"));
+        if(r.Tor==true)list.Add(new("识别为 Tor",35,"Tor"));
+        if(r.ExitCount>=3)list.Add(new($"有 {r.ExitCount} 个不同出口",30,$"{r.ExitCount} 个出口"));
+        if(r.Compromised==true)list.Add(new("有滥用记录",24,"滥用记录"));
+        if(r.ExitCount==2)list.Add(new("有 2 个不同出口",22,"2 个出口"));
+        if(r.VpnOrProxy==true)list.Add(new(PurityText.VpnProxy(r),18,r is {Vpn:true,Proxy:true}?"VPN 和代理":r.Vpn==true?"VPN":"代理"));
+        if(r.Hosting==true)list.Add(new("机房线路",14,"机房"));
+        if(r.Warp==true)list.Add(new("WARP 已开启",8,"WARP"));
         return list;
     }
 }
@@ -353,7 +400,7 @@ public sealed class PurityClient:IDisposable {
     });
     readonly record struct Trace(string Name,string? Ip=null,long? LatencyMs=null,string? CountryCode=null,bool? Warp=null) {
         public PuritySite Site(string? mainIp)=>new(Name,LatencyMs,CountryCode,Ip is null?"无响应":
-            PurityEvaluator.Supported(CountryCode)==false?"不支持地区":Ip==mainIp?"一致":"出口不同");
+            PurityEvaluator.Supported(CountryCode)==false?"不支持地区":Ip==mainIp?"一致":"出口不同",Ip is null?null:Ip==mainIp);
         public override string ToString()=>Name;
     }
     readonly HttpClient http;

@@ -27,6 +27,12 @@ static class Ui {
         // Disabled must not look clickable: outline only, quieter text that still meets the contrast rule.
         b.Resources["ButtonBackgroundDisabled"]=Brushes.Transparent;b.Resources["ButtonBorderBrushDisabled"]=Brush(app.Dark?"#3A3B3E":"#DADADC");
         b.PropertyChanged+=(_,e)=>{if(e.Property==Avalonia.Input.InputElement.IsEnabledProperty&&b.Content is TextBlock label){label.Foreground=Brush(b.IsEnabled?Ink(app.Dark):Secondary(app.Dark));label.FontWeight=b.IsEnabled?FontWeight.SemiBold:FontWeight.Normal;}};AutomationProperties.SetAutomationId(b,id);return b;}
+    // The page's main action in the Looppix green. Disabled keeps the quiet outline of ActionButton.
+    public static Button FilledAction(MeterApp app,string text,string id,Action action){
+        var b=ActionButton(app,text,id,action,true);b.Background=b.BorderBrush=Brush("#157F50");States(b,Brush("#0F6640"),Brush("#0A4A2E"),Brush("#0F6640"));
+        void Label(){if(b.IsEnabled&&b.Content is TextBlock t)t.Foreground=Brushes.White;}Label();
+        b.PropertyChanged+=(_,e)=>{if(e.Property==Avalonia.Input.InputElement.IsEnabledProperty)Label();};return b;
+    }
     // A visible edge and fill, for places where a bare word would not read as something to click.
     public static Button Outlined(MeterApp app,string text,string id,Action action,string? help=null){
         var b=Button(app,text,action,11,help);b.Height=30;b.Padding=new Thickness(10,2);b.CornerRadius=new CornerRadius(7);b.HorizontalContentAlignment=HorizontalAlignment.Center;b.VerticalContentAlignment=VerticalAlignment.Center;b.BorderThickness=new Thickness(1);

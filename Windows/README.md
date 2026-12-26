@@ -28,13 +28,14 @@
 
 地区优先用 proxycheck 的国家代码，缺失时按站点顺序取首个有效地区。当前规则把 CN、HK、MO、RU、BY、KP、IR、SY、CU、VE、AF、CF、SD、SS 列为不支持。WARP 取首个有值的站点，除 `off` 外均算开启。地区和 WARP 未知时各自不扣分。
 
+- 结果页依次是等级和分数、扣分原因、线路信息，以及 6 个网站各自的延迟和地区，全部直接显示。网站卡右上角写明几个出口一致、几个无响应。内容超出屏幕时可以滚动，也可以用方向键、Page Up／Page Down、Home、End。
 - 系统已断网时不评分。在线但六站都没有有效出口时显示“出口无响应”，固定 20 分、F，不查询 proxycheck。
-- proxycheck 查询失败，或机房、VPN、代理、Tor、滥用记录中任一标记缺失时，保留本轮出口信息，显示“无法判断”，不给分。需要密钥时可到设置中填写。
-- 检测结果不保存。出口地址默认遮挡，点详情里的眼睛图标可临时查看。网络变化、睡眠唤醒或重新检测时，保留的旧数据标为“上次结果”，不会自动重查。
+- proxycheck 查询失败，或机房、VPN、代理、Tor、滥用记录中任一标记缺失时，保留本轮六站结果和原因，显示“无法判断”，不显示分数和等级条。需要密钥、密钥无效或次数用完时，页面上有“去设置填写密钥”按钮。
+- 检测结果不保存。出口地址默认遮挡，点旁边的眼睛图标可临时查看。网络变化、睡眠唤醒或重新检测时，保留的旧数据标为“上次结果”并改用灰字，不再显示大号等级和等级条，也不会自动重查。
 
 注意：只通过系统代理切换节点的 VPN 不会触发 Windows 的网络地址变化事件，切换代理后请手动点击重新检测。
 
-结果仅供参考，不代表 AI 平台的判断；用分流规则时，测到的是访问检测网站的线路。国家名用 Windows 自带的中文名称，缺少代码时显示“未知”；省市和运营商按该网站返回的原文显示，可能是英文。
+结果仅供参考，不代表 AI 平台的判断；用分流规则时，测到的是访问检测网站的线路。国家名用 Windows 自带的中文名称，中国香港、中国澳门、中国台湾、中国大陆用短名，查不到时显示“没查到”。运营商按 proxycheck.io 返回的原文显示，可能是英文。
 
 剩余大于 65% 绿色、35%～65% 黄色、低于 35% 红色，未知／离线／过期灰色。多个额度取剩余最少的一项。Plus／Pro 依据实际返回显示，不硬编码套餐。重置机会只显示次数与到期时间，不会消耗它。
 
@@ -68,6 +69,7 @@ Windows 与 WSL 的登录／历史目录可能不同，本版默认当前 Window
 - Mac：运行 `Windows/Scripts/build.sh`；可用 `LOOPPIX_DOTNET` 指定 dotnet 的完整路径。
 - 核心检查：`dotnet run --project Windows/LooppixMeter.Checks -c Release`；子进程模拟检查需要 Python 3。
 - 离屏界面检查：`dotnet run --project Windows/LooppixMeter.VisualChecks -c Release -- .build/visual-checks`。此检查不连接真实账号、不保存偏好，不代表 Windows 实机通过。
-- 离屏检查可分深浅色并行：先编译，再分别加 `--theme light` 和 `--theme dark`。加 `--owner .build/owner-preview` 只导出 2 倍清晰度的评审图。
+- 离屏检查可拆开并行：先编译，再分别加 `--theme light` 或 `--theme dark`，还可以加 `--size small`、`standard`、`large`、`extraLarge` 只跑一档字号。加 `--purity-shots <目录>` 只导出纯净度各状态的图。加 `--owner .build/owner-preview` 只导出 2 倍清晰度的评审图。
 - 更新界面的模拟状态：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --update available`，不联网、不保存设置。可选状态见 `MeterApp.cs` 里的 `UpdateScenes`。离屏检查加 `--update-shots <目录>` 只导出这些状态的图。
+- 纯净度的模拟结果：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --purity two-exits`，点“检测”后显示，不联网。可选状态见 `MeterApp.cs` 里的 `PurityScenes`。
 - 包检查：`python3 Windows/Scripts/verify-packages.py`（需要 7-Zip）。

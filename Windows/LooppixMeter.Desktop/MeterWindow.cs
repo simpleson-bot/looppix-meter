@@ -18,7 +18,7 @@ sealed partial class MeterWindow:Window {
     Task RefreshTool()=>Codex?M.Service.Refresh(manual:true):M.Antigravity.Refresh(manual:true);
     internal void SelectTool(QuotaToolId tool){M.Prefs.SelectedTool=tool==QuotaToolId.Antigravity?"antigravity":"codex";M.Save();Refresh();if(IsVisible)PositionAtTray();}
     public MeterWindow(MeterApp app){this.app=app;Title="Looppix Meter";Width=340;SizeToContent=SizeToContent.Height;CanResize=false;ShowInTaskbar=false;Topmost=true;WindowDecorations=Avalonia.Controls.WindowDecorations.None;Background=Brushes.Transparent;Ui.Fit(this);
-        Deactivated+=(_,_)=>{if(!Program.Preview)Hide();};KeyDown+=(_,e)=>{if(e.Key==Key.Escape){e.Handled=true;if(purityPage)ClosePurity();else Hide();}else if(e.Key==Key.R&&e.KeyModifiers.HasFlag(KeyModifiers.Control)&&!purityPage)_ =RefreshTool();};
+        Deactivated+=(_,_)=>{if(!Program.Preview)Hide();};KeyDown+=(_,e)=>{if(e.Key==Key.Escape){e.Handled=true;if(purityPage)ClosePurity();else Hide();}else if(e.Key==Key.R&&e.KeyModifiers.HasFlag(KeyModifiers.Control)&&!purityPage)_ =RefreshTool();else if(purityPage&&!e.Handled)e.Handled=ScrollByKey(e.Key);};
         // Hiding the panel counts as leaving the page: the address is masked again next time; showing resumes countdown.
         PropertyChanged+=(_,e)=>{if(e.Property!=IsVisibleProperty)return;if(!IsVisible){showAddress=false;countdown?.Stop();countdown=null;}else if(purityPage&&purityCheckButton is not null){UpdateCheckButton(purityCheckButton);}};}
     public void PositionAtTray(){var screen=Screens.ScreenFromPoint(Position)??Screens.Primary;if(screen is null)return;var area=screen.WorkingArea;var scale=screen.Scaling;var h=Height>0&&double.IsFinite(Height)?Height:520;if(Content is Control content){content.Measure(new Size(340,double.PositiveInfinity));h=content.DesiredSize.Height;}Position=new PixelPoint(area.Right-(int)(352*scale),Math.Max(area.Y+8,area.Bottom-(int)((h+12)*scale)));}
@@ -81,7 +81,10 @@ sealed partial class MeterWindow:Window {
         return (parts,reserve);
     }
     void Present(Control root,IBrush background){
-        Content=new Border{Background=background,CornerRadius=new CornerRadius(14),BorderBrush=Ui.Brush(app.Dark?"#55565A":"#CCCCCF"),BorderThickness=new Thickness(.5),Child=new ScrollViewer{Content=root,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled},ClipToBounds=true};
+        var offset=purityPage&&page is not null?page.Offset:default;var scroll=new ScrollViewer{Content=root,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};page=purityPage?scroll:null;
+        Content=new Border{Background=background,CornerRadius=new CornerRadius(14),BorderBrush=Ui.Brush(app.Dark?"#55565A":"#CCCCCF"),BorderThickness=new Thickness(.5),Child=scroll,ClipToBounds=true};
+        // A rebuild (the eye, a finished check) must not throw a scrolled reader back to the top.
+        if(offset!=default){UpdateLayout();scroll.Offset=offset;}
         RestoreFocus();
     }
     Control Tabs(){

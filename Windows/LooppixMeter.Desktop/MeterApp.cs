@@ -56,7 +56,7 @@ public sealed class MeterApp:Application {
     public void ShowSettings(bool focusKey){panel?.Hide();if(settings is null){settings=new SettingsWindow(this);settings.Closed+=(_,_)=>settings=null;}settings.Show();settings.Activate();if(focusKey)settings.FocusKey();}
     public void ShowUpdate(){ShowSettings(false);settings?.FocusUpdate();}
     public async void ShowAbout(){var w=Ui.Dialog(this,"关于 Looppix Meter",new TextBlock{Text=AboutText,TextWrapping=TextWrapping.Wrap,Foreground=Ui.Brush(Ui.Ink(Dark))});w.Show();await Task.CompletedTask;}
-    internal static readonly string AboutText=MeterVersion.Name+" Windows 测试版 · LOOPPIX STUDIO\n\n读取 Codex 和 Antigravity 两个工具的剩余额度，平时每五分钟更新一次。Antigravity 可在设置里关闭。\nToken 分布只统计本机 Codex 的输入＋输出（含缓存），不等于会员额度扣减。\n网络纯净度只在你点“检测”时联网，先访问六个站点，再把主出口地址发给 proxycheck.io，结果不保存。\n不上传对话，不读取登录凭据，不使用重置机会。\n\n非 OpenAI、Google 官方产品。\n当前版本未进行 Windows 代码签名。";
+    internal static readonly string AboutText=MeterVersion.Name+" Windows 测试版 · LOOPPIX STUDIO\n\n读取 Codex 和 Antigravity 两个工具的剩余额度，平时每五分钟更新一次。Antigravity 可在设置里关闭。\nToken 分布只统计本机 Codex 的输入＋输出（含缓存），不等于会员额度扣减。\n网络纯净度只在你点“检测”时联网，先访问 6 个 AI 相关网站，再把出口地址发给 proxycheck.io 查询，结果不保存。\n不上传对话，不读取登录凭据，不使用重置机会。\n\n非 OpenAI、Google 官方产品。\n当前版本未进行 Windows 代码签名。";
     bool exiting;internal bool Exiting=>exiting;
     public async void Exit(){if(exiting)return;exiting=true;wait?.Unregister(null);showEvent?.Dispose();tray?.Dispose();await Controller.DisposeAsync();if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime d)d.Shutdown();}
 }
@@ -91,7 +91,7 @@ public sealed class MeterController: IAsyncDisposable {
     int agyProbeGeneration;
     readonly object agyProbeGate=new();
     // Simulated purity check for previews; layout checks swap it to reach every state without a network.
-    internal Func<Task<(PurityState State,PurityResult? Result)>> DemoCheck=async()=>{await Task.Delay(900);return (PurityState.Ready,Demo.Purity(PurityGrade.B));};
+    internal Func<Task<(PurityState State,PurityResult? Result)>> DemoCheck=async()=>{await Task.Delay(900);return Program.PreviewPurity is {} scene?Demo.PurityScene(scene):(PurityState.Ready,Demo.Purity(PurityGrade.B));};
     internal TimeSpan DemoClock;
     public MeterController(
         bool preview,
@@ -241,8 +241,27 @@ static class Demo {
             PurityGrade.Unknown=>new PurityResult("203.0.113.61",sample.CheckedAt,"DE"),
             _=>sample
         };
-        return result with {Sites=PurityClient.Targets.Select((t,i)=>new PuritySite(t.Name,65+i*10,result.CountryCode,
-            result.Supported==false?"不支持地区":"一致")).ToArray()};
+        return WithSites(result);
+    }
+    // Sites listed in other left through a second exit, those in silent never answered.
+    static PurityResult WithSites(PurityResult r,int[]? other=null,int[]? silent=null)=>r with {Sites=PurityClient.Targets.Select((t,i)=>
+        silent?.Contains(i)==true?new PuritySite(t.Name,null,null,"无响应"):
+        new PuritySite(t.Name,65+i*10,r.CountryCode,r.Supported==false?"不支持地区":other?.Contains(i)==true?"出口不同":"一致",other?.Contains(i)!=true)).ToArray()};
+    internal static readonly string[] PurityScenes=["two-exits","unsupported","partial","no-response","unmarked","needs-key","mixed"];
+    internal static (PurityState State,PurityResult? Result) PurityScene(string scene) {
+        var clean=Purity(PurityGrade.APlus);
+        var unmarked=new PurityResult("203.0.113.61",clean.CheckedAt,"US",Warp:false);
+        return scene switch {
+            "two-exits"=>(PurityState.Ready,WithSites(clean with {Ip="198.51.100.24",ExitCount=2},other:[5])),
+            "unsupported"=>(PurityState.Ready,WithSites(clean with {CountryCode="HK",Region=null,City=null,Provider="示例主机商",NetworkType="Hosting",Vpn=true,Hosting=true})),
+            "partial"=>(PurityState.Ready,WithSites(clean,silent:[3,5])),
+            "no-response"=>(PurityState.Ready,WithSites(new PurityResult(null,clean.CheckedAt,ExitCount:0),silent:[0,1,2,3,4,5])),
+            "unmarked"=>(PurityState.Ready,WithSites(unmarked)),
+            "needs-key"=>(PurityState.NeedsKey,WithSites(unmarked)),
+            // An unsupported region, a second exit and a silent site at the same time.
+            "mixed"=>(PurityState.Ready,WithSites(clean with {CountryCode="HK",Region=null,City=null,ExitCount=2,Proxy=true},other:[4],silent:[2])),
+            _=>throw new ArgumentException("Unknown purity scene "+scene)
+        };
     }
     public static Snapshot Quota()=>new([new("codex:primary","codex","Codex",86,300,DateTimeOffset.Now.AddHours(3)),new("codex:secondary","codex","Codex",72,10080,DateTimeOffset.Now.AddDays(3))],DateTimeOffset.Now,false,new(2,[DateTimeOffset.Now.AddDays(2),DateTimeOffset.Now.AddDays(7)]));
 }
