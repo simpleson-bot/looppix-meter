@@ -49,7 +49,9 @@ public sealed class MeterApp:Application {
         tray.ToolTipText=TrayTip;tray.Icon=Brand.Tray(Palette.Status(Controller.Prefs,Controller.TrayState,Dark,true),TrayNumber);}
     internal string TrayTip=>"Looppix Meter\n"+QuotaSummary.TrayText(Controller.Tools);
     internal double? TrayNumber=>Controller.Prefs.ShowPercentage?Controller.TrayTool?.Snapshot?.Tightest?.Remaining:null;
-    public void ShowPanel(){panel??=new MeterWindow(this);if(panel.IsVisible){panel.Hide();return;}panel.Refresh();panel.Show();panel.PositionAtTray();panel.Activate();_ =Controller.RefreshAll(opened:true);}
+    internal MeterWindow? Panel=>panel;
+    // Alt+F4 really closes the panel; a closed window can never be shown again, so the next opening needs a new one.
+    public void ShowPanel(){if(panel is null){panel=new MeterWindow(this);panel.Closed+=(_,_)=>panel=null;}if(panel.IsVisible){panel.Hide();return;}panel.Refresh();panel.Show();panel.PositionAtTray();panel.Activate();_ =Controller.RefreshAll(opened:true);}
     public void ShowAnalysis(string? project=null,string? task=null){panel?.Hide();if(analysis is null){analysis=new AnalysisWindow(this);analysis.Closed+=(_,_)=>analysis=null;}analysis.Select(project,task);analysis.Show();analysis.Activate();}
     public void ShowSettings()=>ShowSettings(false);
     internal SettingsWindow? Settings=>settings;
