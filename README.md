@@ -4,7 +4,7 @@
 
 Looppix Meter 是一款中文桌面小工具，常驻 Windows 右下角托盘或 Mac 菜单栏。不用打开网页，就能看到 Codex 和 Antigravity 的剩余额度，还能随手检查当前网络的纯净度。
 
-> 0.9.5 测试版 · Looppix Studio 出品 · 非 OpenAI、Google 官方产品
+> Windows 0.9.6 测试版，Mac 0.9.5 测试版 · Looppix Studio 出品 · 非 OpenAI、Google 官方产品
 
 | Codex 额度 | Antigravity 额度 | 网络纯净度 |
 |:---:|:---:|:---:|
