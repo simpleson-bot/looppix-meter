@@ -98,7 +98,7 @@ sealed class SettingsWindow:Window {
         body.Children.Add(Section("外观",Appearance()));
         body.Children.Add(CodexSection());body.Children.Add(AntigravitySection());body.Children.Add(PuritySection());
         body.Children.Add(Wide(Ui.Outlined(app,"退出 Looppix Meter","app-exit",app.Exit)));
-        body.Children.Add(Ui.Wrapped(app,"0.9.5 Windows 测试版 · 非 OpenAI、Google 官方产品",10,Ui.Secondary(app.Dark)));
+        body.Children.Add(Ui.Wrapped(app,MeterVersion.Name+" Windows 测试版 · 非 OpenAI、Google 官方产品",10,Ui.Secondary(app.Dark)));
         if(!string.IsNullOrEmpty(typed))keyInput!.Text=typed;
         foreach(var f in new[]{codexMore!,agyMore!})SetOpen(f.Group,open.Contains(f.Group));OpenOnTrouble();
         scroll=new ScrollViewer{Content=body,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled};

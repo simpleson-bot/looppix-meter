@@ -4,8 +4,21 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 import hashlib,json,os,shutil,struct,subprocess,zipfile
 ROOT=Path(__file__).resolve().parents[2]
+from xml.etree import ElementTree
+props=ElementTree.parse(ROOT/'Windows/Directory.Build.props')
+VERSION=props.findtext('.//Version')
+BUILD=props.findtext('.//MeterBuild')
 # Windows NSIS defaults to the local ANSI code page. Unix NSIS uses UTF-8.
 NSIS=['makensis','/INPUTCHARSET','UTF8','/OUTPUTCHARSET','UTF8'] if os.name=='nt' else ['makensis']
+prefix='/' if os.name=='nt' else '-'
+NSIS.extend([prefix+'DVERSION='+VERSION,prefix+'DBUILD='+BUILD])
+
+def inventory(folder):
+    # Files owned by this architecture only. A future update must not replace user files.
+    index=folder/'meter-files.json'
+    entries={p.relative_to(folder).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
+             for p in sorted(folder.rglob('*')) if p.is_file() and p!=index}
+    index.write_text(json.dumps(entries,indent=2),encoding='utf-8')
 
 def package(arch):
     folder=ROOT/f'.build/windows-publish/win-{arch}'
@@ -13,6 +26,7 @@ def package(arch):
     shutil.copy2(ROOT/'Windows/README.md',folder/'使用说明.md')
     shutil.copy2(ROOT/'Windows/Docs/隐私说明.md',folder/'隐私说明.md')
     shutil.copytree(ROOT/'Windows/Assets/Notices',folder/'Notices',dirs_exist_ok=True)
+    inventory(folder)
     files=sorted(p for p in folder.rglob('*') if p.is_file())
     lines=['; Generated from the exact payload. Do not remove unrelated user files.']
     for p in files:
@@ -21,7 +35,7 @@ def package(arch):
     for p in sorted((p for p in folder.rglob('*') if p.is_dir()),key=lambda p:len(p.parts),reverse=True):
         lines.append('RMDir "$INSTDIR\\'+str(p.relative_to(folder)).replace('/','\\')+'"')
     (ROOT/f'Windows/Scripts/uninstall-files-{arch}.nsh').write_text('\n'.join(lines)+'\n',encoding='utf-8')
-    with zipfile.ZipFile(ROOT/f'dist/Looppix-Meter-0.9.5-beta-windows-{arch}-portable.zip','w',zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(ROOT/f'dist/Looppix-Meter-{VERSION}-beta-windows-{arch}-portable.zip','w',zipfile.ZIP_DEFLATED) as z:
         for p in files:z.write(p,'Looppix Meter/'+str(p.relative_to(folder)))
     prefix='/' if os.name=='nt' else '-'
     result=subprocess.run([*NSIS,prefix+'V2',prefix+'WX',prefix+f'DARCH={arch}',prefix+f'DPAYLOAD={folder}',str(ROOT/'Windows/Scripts/installer.nsi')],cwd=ROOT,capture_output=True,encoding='utf-8')
@@ -47,6 +61,7 @@ def package_universal():
         shutil.copy2(ROOT/'Windows/README.md',folder/'使用说明.md')
         shutil.copy2(ROOT/'Windows/Docs/隐私说明.md',folder/'隐私说明.md')
         shutil.copytree(ROOT/'Windows/Assets/Notices',folder/'Notices',dirs_exist_ok=True)
+        inventory(folder)
         stages[arch]=folder
         shipped_files.update(p.relative_to(folder) for p in folder.rglob('*') if p.is_file())
         shipped_dirs.update(p.relative_to(folder) for p in folder.rglob('*') if p.is_dir())
@@ -64,13 +79,13 @@ def package_universal():
     return 'universal'
 
 def source_and_hashes(universal=True):
-    source_name='Looppix-Meter-0.9.5-windows-universal-source.zip' if universal else 'Looppix-Meter-0.9.5-windows-source.zip'
+    source_name=f'Looppix-Meter-{VERSION}-windows-universal-source.zip' if universal else f'Looppix-Meter-{VERSION}-windows-source.zip'
     with zipfile.ZipFile(ROOT/'dist'/source_name,'w',zipfile.ZIP_DEFLATED) as z:
         for p in sorted((ROOT/'Windows').rglob('*')):
             rel=p.relative_to(ROOT)
-            if p.is_file() and p.name!='package-check.json' and not any(x in {'bin','obj','.DS_Store','__pycache__'} for x in rel.parts):z.write(p,rel)
+            if p.is_file() and (p.name=='mark-paths.json' or p.suffix.lower() in {'.cs','.csproj','.props','.manifest','.ico','.png','.svg','.txt','.md','.py','.nsi','.nsh','.ps1','.sh'}) and not any(x in {'bin','obj','.DS_Store','__pycache__'} for x in rel.parts):z.write(p,rel)
         for p in [ROOT/'Assets/looppix-mark.svg',ROOT/'Assets/mark-paths.json',ROOT/'Tests/MeterCoreTests/Fixtures/quota-cases.json']:z.write(p,p.relative_to(ROOT))
-    files=sorted(p for p in (ROOT/'dist').glob('Looppix-Meter-0.9.5-*') if 'windows' in p.name)
+    files=sorted(p for p in (ROOT/'dist').glob(f'Looppix-Meter-{VERSION}-*') if 'windows' in p.name)
     result={p.name:{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in files}
     (ROOT/'dist/WINDOWS-SHA256SUMS.txt').write_text('\n'.join(v['sha256']+'  '+name for name,v in result.items())+'\n',encoding='utf-8')
     (ROOT/'Windows/Docs/package-check.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')

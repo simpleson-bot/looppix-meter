@@ -688,6 +688,7 @@ if mode=='tree':
   agy.SetEnabled(true);Check(agy.State==MeterState.Yellow,"agy demo can be switched back on");
  }
  var toolPrefs=new Preferences{SelectedTool="other"};toolPrefs.Normalize();Check(toolPrefs.SelectedTool=="codex","unknown saved tool falls back to Codex");
+ await UpdateChecks.Run(temp,Check);
 }finally{Directory.Delete(temp,true);}
 Console.WriteLine($"{(failed.Count==0?"PASS":"FAIL")}: {count} checks; {failed.Count} failures");foreach(var f in failed.Take(20))Console.WriteLine("FAIL "+f);return failed.Count==0?0:1;
 sealed class FakeHandler(Func<HttpRequestMessage,CancellationToken,Task<HttpResponseMessage>> send):HttpMessageHandler {

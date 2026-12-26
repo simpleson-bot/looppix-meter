@@ -29,7 +29,7 @@ public sealed class RpcClient {
                     }
                 }
             }
-            await Send(new{id=1,method="initialize",@params=new{clientInfo=new{name="looppix_meter",title="Looppix Meter",version="0.9.5"}}});await Response(1);
+            await Send(new{id=1,method="initialize",@params=new{clientInfo=new{name="looppix_meter",title="Looppix Meter",version=MeterVersion.Name}}});await Response(1);
             await Send(new{method="initialized",@params=new{}});await Send(new{id=2,method="account/rateLimits/read"});return QuotaParser.Parse(await Response(2));
         }
         // Cancelling stops the process, which can look like a broken reply before the cancellation itself is seen.

@@ -1,1 +1,14 @@
-<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><LangVersion>latest</LangVersion><Version>0.9.5</Version><Deterministic>true</Deterministic><NuGetAudit>true</NuGetAudit></PropertyGroup></Project>
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <Version>0.9.5</Version>
+    <MeterBuild>16</MeterBuild>
+    <FileVersion>$(Version).$(MeterBuild)</FileVersion>
+    <AssemblyVersion>$(FileVersion)</AssemblyVersion>
+    <Deterministic>true</Deterministic>
+    <NuGetAudit>true</NuGetAudit>
+  </PropertyGroup>
+</Project>

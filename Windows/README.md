@@ -1,10 +1,10 @@
-# Looppix Meter · Windows 0.9.5 测试版
+# Looppix Meter · Windows 测试版
 
-以 Mac 0.9.5 为基准：右下角托盘 Looppix 图标显示额度状态；点击展开 340 点宽面板。支持 Intel/AMD 64 位（x64）和 Windows ARM64，推荐 Windows 11；Windows 10 的材质和系统支持需单独验证。
+右下角托盘 Looppix 图标显示额度状态；点击展开 340 点宽面板。支持 Intel/AMD 64 位（x64）和 Windows ARM64，推荐 Windows 11；Windows 10 的材质和系统支持需单独验证。
 
 ## 安装与使用
 
-1. 使用 **`Looppix-Meter-0.9.5-beta-windows-Setup.exe` 通用安装包**。安装程序自动识别 Intel／AMD（x64）或 ARM64，并只安装对应程序；无需选择架构，无需联网下载运行时。不支持 32 位 Windows。
+1. 使用 **`Looppix-Meter-<版本号>-beta-windows-Setup.exe` 通用安装包**。安装程序自动识别 Intel／AMD（x64）或 ARM64，并只安装对应程序；无需选择架构，无需联网下载运行时。不支持 32 位 Windows。
 2. 安装到当前用户目录，无需管理员权限。完成后从开始菜单启动。图标可能被 Windows 收进托盘的“显示隐藏图标”。
 3. 提前安装并使用 ChatGPT 账号登录 Windows 版 Codex 或 Codex CLI。不需要 API Key，不要求粘贴密码或 Token。
 4. 若提示未找到，在设置里选择原生 `codex.exe`。npm 的 `.cmd` 不是可执行文件；工具会尝试在安装目录里找到对应原生 CLI。

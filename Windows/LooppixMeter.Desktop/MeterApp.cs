@@ -19,13 +19,14 @@ public sealed class MeterApp:Application {
         // Ticks, sliders, focus and selection follow the Looppix greens instead of the system blue.
         [ThemeVariant.Light]=new ColorPaletteResources{Accent=Color.Parse("#157F50")},[ThemeVariant.Dark]=new ColorPaletteResources{Accent=Color.Parse("#2B9B66")}}});Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude(new Uri("avares://LooppixMeter/")){Source=new Uri("avares://Avalonia.Controls.ColorPicker/Themes/Fluent/Fluent.xaml")});}
     public override void OnFrameworkInitializationCompleted(){if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop){
-        Controller=new MeterController(Program.Preview);Controller.Changed+=Changed;
+        Controller=new MeterController(Program.Preview);Controller.Changed+=Changed;Controller.Updates.ExitRequested+=Exit;
         ApplyTheme();ActualThemeVariantChanged+=(_,_)=>{panel?.Refresh();analysis?.Refresh();settings?.RefreshColors();UpdateTray();};
         tray=new TrayIcon{ToolTipText="Looppix Meter · 正在连接",Icon=Brand.Tray("#999999"),Command=new ActionCommand(ShowPanel)};
         tray.Menu=TrayMenu();TrayIcon.SetIcons(this,[tray]);UpdateTray();
         if(OperatingSystem.IsWindows()&&!Program.Preview){showEvent=new EventWaitHandle(false,EventResetMode.AutoReset,"Local\\LooppixMeterShow-"+Environment.UserName);wait=ThreadPool.RegisterWaitForSingleObject(showEvent,(_,_)=>Dispatcher.UIThread.Post(ShowPanel),null,-1,false);}
         desktop.ShutdownRequested+=(_,e)=>{if(!exiting){e.Cancel=true;Exit();}};
         if(Program.Preview||Environment.GetCommandLineArgs().Contains("--show"))ShowPanel();
+        if(OperatingSystem.IsWindows()&&!Program.Preview)UpdateInstaller.ConfirmStartup();
         _=Controller.StartAsync();
     }base.OnFrameworkInitializationCompleted();}
     internal NativeMenu TrayMenu(){
@@ -46,13 +47,14 @@ public sealed class MeterApp:Application {
     internal SettingsWindow? Settings=>settings;
     public void ShowSettings(bool focusKey){panel?.Hide();if(settings is null){settings=new SettingsWindow(this);settings.Closed+=(_,_)=>settings=null;}settings.Show();settings.Activate();if(focusKey)settings.FocusKey();}
     public async void ShowAbout(){var w=Ui.Dialog(this,"关于 Looppix Meter",new TextBlock{Text=AboutText,TextWrapping=TextWrapping.Wrap,Foreground=Ui.Brush(Ui.Ink(Dark))});w.Show();await Task.CompletedTask;}
-    internal const string AboutText="0.9.5 Windows 测试版 · LOOPPIX STUDIO\n\n读取 Codex 和 Antigravity 两个工具的剩余额度，平时每五分钟更新一次。Antigravity 可在设置里关闭。\nToken 分布只统计本机 Codex 的输入＋输出（含缓存），不等于会员额度扣减。\n网络纯净度只在你点“检测”时联网，会把出口地址发给 ipify.org 和 proxycheck.io，结果不保存。\n不上传对话，不读取登录凭据，不使用重置机会。\n\n非 OpenAI、Google 官方产品。\n当前版本未进行 Windows 代码签名。";
+    internal static readonly string AboutText=MeterVersion.Name+" Windows 测试版 · LOOPPIX STUDIO\n\n读取 Codex 和 Antigravity 两个工具的剩余额度，平时每五分钟更新一次。Antigravity 可在设置里关闭。\nToken 分布只统计本机 Codex 的输入＋输出（含缓存），不等于会员额度扣减。\n网络纯净度只在你点“检测”时联网，会把出口地址发给 ipify.org 和 proxycheck.io，结果不保存。\n不上传对话，不读取登录凭据，不使用重置机会。\n\n非 OpenAI、Google 官方产品。\n当前版本未进行 Windows 代码签名。";
     bool exiting;internal bool Exiting=>exiting;
     public async void Exit(){if(exiting)return;exiting=true;wait?.Unregister(null);showEvent?.Dispose();tray?.Dispose();await Controller.DisposeAsync();if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime d)d.Shutdown();}
 }
 sealed class ActionCommand(Action action):ICommand { public event EventHandler? CanExecuteChanged{add{}remove{}}public bool CanExecute(object? p)=>true;public void Execute(object? p)=>action();}
 public sealed class MeterController: IAsyncDisposable {
     public Preferences Prefs {get;}
+    public UpdateService Updates {get;}
     public MeterService Service {get;}
     public AntigravityService Antigravity {get;}
     public PurityService Purity {get;}
@@ -96,6 +98,8 @@ public sealed class MeterController: IAsyncDisposable {
         this.agyProbeTimeout=agyProbeTimeout??TimeSpan.FromSeconds(5);
         this.saveAction=saveAction;
         Prefs=initialPrefs??(preview?new():Preferences.Load());
+        Updates=new UpdateService(Prefs,()=>Save(),(path,build,ct)=>OperatingSystem.IsWindows()
+            ?UpdateInstaller.Launch(path,build,ct):throw new PlatformNotSupportedException(),preview);
         Service=codexService??(preview?new(Demo.Quota()):new(ct=>CodexLocator.FindAsync(Prefs.CodexPath,ct)));
         if(preview){
             Antigravity=simulated??new AntigravityService(demo:Demo.Antigravity());
@@ -129,6 +133,7 @@ public sealed class MeterController: IAsyncDisposable {
         NetworkChange.NetworkAddressChanged+=NetworkAddress;
         if(OperatingSystem.IsWindows())SystemEvents.PowerModeChanged+=Power;
         var available=NetworkInterface.GetIsNetworkAvailable();
+        Updates.Start(available,Environment.GetCommandLineArgs().Contains("--update-failed"));
         Service.Network(available);
         Antigravity.Network(available);
         Purity.Network(available);
@@ -171,17 +176,17 @@ public sealed class MeterController: IAsyncDisposable {
         if(automatic&&!preview)_ =ProbeAntigravityAsync(path);
     }
     void Notify()=>Changed?.Invoke();
-    void Network(object? sender,NetworkAvailabilityEventArgs e){Service.Network(e.IsAvailable);Antigravity.Network(e.IsAvailable);Purity.Network(e.IsAvailable);}
+    void Network(object? sender,NetworkAvailabilityEventArgs e){Dispatcher.UIThread.Post(()=>Updates.Network(e.IsAvailable));Service.Network(e.IsAvailable);Antigravity.Network(e.IsAvailable);Purity.Network(e.IsAvailable);}
     void NetworkAddress(object? sender,EventArgs e)=>Purity.NetworkChanged();
     internal void SimulateNetworkAddressChanged()=>NetworkAddress(null,EventArgs.Empty);
-    internal void SimulateWake(){sleeping=false;Service.Wake();Antigravity.Wake();Purity.NetworkChanged();}
-    void Power(object sender,PowerModeChangedEventArgs e){if(!OperatingSystem.IsWindows())return;if(e.Mode==PowerModes.Suspend){sleeping=true;Service.Sleep();Antigravity.Sleep();}else if(e.Mode==PowerModes.Resume){sleeping=false;Service.Wake();Antigravity.Wake();Purity.NetworkChanged();}}
+    internal void SimulateWake(){sleeping=false;Dispatcher.UIThread.Post(()=>Updates.Sleep(false));Service.Wake();Antigravity.Wake();Purity.NetworkChanged();}
+    void Power(object sender,PowerModeChangedEventArgs e){if(!OperatingSystem.IsWindows())return;if(e.Mode==PowerModes.Suspend){sleeping=true;Dispatcher.UIThread.Post(()=>Updates.Sleep(true));Service.Sleep();Antigravity.Sleep();}else if(e.Mode==PowerModes.Resume){sleeping=false;Dispatcher.UIThread.Post(()=>Updates.Sleep(false));Service.Wake();Antigravity.Wake();Purity.NetworkChanged();}}
     async Task RunIndex(){while(!stopping.IsCancellationRequested){try{if(!sleeping){var home=Prefs.CodexHome;index??=new(home,Path.Combine(Preferences.DataDirectory,"usage-index-windows-v1.json"));var current=index;var result=await Task.Run(()=>current.Scan(stopping.Token));if(home!=Prefs.CodexHome||!ReferenceEquals(current,index))continue;
             var first=IndexedAt is null;var dataChanged=first||!result.Tasks.SequenceEqual(Usage.Tasks)||result.Files!=Usage.Files||result.Active!=Usage.Active||result.Unreadable!=Usage.Unreadable||result.Skipped!=Usage.Skipped;if(dataChanged){Usage=result;Titles=await Task.Run(()=>UsageIndex.Titles(home));IndexedAt=DateTimeOffset.Now;Notify();}}
             var priorCodex=Service.State;var priorAgy=Antigravity.State;_ =Service.Refresh();_ =Antigravity.Refresh();if(priorCodex!=Service.State||priorAgy!=Antigravity.State)Notify();await Task.Delay(5000,stopping.Token);
         }catch(OperationCanceledException){break;}catch{await Task.Delay(5000,stopping.Token);}}}
     public void ChangeRecordsHome(){index=null;IndexedAt=null;Usage=new([],0,0,0,0,0);Save();}
-    public async ValueTask DisposeAsync(){stopping.Cancel();NetworkChange.NetworkAvailabilityChanged-=Network;NetworkChange.NetworkAddressChanged-=NetworkAddress;if(OperatingSystem.IsWindows())SystemEvents.PowerModeChanged-=Power;Purity.Dispose();await Task.WhenAll(Service.DisposeAsync().AsTask(),Antigravity.DisposeAsync().AsTask());if(worker is not null)try{await worker.WaitAsync(TimeSpan.FromSeconds(3));}catch{}stopping.Dispose();}
+    public async ValueTask DisposeAsync(){stopping.Cancel();NetworkChange.NetworkAvailabilityChanged-=Network;NetworkChange.NetworkAddressChanged-=NetworkAddress;if(OperatingSystem.IsWindows())SystemEvents.PowerModeChanged-=Power;Purity.Dispose();await Task.WhenAll(Updates.DisposeAsync().AsTask(),Service.DisposeAsync().AsTask(),Antigravity.DisposeAsync().AsTask());if(worker is not null)try{await worker.WaitAsync(TimeSpan.FromSeconds(3));}catch{}stopping.Dispose();}
     public async Task OpenCodex(){if(Program.Preview)return;try{var path=await CodexLocator.FindAsync(Prefs.CodexPath);if(path is not null){var parent=Path.GetDirectoryName(path)!;for(int i=0;i<4&&parent.Length>3;i++){var app=Path.Combine(parent,"Codex.exe");var chat=Path.Combine(parent,"ChatGPT.exe");if(File.Exists(app)&&!string.Equals(app,path,StringComparison.OrdinalIgnoreCase)){System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(app){UseShellExecute=true});return;}if(File.Exists(chat)){System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(chat){UseShellExecute=true});return;}parent=Path.GetDirectoryName(parent)??"";}}}catch{}Ui.OpenUrl("https://learn.chatgpt.com/docs/app/windows");}
 }
 static class Demo {

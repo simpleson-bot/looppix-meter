@@ -18,7 +18,6 @@ Unicode true
 !endif
 !endif
 !define PRODUCT "Looppix Meter"
-!define VERSION "0.9.5"
 !if "${ARCH}" == "universal"
 Name "${PRODUCT} ${VERSION} Windows 通用测试版"
 OutFile "..\..\dist\Looppix-Meter-${VERSION}-beta-windows-Setup.exe"
@@ -33,10 +32,10 @@ InstallDirRegKey HKCU "Software\Looppix\Meter" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 SetCompressorDictSize 32
-VIProductVersion "0.9.5.16"
+VIProductVersion "${VERSION}.${BUILD}"
 VIAddVersionKey /LANG=2052 "ProductName" "Looppix Meter"
 VIAddVersionKey /LANG=2052 "FileDescription" "Looppix Meter Windows 测试版安装程序"
-VIAddVersionKey /LANG=2052 "FileVersion" "0.9.5.16"
+VIAddVersionKey /LANG=2052 "FileVersion" "${VERSION}.${BUILD}"
 VIAddVersionKey /LANG=2052 "LegalCopyright" "© 2026 LOOPPIX STUDIO"
 !define MUI_ABORTWARNING
 !define MUI_ICON "..\Assets\app.ico"
@@ -52,7 +51,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "© 2026 LOOPPIX STUDIO"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 Function .onInit
   ${IfNot} ${AtLeastWin10}
-    MessageBox MB_ICONSTOP "需要 Windows 10 或 Windows 11（推荐）。"
+    MessageBox MB_ICONSTOP "需要 Windows 10 或 Windows 11（推荐）。" /SD IDOK
     SetErrorLevel 2
     Abort
   ${EndIf}
@@ -63,7 +62,7 @@ Function .onInit
   ${ElseIf} ${IsNativeAMD64}
     StrCpy $MeterArch "x64"
   ${Else}
-    MessageBox MB_ICONSTOP "本软件支持 x64（Intel/AMD）和 ARM64 Windows，不支持 32 位 Windows。"
+    MessageBox MB_ICONSTOP "本软件支持 x64（Intel/AMD）和 ARM64 Windows，不支持 32 位 Windows。" /SD IDOK
     SetErrorLevel 2
     Abort
   ${EndIf}
@@ -74,22 +73,36 @@ Function .onInit
 !else
   ${IfNot} ${IsNativeAMD64}
 !endif
-    MessageBox MB_ICONSTOP "当前安装包与这台电脑的处理器不匹配，请使用 Windows 通用安装包。"
+    MessageBox MB_ICONSTOP "当前安装包与这台电脑的处理器不匹配，请使用 Windows 通用安装包。" /SD IDOK
     SetErrorLevel 2
     Abort
   ${EndIf}
 !endif
 FunctionEnd
 Section "Looppix Meter"
+  ; An in-app update only extracts to NSIS's private temporary directory.
+  ; The staged process prepares and validates files before requesting exit.
+  ${If} ${Silent}
+    ReadEnvStr $0 "METER_UPDATE_SESSION"
+    ${If} $0 != ""
+      ClearErrors
+      InitPluginsDir
+      IfErrors stageFailed
+      SetOutPath "$PLUGINSDIR\app"
+      IfErrors stageFailed
+      Goto extract
+    ${EndIf}
+  ${EndIf}
   ; A running copy locks its files. Do not kill unrelated user processes.
   ReadEnvStr $1 "USERNAME"
   System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\LooppixMeter-$1") p.r0'
   ${If} $0 P<> 0
     System::Call 'kernel32::CloseHandle(p r0)'
-    MessageBox MB_ICONEXCLAMATION "请先从系统托盘退出 Looppix Meter，再进行安装或更新。"
+    MessageBox MB_ICONEXCLAMATION "请先从系统托盘退出 Looppix Meter，再进行安装或更新。" /SD IDOK
     Abort
   ${EndIf}
   SetOutPath "$INSTDIR"
+extract:
 !if "${ARCH}" == "universal"
   ${If} $MeterArch == "arm64"
     DetailPrint "已识别 ARM64，正在安装对应程序…"
@@ -106,6 +119,21 @@ Section "Looppix Meter"
 !endif
   File /oname=使用说明.md "..\README.md"
   File /oname=隐私说明.md "..\Docs\隐私说明.md"
+  ${If} ${Silent}
+    ReadEnvStr $0 "METER_UPDATE_SESSION"
+    ${If} $0 != ""
+      IfErrors stageFailed
+      WriteUninstaller "$PLUGINSDIR\app\Uninstall.exe"
+      IfErrors stageFailed
+      ExecWait '"$PLUGINSDIR\app\LooppixMeter.exe" --apply-update' $0
+      IfErrors stageFailed
+      SetErrorLevel $0
+      Quit
+stageFailed:
+      SetErrorLevel 10
+      Quit
+    ${EndIf}
+  ${EndIf}
   ; Only migrate a Run command written by the previous registered installation.
   ReadRegStr $2 HKCU "Software\Looppix\Meter" "InstallDir"
   ReadRegStr $3 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LooppixMeter"
@@ -131,12 +159,12 @@ Function un.onInit
   System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\LooppixMeter-$1") p.r0'
   ${If} $0 P<> 0
     System::Call 'kernel32::CloseHandle(p r0)'
-    MessageBox MB_ICONEXCLAMATION "请先从系统托盘退出 Looppix Meter，再卸载。"
+    MessageBox MB_ICONEXCLAMATION "请先从系统托盘退出 Looppix Meter，再卸载。" /SD IDOK
     Abort
   ${EndIf}
 FunctionEnd
 Section "Uninstall"
-  MessageBox MB_OKCANCEL "卸载前请先从托盘退出 Looppix Meter。设置与统计缓存会保留。" IDOK +2
+  MessageBox MB_OKCANCEL "卸载前请先从托盘退出 Looppix Meter。设置与统计缓存会保留。" /SD IDCANCEL IDOK +2
   Abort
   ; A later installation can own any of these entries independently.
   ReadRegStr $3 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LooppixMeter"

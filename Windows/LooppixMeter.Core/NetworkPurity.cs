@@ -340,7 +340,7 @@ public sealed class MemoryPurityKeyStore:IPurityKeyStore {
 }
 
 public sealed class PurityClient:IDisposable {
-    public const string UserAgent="LooppixMeter/0.9.5";
+    public static readonly string UserAgent="LooppixMeter/"+MeterVersion.Name;
     public const int MaxResponseBytes=64*1024;
     const string IpifyUrl="https://api.ipify.org?format=json";
     readonly HttpClient http;
