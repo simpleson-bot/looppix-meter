@@ -143,7 +143,15 @@ public static class PurityText {
     public const string NotFound="没查到";
     // A residential line may still carry the data-centre mark that costs points.
     public static string Line(PurityResult r)=>r.Hosting==true&&r.LineType!="机房托管线路"?r.LineType+" · 识别为机房":r.LineType;
-    public static string Region(PurityResult r)=>r.Country=="未知"?NotFound:r.Country+(r.Supported==false?" · 不支持":" · 支持");
+    // City, else state or province, for reference only. Null when unknown or when it only repeats the country.
+    public static string? Place(PurityResult r) {
+        var name=PlaceNames.City(r.CountryCode,r.City)??PlaceNames.Region(r.CountryCode,r.Region);
+        return name is null||r.Country=="未知"||name==r.Country?null:name;
+    }
+    public static string Region(PurityResult r)=>Region(r,Place(r));
+    // The panel passes a shortened place when the full one does not fit.
+    public static string Region(PurityResult r,string? place)=>r.Country=="未知"?NotFound:
+        r.Country+(place is null?"":" · "+place)+(r.Supported==false?" · 不支持":" · 支持");
     public static string VpnProxy(PurityResult r)=>(r.Vpn,r.Proxy) switch {
         (true,true)=>"识别为 VPN 和代理",(true,_)=>"识别为 VPN",(_,true)=>"识别为代理",(false,false)=>"未发现",_=>NotFound
     };
@@ -246,6 +254,12 @@ public static class PurityEvaluator {
         >=35=>PurityGrade.D,
         _=>PurityGrade.F
     };
+    // The place comes from proxycheck alone, so it stays only if the sites reached through the main exit name the same
+    // country. A missing country on either side, or two main-exit sites that disagree, drops it.
+    public static PurityResult CheckPlace(PurityResult r,string? lookupCountry) {
+        var seen=r.Sites.Where(s=>s.SameExit==true&&s.CountryCode is not null).Select(s=>s.CountryCode).Distinct().ToArray();
+        return lookupCountry is not null&&seen.Length==1&&seen[0]==lookupCountry?r:r with {Region=null,City=null};
+    }
     static bool CanScore(PurityResult r)=>r is {ExitCount:>0,Proxy:not null,Vpn:not null,Tor:not null,Hosting:not null,Compromised:not null};
     public static int Limit(int score)=>Math.Clamp(score,10,99);
     public static int? Score(PurityResult r)=>r.ExitCount==0?20:CanScore(r)?Limit(96-r.Deductions.Sum(d=>d.Points)):null;
@@ -300,8 +314,8 @@ public static class PurityParser {
             var result=new PurityResult(
                 Ip:requestedIp,
                 CountryCode:CountryCode(location.Get("country_code").Str()),
-                Region:NonEmpty(location.Get("region_name").Str()),
-                City:NonEmpty(location.Get("city_name").Str()),
+                Region:PlaceNames.Clean(location.Get("region_name")),
+                City:PlaceNames.Clean(location.Get("city_name")),
                 Provider:provider,
                 NetworkType:NonEmpty(network.Get("type").Str()),
                 Proxy:StrictBool(detections.Get("proxy")),
@@ -470,7 +484,8 @@ public sealed class PurityClient:IDisposable {
             if(!response.Ok)return (PurityState.Failed,result);
             var (state,lookup)=PurityParser.ParseProxyCheck(ip,response.StatusCode,response.Body,result.CheckedAt,!string.IsNullOrWhiteSpace(apiKey));
             if(lookup is null)return (state,result);
-            return (state,lookup with {CountryCode=lookup.CountryCode??result.CountryCode,Warp=result.Warp,ExitCount=result.ExitCount,Sites=result.Sites});
+            var merged=lookup with {CountryCode=lookup.CountryCode??result.CountryCode,Warp=result.Warp,ExitCount=result.ExitCount,Sites=result.Sites};
+            return (state,PurityEvaluator.CheckPlace(merged,lookup.CountryCode));
         }catch {
             // Never propagate a handler exception (including cancellation) containing the URL or key.
             cancellation.ThrowIfCancellationRequested();

@@ -79,6 +79,15 @@ void Score(Window w,string tag){
  if(purity.State==PurityState.Checking){Running(w,texts,names,Expect);return;}
  if(r!.ExitCount==0)Expect(!Says("线路类型")&&!Says("出口地址")&&!Says("WARP"),"no line card without an exit");
  else foreach(var label in new[]{"线路类型","出口地区","VPN / 代理","Tor / 滥用记录","WARP","出口地址"})Expect(Says(label),"row "+label);
+ // The region row: always country and support, at most two lines, the whole text read out and in the tooltip once shortened.
+ if(r.ExitCount>0&&Id("purity-region") is {} region){
+  var full=PurityText.Region(r);var place=PurityText.Place(r);var cut=region.Text!=full;
+  Expect(names.Contains("出口地区，"+full)&&(cut?ToolTip.GetTip(region) as string==full:ToolTip.GetTip(region) is null),"region is read out in full: "+full);
+  Expect(!cut||place is not null&&region.Text!.StartsWith(r.Country+" · "+place[..3])&&region.Text.EndsWith("… · "+(r.Supported==false?"不支持":"支持")),"only the place is shortened: "+region.Text);
+  Expect(place is null||region.TextLayout.TextLines.Count<=2,"region takes two lines at most: "+region.Text);
+  Expect(texts.Count(t=>t.Text!.Contains("城市只供参考"))==1,"city is marked as reference only");
+  if(tag.Contains("purity-city-"))Expect(cut==tag.Contains("-city-long"),"only the long city is shortened");
+ }else Expect(r.ExitCount==0,"region row missing");
  // The site card.
  var summary=Id("purity-summary")!;Expect(r.Sites.Count==6&&r.Sites.All(x=>Says(x.Name))&&summary.Text==PurityText.SiteSummary(r)&&Says(current?"6 个 AI 网站":"6 个 AI 网站 · 上次"),"site card");
  foreach(var site in r.Sites)Expect(names.Contains((current?"":"上次，")+PurityText.SiteSpoken(site)),"site sentence "+site.Name);
@@ -88,7 +97,7 @@ void Score(Window w,string tag){
   Expect(!texts.Any(t=>MeterWindow.GradeSteps.Any(g=>Ink(t)==Grade(g))),"old values carry no verdict colours");return;
  }
  Expect(Ink(summary)==Grade(summary.Text=="出口一致"?PurityGrade.APlus:r.ExitCount==0?PurityGrade.F:PurityGrade.B),"summary colour");
- foreach(var (bad,text,g) in new[]{(r.Supported==false,PurityText.Region(r),PurityGrade.F),(r.VpnOrProxy==true,PurityText.VpnProxy(r),PurityGrade.C),(r.Tor==true||r.Compromised==true,PurityText.TorAbuse(r),PurityGrade.F),(r.Warp==true,"已开启",PurityGrade.B)})
+ foreach(var (bad,text,g) in new[]{(r.Supported==false,Id("purity-region")?.Text??PurityText.Region(r),PurityGrade.F),(r.VpnOrProxy==true,PurityText.VpnProxy(r),PurityGrade.C),(r.Tor==true||r.Compromised==true,PurityText.TorAbuse(r),PurityGrade.F),(r.Warp==true,"已开启",PurityGrade.B)})
   if(bad)Expect(texts.Any(t=>t.Text==text&&Ink(t)==Grade(g)),"problem marked by words and colour: "+text);
  // Missing answers are named first, next to the reasons, on screen and read out.
  if(score is not null&&silent is >0 and <6)Expect(texts.Any(t=>t.Text!.StartsWith($"有 {silent} 个网站没响应，结果可能不完整"))&&!Says("没有发现问题")&&r.Deductions.All(d=>texts.Any(t=>t.Text!.Contains($"（−{d.Points}）"))),"partial result says so");
@@ -217,6 +226,16 @@ void Notice(string tag){
 }
 // What the owner sees on opening settings, at the real window height.
 void TopOfSettings(string tag){
+ // The arrow stays in place while the page scrolls below it, and nothing covers it.
+ {var p=new SettingsWindow(app);p.Show();void Settle(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}Settle();
+  Rect Place(Visual v)=>new Rect(v.Bounds.Size).TransformToAABB(v.TransformToVisual(p)!.Value);var view=p.GetVisualDescendants().OfType<ScrollViewer>().First();var arrow=p.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetAutomationId(b)=="settings-back");
+  var title=p.GetVisualDescendants().OfType<TextBlock>().First(t=>t.Text=="设置");var start=Place(arrow);
+  foreach(var y in new[]{0,200,double.MaxValue}){
+   view.Offset=new Vector(0,Math.Min(y,view.Extent.Height-view.Viewport.Height));Settle();var at=Place(arrow);
+   checks++;if(at!=start||at.X<0||at.Y<0||at.Bottom>Place(view).Y+.5||Place(title).Bottom>Place(view).Y+.5||Place(title).X<at.Right||p.InputHitTest(at.Center) is not Visual hit||hit!=arrow&&!arrow.IsVisualAncestorOf(hit))errors.Add($"{tag}: settings arrow covered or moved at {y}, {at}");
+  }
+  checks++;if(p.GetVisualDescendants().OfType<Control>().Where(c=>c.Focusable&&c.IsEffectivelyVisible).First()!=arrow)errors.Add(tag+": settings arrow is not first in tab order");
+  p.Close();Settle();}
  var w=new SettingsWindow(app);w.Show();Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();
  Control Id(string id)=>w.GetVisualDescendants().OfType<Control>().First(c=>AutomationProperties.GetAutomationId(c)==id);Rect Box(Control c)=>new Rect(c.Bounds.Size).TransformToAABB(c.TransformToVisual(w)!.Value);
  checks++;if(w.Bounds.Height!=620)errors.Add(tag+": settings height "+w.Bounds.Height);
@@ -284,7 +303,7 @@ void Interactions(){
  c.DemoCheck=()=>Task.FromResult<(PurityState,PurityResult?)>((PurityState.Ready,Demo.Purity(PurityGrade.F)));
  Press(w,"purity-check");Scenes.Until(()=>!c.Purity.Busy);w.Refresh();Jobs();
  Check(Texts(w).Contains("F")&&Texts(w).Contains("Tor（−35），滥用记录（−24），VPN 和代理（−18），机房（−14）")&&Texts(w).Contains("10")&&Texts(w).Contains("纯净度 · 越高越干净")&&!Texts(w).Any(t=>t.Contains("/ 100")||t=="纯净度"||t=="网站风险分"),"every risk flag and the score");
- Check(new[]{"机房托管线路","美国 · 支持","识别为 VPN 和代理","识别为 Tor，有滥用记录"}.All(x=>Texts(w).Contains(x))&&Texts(w).Any(t=>t.StartsWith("运营商 示例主机商 · 检测于 ")),"all facts shown without folding");
+ Check(new[]{"机房托管线路","美国 · 洛杉矶 · 支持","识别为 VPN 和代理","识别为 Tor，有滥用记录"}.All(x=>Texts(w).Contains(x))&&Texts(w).Any(t=>t.StartsWith("运营商 示例主机商 · 检测于 ")),"all facts shown without folding");
  Check(!w.GetVisualDescendants().OfType<Button>().Any(b=>AutomationProperties.GetAutomationId(b)=="purity-details"),"nothing left to unfold");
  Check(Texts(w).Contains("203.0.•••.•••")&&!Texts(w).Any(t=>t.Contains("203.0.113.90")),"address masked by default");
  Check(!Find(w,"purity-check").IsEnabled&&Texts(w).Any(t=>t.EndsWith("秒后可再次检测")),"wait shown on disabled button");
@@ -428,7 +447,7 @@ void Interactions(){
  {
   app.PrepareVisualCheck(saveAction:_=>throw new IOException("simulated"));
   var bw=new SettingsWindow(app);bw.Show();Jobs();var scroll=bw.GetVisualDescendants().OfType<ScrollViewer>().First();
-  Check(Math.Abs(scroll.Bounds.Height-bw.Bounds.Height)<=1,"no room reserved for the save warning");
+  Check(Math.Abs(scroll.Bounds.Bottom-bw.Bounds.Height)<=1&&scroll.Bounds.Y==48,"no room reserved for the save warning");
   scroll.ScrollToEnd();Jobs();app.Controller.SetAntigravityEnabled(false);bw.RefreshStatus();Jobs();
   var note=bw.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t=>t.IsEffectivelyVisible&&t.Text=="设置没能保存，这次改动只在本次运行有效");
   var at=note is null?default:new Rect(note.Bounds.Size).TransformToAABB(note.TransformToVisual(bw)!.Value);
@@ -442,6 +461,8 @@ void Interactions(){
  var signedOut=new AntigravityService(_=>Task.FromResult<string?>("agy.exe"),(_,_)=>throw new ReaderException(MeterState.Login));signedOut.Refresh();Scenes.Until(()=>!signedOut.Busy);
  app.PrepareVisualCheck(signedOut);app.Controller.Prefs.SelectedTool="antigravity";w=new MeterWindow(app);w.Refresh();w.Show();Jobs();Check(Texts(w).Contains("请先登录 Antigravity"),"signed-out antigravity page");w.Close();
  SettingsPage();
+ SettingsBack();
+ SettingsPlace();
  Updates();
  RunningCheck();
  app.PrepareVisualCheck();
@@ -569,6 +590,140 @@ void Updates(){
  app.PrepareVisualCheck();
 }
 
+// The way back from settings: by arrow, Esc and X, for each way in. Counts every quota read and purity check.
+void SettingsBack(){
+ void Jobs()=>Scenes.Settle(app);
+ var time=DateTimeOffset.Now;var reads=0;var checks=0;
+ var agy=new AntigravityService(_=>Task.FromResult<string?>("agy.exe"),(_,_)=>{reads++;return Task.FromResult(new Snapshot([new("g","Gemini Models","Gemini Models",50,300,null)],time,false,null));},clock:()=>time);
+ app.PrepareVisualCheck(agy);var c=app.Controller;c.DemoCheck=()=>{checks++;return Task.FromResult(Demo.PurityScene("needs-key"));};
+ Button? Find(Window w,string id)=>w.GetVisualDescendants().OfType<Button>().FirstOrDefault(b=>AutomationProperties.GetAutomationId(b)==id&&b.IsEffectivelyVisible);
+ string? FocusId(Window w)=>w.FocusManager?.GetFocusedElement() is Control f?AutomationProperties.GetAutomationId(f):null;
+ void Press(Window w,string id){Find(w,id)!.Focus(NavigationMethod.Tab);w.KeyPress(Key.Enter,RawInputModifiers.None,PhysicalKey.Enter,null);if(w.IsVisible)w.KeyRelease(Key.Enter,RawInputModifiers.None,PhysicalKey.Enter,null);Jobs();}
+ void Click(Window w,Button b){var at=b.TranslatePoint(new Point(b.Bounds.Width/2,b.Bounds.Height/2),w)!.Value;w.MouseDown(at,MouseButton.Left);w.MouseUp(at,MouseButton.Left);Jobs();}
+ void Esc(Window w){w.KeyPress(Key.Escape,RawInputModifiers.None,PhysicalKey.Escape,null);if(w.IsVisible)w.KeyRelease(Key.Escape,RawInputModifiers.None,PhysicalKey.Escape,null);Jobs();}
+ void Tray(){app.ShowSettings();Jobs();}
+ // Old enough that opening the panel would read again.
+ void Later(){time+=TimeSpan.FromMinutes(10);c.DemoClock+=TimeSpan.FromMinutes(10);}
+ void Quiet(){Scenes.Until(()=>!agy.Busy);Jobs();}
+ string Tip(){var b=Find(app.Settings!,"settings-back")!;return AutomationProperties.GetName(b)==ToolTip.GetTip(b) as string?AutomationProperties.GetName(b)!:"name and tooltip differ";}
+ app.ShowPanel();Quiet();var panel=app.Panel!;Check(reads==1&&panel.IsVisible,"opening the panel reads the old quota");
+ // From the quota page.
+ foreach(var way in new[]{"arrow","mouse","esc"}){
+  Later();var before=reads;Press(panel,"settings-open");var s=app.Settings!;
+  Check(s.IsVisible&&!panel.IsVisible&&Tip()=="返回面板（Esc）","settings replace the panel, "+way);
+  if(way=="arrow")Press(s,"settings-back");else if(way=="mouse")Click(s,Find(s,"settings-back")!);else Esc(s);Quiet();
+  Check(app.Settings is null&&!s.IsVisible&&ReferenceEquals(panel,app.Panel)&&panel.IsVisible&&!panel.PurityOpen&&FocusId(panel)=="settings-open",$"{way} returns to the quota page and its settings button, focus {FocusId(panel)}, panel {panel.IsVisible} active {panel.IsActive}, settings {s.IsVisible} {app.Settings is null}");
+  Check(reads==before&&checks==0,way+" back reads nothing");
+ }
+ // From the network page, by the key button: same page, same result, no new check.
+ Press(panel,"purity-open");Press(panel,"purity-check");Scenes.Until(()=>!c.Purity.Busy);panel.Refresh();Jobs();var result=c.Purity.Result;
+ foreach(var way in new[]{"arrow","esc"}){
+  Later();var before=reads;Press(panel,"purity-settings");Jobs();var s=app.Settings!;Check(FocusId(s)=="key-input","key button leads to the key field");
+  s.GetVisualDescendants().OfType<TextBox>().First(t=>t.PasswordChar!=default).Text="half typed";
+  if(way=="arrow")Press(s,"settings-back");else Esc(s);Quiet();
+  Check(app.Settings is null&&ReferenceEquals(panel,app.Panel)&&panel is {IsVisible:true,PurityOpen:true}&&FocusId(panel)=="purity-settings",way+" returns to the network page");
+  Check(checks==1&&reads==before&&ReferenceEquals(result,c.Purity.Result)&&!c.Purity.ResultIsPrevious&&c.Purity.State==PurityState.NeedsKey,way+" keeps the result and checks nothing");
+  Check(!c.HasPurityKey,"half-typed key is dropped like on closing");
+ }
+ // From the tray: the arrow opens the panel on its present page, Esc only closes.
+ panel.Hide();Later();var old=reads;Tray();Check(Tip()=="返回面板","arrow from the tray does not promise Esc");Esc(app.Settings!);Quiet();
+ Check(app.Settings is null&&!panel.IsVisible&&reads==old,"esc from the tray only closes");
+ Tray();Press(app.Settings!,"settings-back");Quiet();
+ Check(app.Settings is null&&ReferenceEquals(panel,app.Panel)&&panel is {IsVisible:true,PurityOpen:true}&&checks==1&&reads==old+1,"arrow from the tray opens the panel as the tray icon does");
+ // X only closes, whichever way in.
+ Press(panel,"purity-settings");app.Settings!.Close();Jobs();Check(app.Settings is null&&!panel.IsVisible,"X after the panel leaves it hidden");
+ Tray();app.Settings!.Close();Jobs();Check(app.Settings is null&&!panel.IsVisible,"X after the tray leaves the panel hidden");
+ // The latest way in counts, in the same window.
+ Tray();var open=app.Settings!;app.ShowPanel();Jobs();Press(panel,"purity-settings");Check(ReferenceEquals(open,app.Settings)&&!panel.IsVisible&&Tip()=="返回面板（Esc）","panel entry takes over an open window");
+ Tray();Check(ReferenceEquals(open,app.Settings)&&Tip()=="返回面板","tray entry takes over an open window");Esc(open);Check(app.Settings is null&&!panel.IsVisible,"esc follows the latest entry");
+ // With the panel already open beside settings, the arrow must not hide it or make a second one.
+ Tray();app.ShowPanel();Jobs();Press(app.Settings!,"settings-back");Check(app.Settings is null&&ReferenceEquals(panel,app.Panel)&&panel.IsVisible,"arrow keeps an already open panel");
+ // Clicking twice, also on a window that is already gone.
+ Press(panel,"purity-settings");open=app.Settings!;var arrow=Find(open,"settings-back")!;
+ for(var i=0;i<3;i++)arrow.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));Jobs();
+ Check(app.Settings is null&&ReferenceEquals(panel,app.Panel)&&panel.IsVisible,"repeated clicks return once");
+ for(var i=0;i<4;i++){app.ShowSettings(fromPanel:true);app.LeaveSettings();}Jobs();Check(app.Settings is null&&ReferenceEquals(panel,app.Panel)&&panel.IsVisible,"quick changes end on one panel");
+ // A colour window on top is finished first.
+ app.ShowSettings(fromPanel:true);Jobs();open=app.Settings!;Press(open,"accent-pick");Check(open.OwnedWindows.Count==1,"colour window opens");
+ arrow=Find(open,"settings-back")!;arrow.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));Jobs();Check(ReferenceEquals(open,app.Settings)&&open.IsVisible&&open.OwnedWindows.Count==1&&!panel.IsVisible,"arrow waits for the colour window");
+ app.ShowSettings();Jobs();Check(ReferenceEquals(open,app.Settings)&&open.OwnedWindows.Count==1,"another entry leaves the colour window alone");
+ open.OwnedWindows[0].Close();Jobs();Press(open,"settings-back");Check(app.Settings is null&&panel.IsVisible,"arrow works again afterwards");
+ app.ShowSettings();Jobs();open=app.Settings!;Press(open,"accent-pick");open.Close();Jobs();Check(app.Settings is null,"closing settings takes the colour window along");
+ // A rebuild keeps the arrow, its words and the keyboard on it.
+ app.ShowSettings(fromPanel:true);Jobs();open=app.Settings!;Find(open,"settings-back")!.Focus(NavigationMethod.Tab);open.RefreshColors();Jobs();Check(FocusId(open)=="settings-back"&&Tip()=="返回面板（Esc）","rebuild keeps the arrow focused");
+ Esc(open);
+ // A panel closed for good is replaced by one new panel.
+ app.ShowSettings(fromPanel:true);panel.Close();Jobs();Press(app.Settings!,"settings-back");Check(app.Panel is {IsVisible:true} fresh&&!ReferenceEquals(fresh,panel),"closed panel is made anew");panel=app.Panel!;
+ // An update goes on by itself.
+ foreach(var scene in new[]{"downloading","preparing","installing"}){
+  Demo.Update(c.Updates,scene);Jobs();var state=c.Updates.State;app.ShowUpdate(fromPanel:true);Jobs();Jobs();Press(app.Settings!,"settings-back");
+  Check(app.Settings is null&&panel.IsVisible&&c.Updates.State==state,"back during "+scene);Demo.Update(c.Updates,scene);Jobs();
+ }
+ Demo.Update(c.Updates,"available");Jobs();panel.Refresh();Jobs();Press(panel,"settings-open");Jobs();Check(app.Settings is not null&&Tip()=="返回面板（Esc）","notice entry counts as the panel");Esc(app.Settings!);Check(app.Settings is null&&panel.IsVisible,"esc after the notice entry");
+ // Same arrow as on the network page.
+ panel.OpenPurity();app.ShowSettings();Jobs();var (a,b)=(Find(app.Settings!,"settings-back")!,(Button?)null);app.ShowPanel();Jobs();b=Find(panel,"purity-back")!;
+ string Shape(Button x)=>x.Bounds.Size+"|"+x.CornerRadius+"|"+x.Padding+"|"+((Avalonia.Controls.Shapes.Path)x.Content!).Bounds.Size+"|"+((Avalonia.Controls.Shapes.Path)x.Content!).Data!.Bounds+"|"+x.Focusable+x.IsTabStop;
+ Check(Shape(a)==Shape(b),"both arrows look the same: "+Shape(a)+" / "+Shape(b));
+ app.Settings!.Close();panel.Close();Jobs();Check(app.Panel is null&&app.Settings is null,"everything closed");
+}
+
+// Where settings open: the sums for several screens, then the real windows on the simulated screen.
+void SettingsPlace(){
+ void Sum(string name,PixelRect panel,PixelRect area,double scale,PixelRect expected,bool whole=true){
+  // Title bar 31 and borders 1 at 100 %, with invisible edges of 7 at the left, as Windows reports them.
+  var chrome=new PixelSize((int)Math.Round(2*scale),(int)Math.Round(32*scale));var hidden=new PixelPoint((int)Math.Round(7*scale),0);
+  var (at,content)=Placement.Beside(panel,area,scale,SettingsWindow.FullSize,chrome,hidden);
+  var seen=new PixelRect(new PixelPoint(at.X+hidden.X,at.Y+hidden.Y),new PixelSize((int)Math.Ceiling(content.Width*scale)+chrome.Width,(int)Math.Ceiling(content.Height*scale)+chrome.Height));
+  Check(seen==expected&&area.Contains(seen.TopLeft)&&seen.Right<=area.Right&&seen.Bottom<=area.Bottom&&(content==SettingsWindow.FullSize)==whole,$"settings place {name}: {seen} content {content}");
+ }
+ Sum("normal",new(1568,440,340,578),new(0,0,1920,1032),1,new(1486,366,422,652));
+ Sum("125 %",new(3400,1353,425,722),new(0,0,3840,2090),1.25,new(3298,1260,527,815));
+ Sum("150 %",new(2032,1059,510,867),new(0,0,2560,1944),1.5,new(1909,948,633,978));
+ Sum("150 % on a small screen",new(1392,143,510,867),new(0,0,1920,888),1.5,new(1269,0,633,888),whole:false);
+ Sum("small",new(928,8,340,680),new(0,0,1280,600),1,new(846,0,422,600),whole:false);
+ Sum("narrow",new(8,100,340,480),new(0,0,400,700),1,new(0,0,400,652),whole:false);
+ Sum("second screen on the left",new(-352,400,340,620),new(-1920,0,1920,1040),1,new(-434,368,422,652));
+ Sum("second screen up left, 150 %",new(-538,-900,510,867),new(-2560,-1440,2560,1400),1.5,new(-661,-1018,633,978));
+ Sum("taskbar on the left",new(70,700,340,300),new(60,0,1860,1080),1,new(60,348,422,652));
+
+ void Jobs()=>Scenes.Settle(app);
+ void Click(Window w,string id){w.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetAutomationId(b)==id).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));}
+ app.PrepareVisualCheck();app.ShowPanel();Jobs();var panel=app.Panel!;var home=Placement.Visible(panel);
+ bool Beside(Window w){var box=Placement.Visible(w);return box.Right==home.Right&&box.Bottom==home.Bottom;}
+ Click(panel,"settings-open");var s=app.Settings!;
+ Check(s.IsVisible&&panel is {IsVisible:true,StayOpen:true}&&Beside(s),$"settings are up at their place before the panel goes: {Placement.Visible(s)} / {home}");
+ Jobs();Check(!panel.IsVisible&&!panel.StayOpen&&Beside(s),"then the panel goes");
+ // The user moves it: refreshes, font size and theme leave it there, coming in again from the panel does not.
+ var moved=new PixelPoint(100,40);s.Position=moved;var prefs=app.Controller.Prefs;var (size,theme)=(prefs.FontSize,prefs.Theme);
+ foreach(var change in new Action[]{()=>s.RefreshStatus(),()=>s.RefreshColors(),()=>{prefs.FontSize="extraLarge";app.Controller.Save();s.RefreshColors();},()=>{prefs.Theme=theme=="dark"?"light":"dark";app.ApplyTheme();s.RefreshColors();},()=>app.ShowSettings()}){change();Jobs();Check(s.Position==moved&&s.IsVisible,"settings stay where the user put them, now "+s.Position);}
+ prefs.FontSize=size;prefs.Theme=theme;app.ApplyTheme();
+ app.ShowPanel();Jobs();home=Placement.Visible(panel);Click(panel,"settings-open");Jobs();Check(ReferenceEquals(s,app.Settings)&&Beside(s)&&!panel.IsVisible,"open settings come to the panel's place");
+ // Back: the panel is there before settings go, and at the same place.
+ Click(s,"settings-back");Check(panel.IsVisible&&s.IsVisible&&app.Settings is null,"panel is up before settings go");Jobs();
+ Check(panel.IsVisible&&!s.IsVisible&&Placement.Visible(panel)==home,"panel returns to its place");
+ // Everything that can happen in the few frames of the change.
+ Click(panel,"settings-open");Click(panel,"settings-open");Jobs();Check(app.Settings is {IsVisible:true}&&!panel.IsVisible&&!panel.StayOpen,"double click opens settings once");
+ app.Settings!.Close();Jobs();Check(!panel.IsVisible,"closed settings leave the panel hidden");
+ app.ShowPanel();Jobs();Click(panel,"settings-open");app.Settings!.Close();Jobs();Check(app.Settings is null&&!panel.IsVisible&&!panel.StayOpen,"closed at once: the panel is not left behind");
+ app.ShowPanel();Jobs();Click(panel,"settings-open");app.LeaveSettings();Jobs();Check(app.Settings is null&&panel is {IsVisible:true,StayOpen:false},"back at once: a late step does not hide the panel");
+ Click(panel,"settings-open");app.ShowPanel();Jobs();Check(panel.IsVisible&&app.Settings is {IsVisible:true},"tray click during the change opens the panel");
+ app.LeaveSettings();app.ShowSettings(fromPanel:true);Jobs();Check(app.Settings is {IsVisible:true}&&!panel.IsVisible,"opened again while the old window closes");
+ app.Settings!.Close();Jobs();
+ // Outside the preview the panel hides when it loses the focus: not during the change, but right after it as usual.
+ app.ShowPanel();Jobs();panel.HideOnBlur=true;
+ for(var i=0;i<3;i++){
+  Click(panel,"settings-open");panel.Blurred();Check(panel.IsVisible&&app.ChangingWindows,"losing the focus to settings does not hide the panel early");Jobs();Check(!panel.IsVisible&&app.Settings is {IsVisible:true},"panel gone after the change");
+  Click(app.Settings!,"settings-back");Jobs();Check(panel is {IsVisible:true,StayOpen:false},"closing settings does not hide the returning panel");
+ }
+ panel.Blurred();Check(!panel.IsVisible,"another window still hides the panel");panel.HideOnBlur=false;
+ // A minimised settings window comes back at its place.
+ app.ShowPanel();Jobs();Click(panel,"settings-open");Jobs();s=app.Settings!;s.WindowState=WindowState.Minimized;app.ShowPanel();Jobs();Click(panel,"settings-open");Jobs();
+ Check(s.WindowState==WindowState.Normal&&Beside(s),"minimised settings are restored beside the panel");s.Close();Jobs();
+ // From the tray: the middle of the screen as before.
+ app.ShowSettings();Jobs();s=app.Settings!;Check(s.WindowStartupLocation==WindowStartupLocation.CenterScreen&&!Beside(s),"settings from the tray are centred");
+ s.Close();panel.Close();Jobs();
+}
+
 // Automatic mode (the user never touched the switch): changing the agy path must drop everything from the old one.
 void ToolPath(){
  bool Soon(Func<bool> done){var stop=DateTime.UtcNow.AddSeconds(5);while(!done()&&DateTime.UtcNow<stop){Dispatcher.UIThread.RunJobs();Thread.Sleep(2);}return done();}
@@ -627,12 +782,21 @@ void ToolPath(){
 }
 
 static class Scenes {
+ // Lets the dispatcher really run until settings and panel have changed places: frames and timers follow the clock there.
+ public static void Settle(MeterApp app){
+  void Draw(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}
+  Draw();var stop=DateTime.UtcNow.AddSeconds(5);
+  while(app.ChangingWindows){
+   if(DateTime.UtcNow>stop)throw new Exception("Settings and panel did not change places");
+   var frame=new DispatcherFrame();_=Task.Delay(5).ContinueWith(_=>Dispatcher.UIThread.Post(()=>frame.Continue=false));Dispatcher.UIThread.PushFrame(frame);Draw();
+  }
+ }
  public static void Until(Func<bool> done){var stop=DateTime.UtcNow.AddSeconds(5);while(!done()&&DateTime.UtcNow<stop){Dispatcher.UIThread.RunJobs();Thread.Sleep(2);}if(!done())throw new Exception("Simulated check did not finish");Dispatcher.UIThread.RunJobs();}
  static void Check(MeterApp app,PurityState state,PurityResult? result){var c=app.Controller;c.DemoClock+=TimeSpan.FromMinutes(5);c.DemoCheck=()=>Task.FromResult((state,result));_=c.CheckPurityAsync();Until(()=>!c.Purity.Busy);if(c.Purity.State!=state)throw new Exception("Expected "+state);c.DemoClock+=TimeSpan.FromMinutes(1);}
  static MeterWindow Panel(MeterApp app,bool purity=false,string tool="codex"){app.Controller.Prefs.SelectedTool=tool;var w=new MeterWindow(app);if(purity)w.OpenPurity();else w.Refresh();return w;}
  static void Fresh(MeterApp app,Action<Preferences>? saveAction=null){var old=app.Controller.Prefs;app.PrepareVisualCheck(saveAction:saveAction);var p=app.Controller.Prefs;p.Theme=old.Theme;p.FontSize=old.FontSize;p.Background=old.Background;p.UsagePalette=old.UsagePalette;p.CustomColors=old.CustomColors;app.ApplyTheme();Dispatcher.UIThread.RunJobs();}
  // Shows the whole page at once, so nothing is skipped for being below the fold.
- public static void Stretch(Window w){w.MaxHeight=double.PositiveInfinity;w.Height=((Control)w.GetVisualDescendants().OfType<ScrollViewer>().First().Content!).DesiredSize.Height;Dispatcher.UIThread.RunJobs();}
+ public static void Stretch(Window w){w.MaxHeight=double.PositiveInfinity;var view=w.GetVisualDescendants().OfType<ScrollViewer>().First();w.Height=view.TranslatePoint(default,w)!.Value.Y+((Control)view.Content!).DesiredSize.Height;Dispatcher.UIThread.RunJobs();}
  public static void Run(MeterApp app,PurityState state,PurityResult? result)=>Check(app,state,result);
  // A check over an existing old result, stopped in the middle.
  static MeterWindow Running(MeterApp app,int done,string? country=null){
@@ -663,6 +827,9 @@ static class Scenes {
   ("purity-high-address",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.F));return Address(Panel(app,true));}),
   ..Demo.PurityScenes.Where(x=>x!="needs-key").Select(scene=>("purity-"+scene,(Func<Window>)(()=>{Fresh(app);var (state,result)=Demo.PurityScene(scene);Check(app,state,result);return Panel(app,true);}))),
   ("purity-long-names",()=>{var r=Demo.PurityScene("mixed").Result! with{CountryCode="AE",Provider="Example International Telecommunications and Hosting Services Company Limited"};Check(app,PurityState.Ready,r with{Sites=r.Sites.Select(x=>x.SameExit is null?x:x with{LatencyMs=4999,CountryCode="AE",Status=x.SameExit==true?"一致":"出口不同"}).ToArray()});return Panel(app,true);}),
+  ("purity-city-long-wide",()=>{Check(app,PurityState.Ready,Demo.PurityScene("city-long").Result! with{CountryCode="AE",City=new string('W',PlaceNames.MaxLength),Vpn=true});return Panel(app,true);}),
+  ("purity-city-long-words",()=>{Check(app,PurityState.Ready,Demo.PurityScene("city-long").Result! with{CountryCode="CF",City="El Pueblo de Nuestra Señora la Reina de los Ángeles del Río de Porciúncula"});return Panel(app,true);}),
+  ("purity-previous-city",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.PurityScene("city-long").Result);Check(app,PurityState.Failed,null);return Panel(app,true);}),
   ("purity-every-problem",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.F) with{CountryCode="HK",Warp=true,ExitCount=3,Sites=Demo.PurityScene("unsupported").Result!.Sites.Select((x,i)=>x with{SameExit=i<4}).ToArray()});return Panel(app,true);}),
   ("purity-unknown",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.Unknown));return Panel(app,true);}),
   ("purity-previous",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.A));Check(app,PurityState.Failed,null);return Panel(app,true);}),
@@ -720,6 +887,7 @@ static class Pixels {
 }
 
 static class OwnerPreview {
+ static string? Option(string name){var args=Environment.GetCommandLineArgs();var at=Array.IndexOf(args,name);return at>=0&&at+1<args.Length?args[at+1]:null;}
  public static int Export(MeterApp app,string folder){
   Directory.CreateDirectory(folder);app.Controller.Prefs.Background="solid";
   var picks=new[]{("main-codex","主面板 · Codex",""),("main-antigravity","主面板 · Antigravity","antigravity"),("purity-clean","纯净度 · 干净","purity-very-clean"),("purity-exits","纯净度 · 出口不一致","purity-two-exits"),("purity-risk","纯净度 · 地区不支持","purity-unsupported"),("settings-top","打开设置时","settings-tools"),("settings-advanced","展开 Codex 高级","settings-tools"),("settings-full","设置（完整长图）","settings-tools")};
@@ -745,7 +913,7 @@ static class OwnerPreview {
  // The agreed purity states, one picture each per theme.
  public static int ExportPurity(MeterApp app,string folder){
   Directory.CreateDirectory(folder);
-  foreach(var theme in new[]{"dark","light"})foreach(var (file,scene) in new[]{("1-A+","purity-very-clean"),("2-C-VPN和机房","purity-elevated"),("3-B-两个出口","purity-two-exits"),("4-F-不支持地区","purity-unsupported"),("5-无法判断","purity-unmarked"),("6-需要密钥","purity-needs-key"),("7-检测前","purity-idle"),("8-上次结果","purity-reconnected"),("9-部分无响应","purity-partial"),("10-部分无响应且有扣分","purity-partial-deducted"),("11-全部无响应","purity-no-response"),("12-检测中-刚开始","purity-running-start"),("13-检测中-一半","purity-running-half"),("14-检测中-正在查标记","purity-running-query")}){
+  foreach(var theme in new[]{"dark","light"})foreach(var (file,scene) in new[]{("1-A+","purity-very-clean"),("2-C-VPN和机房","purity-elevated"),("3-B-两个出口","purity-two-exits"),("4-F-不支持地区","purity-unsupported"),("5-无法判断","purity-unmarked"),("6-需要密钥","purity-needs-key"),("7-检测前","purity-idle"),("8-上次结果","purity-reconnected"),("9-部分无响应","purity-partial"),("10-部分无响应且有扣分","purity-partial-deducted"),("11-全部无响应","purity-no-response"),("12-检测中-刚开始","purity-running-start"),("13-检测中-一半","purity-running-half"),("14-检测中-正在查标记","purity-running-query"),("15-城市","purity-city"),("16-长城市名","purity-city-long"),("17-国家对不上","purity-city-mismatch"),("18-没有城市","purity-city-none"),("19-设置页","settings-tools")}.Where(x=>Option("--only") is not {} only||only.Split(',').Any(x.Item2.StartsWith))){
    var p=app.Controller.Prefs;p.Theme=theme;p.FontSize="standard";p.Background="solid";app.ApplyTheme();Dispatcher.UIThread.RunJobs();
    if(scene=="purity-reconnected")Scenes.All(app).First(x=>x.Name=="purity-offline").Open().Close();
    var window=Scenes.All(app).First(x=>x.Name==scene).Open();window.SetRenderScaling(2);window.Show();Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(20);Dispatcher.UIThread.RunJobs();
