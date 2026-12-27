@@ -291,11 +291,14 @@ import MeterCore
         if AppDelegate.isPreviewLaunch { return .terminateNow }
         if quitting { return .terminateLater }
         quitting = true
+        let deadline = DispatchTime.now() + 4
+        let reply = ExitWait.Reply(deadline: deadline) { sender.reply(toApplicationShouldTerminate: true) }
+        model.stop()
         analysis.pause()
         closePanel()
         Task { @MainActor [weak self] in
-            await self?.model.shutDown()
-            NSApp.reply(toApplicationShouldTerminate: true)
+            await self?.model.shutDown(until: deadline)
+            reply.finish()
         }
         return .terminateLater
     }

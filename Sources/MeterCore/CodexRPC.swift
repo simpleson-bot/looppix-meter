@@ -12,67 +12,69 @@ public enum ReaderError: Error, Equatable {
 // One bounded local JSON-RPC process per refresh. No token/config file parsing.
 public final class CodexRPC: @unchecked Sendable {
     private let lock = NSLock()
-    private var current: Process?
-    private var activeInbox: Inbox?
+    private let running = DispatchGroup()
+    private let afterSpawn: (@Sendable (pid_t) -> Void)?
     private var cancelled = false
     private var isCancelled: Bool {
         lock.lock(); defer { lock.unlock() }
         return cancelled
     }
-    public init() {}
+    public init() { afterSpawn = nil }
+    init(afterSpawn: @escaping @Sendable (pid_t) -> Void) { self.afterSpawn = afterSpawn }
+
     public func cancel(waitForExit: Bool = false) {
-        lock.lock(); cancelled = true; let process = current; let inbox = activeInbox; lock.unlock()
-        inbox?.cancel()
-        if let process, process.isRunning { process.terminate() }
-        if waitForExit, let process {
-            let deadline = Date().addingTimeInterval(0.75)
-            while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-            if process.processIdentifier > 0 { process.waitUntilExit() }
-        }
+        lock.lock(); cancelled = true; lock.unlock()
+        if waitForExit { _ = running.wait(timeout: .now() + 0.75) }
     }
     public func fetch(path: String, timeout: TimeInterval = 20) throws -> UsageSnapshot {
-        let process = Process(), input = Pipe(), output = Pipe()
+        lock.lock()
+        if cancelled { lock.unlock(); throw ReaderError.cancelled }
+        running.enter()
+        lock.unlock()
+        defer { running.leave() }
+
+        let input = Pipe(), output = Pipe()
         #if canImport(Darwin)
         // A server can close stdin after initialize but before our next write.
         // Suppress SIGPIPE on this pipe only, so FileHandle throws EPIPE and
         // the reader reports processExited instead of terminating the app.
         guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else { throw ReaderError.launchFailed }
         #endif
-        process.executableURL = URL(fileURLWithPath: path)
-        process.arguments = ["app-server", "--listen", "stdio://"]
-        process.standardInput = input; process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
+        var actions: posix_spawn_file_actions_t?
+        guard posix_spawn_file_actions_init(&actions) == 0 else { throw ReaderError.launchFailed }
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        guard posix_spawn_file_actions_adddup2(&actions, input.fileHandleForReading.fileDescriptor, STDIN_FILENO) == 0,
+              posix_spawn_file_actions_adddup2(&actions, output.fileHandleForWriting.fileDescriptor, STDOUT_FILENO) == 0,
+              posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) == 0 else {
+            throw ReaderError.launchFailed
+        }
         // A menu-bar app launched by Finder has a minimal PATH.
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = [URL(fileURLWithPath: path).deletingLastPathComponent().path, "/opt/homebrew/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
-        process.environment = env
+        let pid: pid_t
+        do {
+            pid = try QuotaProcess.spawnGroup(path: path, arguments: ["app-server", "--listen", "stdio://"],
+                                               environment: env, actions: &actions, cancelled: { self.isCancelled })
+        } catch {
+            if isCancelled { throw ReaderError.cancelled }
+            throw (error as? AntigravityReaderError) == .missing ? ReaderError.missing : ReaderError.launchFailed
+        }
+        try? input.fileHandleForReading.close()
+        try? output.fileHandleForWriting.close()
         let inbox = Inbox()
         output.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
             if data.isEmpty { inbox.end() } else { inbox.append(data) }
         }
-        process.terminationHandler = { _ in inbox.end() }
         defer {
             output.fileHandleForReading.readabilityHandler = nil
             try? input.fileHandleForWriting.close()
-            if process.isRunning {
-                process.terminate()
-                let end = Date().addingTimeInterval(0.5)
-                while process.isRunning && Date() < end { Thread.sleep(forTimeInterval: 0.01) }
-                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-            }
-            if process.processIdentifier > 0 { process.waitUntilExit() }
+            _ = QuotaProcess.finishProcessGroup(pid)
             try? output.fileHandleForReading.close()
-            lock.lock(); if current === process { current = nil; activeInbox = nil }; lock.unlock()
         }
-        lock.lock()
-        if cancelled { lock.unlock(); throw ReaderError.cancelled }
-        current = process; activeInbox = inbox
-        do { try process.run(); lock.unlock() } catch {
-            lock.unlock()
-            throw FileManager.default.fileExists(atPath: path) ? ReaderError.launchFailed : ReaderError.missing
-        }
+        // Only this worker owns the group, including when cancellation raced the launch.
+        afterSpawn?(pid)
+        if isCancelled { throw ReaderError.cancelled }
         let deadline = Date().addingTimeInterval(timeout)
         func send(_ object: [String: Any]) throws {
             if isCancelled { throw ReaderError.cancelled }
@@ -86,7 +88,7 @@ public final class CodexRPC: @unchecked Sendable {
         }
         func response(_ id: Int) throws -> [String: Any] {
             let message: [String: Any]
-            do { message = try inbox.wait(id: id, deadline: deadline) }
+            do { message = try inbox.wait(id: id, deadline: deadline, pid: pid, cancelled: { self.isCancelled }) }
             catch {
                 if isCancelled { throw ReaderError.cancelled }
                 throw error
@@ -110,7 +112,7 @@ public final class CodexRPC: @unchecked Sendable {
 
 private final class Inbox: @unchecked Sendable {
     private let condition = NSCondition()
-    private var buffer = Data(), messages: [Int: [String: Any]] = [:], ended = false, oversized = false, cancelled = false
+    private var buffer = Data(), messages: [Int: [String: Any]] = [:], ended = false, oversized = false
     func append(_ data: Data) {
         condition.lock(); defer { condition.broadcast(); condition.unlock() }
         buffer.append(data)
@@ -121,16 +123,26 @@ private final class Inbox: @unchecked Sendable {
         }
     }
     func end() { condition.lock(); ended = true; condition.broadcast(); condition.unlock() }
-    func cancel() { condition.lock(); cancelled = true; condition.broadcast(); condition.unlock() }
-    func wait(id: Int, deadline: Date) throws -> [String: Any] {
+    func wait(id: Int, deadline: Date, pid: pid_t, cancelled: () -> Bool) throws -> [String: Any] {
         condition.lock(); defer { condition.unlock() }
+        var drainUntil: DispatchTime?
         while true {
-            if cancelled { throw ReaderError.cancelled }
+            if cancelled() { throw ReaderError.cancelled }
             if let message = messages.removeValue(forKey: id) { return message }
             if oversized { throw ReaderError.invalidResponse }
             if ended { throw ReaderError.processExited }
             if Date() >= deadline { throw ReaderError.timeout }
-            condition.wait(until: min(deadline, Date().addingTimeInterval(0.2)))
+            // A wrapper can exit while a descendant still holds stdout open. Leave
+            // the PID reserved for group cleanup and allow buffered replies to arrive.
+            if let drainUntil {
+                if DispatchTime.now() >= drainUntil { throw ReaderError.processExited }
+            } else {
+                var info = siginfo_t()
+                if waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT) == 0 {
+                    if info.si_pid == pid { drainUntil = .now() + .milliseconds(150) }
+                } else if errno != EINTR { throw ReaderError.processExited }
+            }
+            condition.wait(until: min(deadline, Date().addingTimeInterval(0.05)))
         }
     }
 }

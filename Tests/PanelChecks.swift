@@ -22,6 +22,8 @@ import Foundation
         await comparison()
         settings()
         await quitting()
+        await blockedPauseWrite()
+        await codexExit()
     }
 
     // MARK: Helpers
@@ -217,6 +219,7 @@ import Foundation
         model.refreshTool(.claude)
         await settle()
         check(bench.box.count == 2, "a second click within 15 seconds does nothing")
+        await bench.claude.stopAndWait()
         check(ClaudePauseStore(directory: bench.folder).paused == false, "the end of the pause is saved")
     }
 
@@ -547,5 +550,116 @@ import Foundation
         let quick = Date()
         await ExitWait.run([{ }, { }], limit: 5)
         check(Date().timeIntervalSince(quick) < 1, "nothing to wait for, no waiting")
+    }
+
+    private func blockedPauseWrite() async {
+        let suite = bench()
+        defer { suite.clean() }
+        let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        let store = ClaudePauseStore(directory: suite.folder) { data, url in
+            if (try JSONDecoder().decode([String: Bool].self, from: data))["paused"] == true {
+                entered.signal()
+                _ = release.wait(timeout: .now() + 5)
+            }
+            try ClaudeStorage.write(data, to: url)
+        }
+        let time = suite.box
+        let service = ClaudeService(resolver: { "/mock" }, fetcher: { _, _ in try time.next() },
+                                    clock: { time.now }, pauseStore: store)
+        let model = MeterModel(executableResolver: { nil }, antigravityService: AntigravityService(demo: nil, enabled: false),
+                               purityService: PurityService(demo: nil, keyStore: MemoryPurityKeyStore()),
+                               claudeService: service, defaults: suite.defaults, allowAntigravityAutoStart: false)
+        time.queue(.failure(.paused))
+        let start = Date()
+        await service.refresh()?.value
+        let blocked = await until { entered.wait(timeout: .now()) == .success }
+        service.retryPauseSave()
+        check(blocked && service.status.state == .paused && store.paused && service.refresh() == nil,
+              "a blocked write cannot delay the pause or allow a new automatic read")
+        time.advance(60)
+        time.queue(.success(session(90, at: time.now)))
+        await service.refresh(manual: true)?.value
+        check(!store.paused && store.pendingWrite && !service.paused, "manual recovery takes effect before either write finishes")
+        var replies = 0, ticks = 0
+        let deadline = DispatchTime.now() + .milliseconds(300)
+        let reply = ExitWait.Reply(deadline: deadline) { replies += 1 }
+        let ticker = Task { @MainActor in
+            while !Task.isCancelled { ticks += 1; try? await Task.sleep(nanoseconds: 10_000_000) }
+        }
+        await model.shutDown(until: deadline)
+        ticker.cancel()
+        reply.finish()
+        release.signal()
+        check(ticks > 5 && Date().timeIntervalSince(start) < 2, "disk stall leaves the main thread free and quit bounded")
+        await service.stopAndWait()
+        await settle()
+        check(!store.pendingWrite && !ClaudePauseStore(directory: suite.folder).paused, "last queued pause value wins")
+        check(replies == 1, "timeout and cleanup give just one reply")
+        var early = 0
+        let quick = ExitWait.Reply(deadline: .now() + .milliseconds(20)) { early += 1 }
+        quick.finish()
+        await settle()
+        check(early == 1, "a deadline after successful cleanup gives no second reply")
+    }
+
+    private func codexExit() async {
+        let suite = bench(enabled: false)
+        defer { suite.clean() }
+        let exe = suite.folder.appendingPathComponent("mock")
+        let ready = suite.folder.appendingPathComponent("mock.ready")
+        let fm = FileManager.default
+        func install(_ script: String) throws {
+            try ("#!/bin/sh\n" + script).write(to: exe, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: exe.path)
+        }
+        func pid() -> Int32 {
+            let text = (try? String(contentsOf: ready, encoding: .utf8)) ?? ""
+            return Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        }
+        do {
+            try install("trap '' TERM\necho $$ > \"$0.ready\"\nexec /bin/sleep 10\n")
+            let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+            let reader = CodexRPC(afterSpawn: { _ in
+                entered.signal()
+                _ = release.wait(timeout: .now() + 5)
+            })
+            let reading = Task.detached { () -> ReaderError? in
+                do { _ = try reader.fetch(path: exe.path); return nil }
+                catch { return error as? ReaderError }
+            }
+            let launched = await until { entered.wait(timeout: .now()) == .success }
+            let running = await until { pid() > 0 }
+            let first = pid()
+            let start = Date()
+            reader.cancel()
+            let took = Date().timeIntervalSince(start)
+            release.signal()
+            let error = await reading.value
+            check(launched && running && took < 0.5 && error == .cancelled, "cancel while launch is stalled returns at once")
+            check(first > 0 && kill(first, 0) != 0, "a cancelled launch reaps its group before returning")
+            try fm.removeItem(at: ready)
+
+            try install("trap '' TERM\n/bin/sleep 10 &\necho $! > \"$0.ready\"\nexit 0\n")
+            let parent = await Task.detached { () -> ReaderError? in
+                do { _ = try CodexRPC().fetch(path: exe.path, timeout: 3); return nil }
+                catch { return error as? ReaderError }
+            }.value
+            let child = pid()
+            let gone = await until { child > 0 && kill(child, 0) != 0 }
+            check(parent == .processExited && gone, "a wrapper exiting first cannot leave a child holding the pipe")
+
+            try fm.removeItem(at: ready)
+            try install("trap '' TERM\nread -r init\necho $$ > \"$0.ready\"\nexec /bin/sleep 10\n")
+            let model = MeterModel(executableResolver: { exe.path }, antigravityService: AntigravityService(demo: nil, enabled: false),
+                                   purityService: PurityService(demo: nil, keyStore: MemoryPurityKeyStore()),
+                                   defaults: suite.defaults, allowAntigravityAutoStart: false)
+            model.refresh()
+            let started = await until { pid() > 0 }
+            let old = pid()
+            model.reconnect()
+            model.reconnect()
+            await model.shutDown()
+            check(started && old > 0 && kill(old, 0) != 0 && pid() == old, "quit joins the old TERM-ignoring reader before returning")
+        } catch { check(false, "mock Codex shutdown checks failed: \(error)") }
     }
 }

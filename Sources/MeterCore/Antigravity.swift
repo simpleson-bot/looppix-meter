@@ -390,15 +390,6 @@ enum QuotaProcess {
         if let cwd = claudeDirectory, posix_spawn_file_actions_addchdir_np(&fileActions, cwd) != 0 {
             throw AntigravityReaderError.unavailable
         }
-        var spawnAttr: posix_spawnattr_t?
-        guard posix_spawnattr_init(&spawnAttr) == 0 else { throw AntigravityReaderError.unavailable }
-        defer { posix_spawnattr_destroy(&spawnAttr) }
-        let spawnFlags = Int16(POSIX_SPAWN_SETPGROUP) | Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)
-        guard posix_spawnattr_setflags(&spawnAttr, spawnFlags) == 0,
-              posix_spawnattr_setpgroup(&spawnAttr, 0) == 0 else {
-            throw AntigravityReaderError.unavailable
-        }
-
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         var env = ProcessInfo.processInfo.environment
         if claudeDirectory == nil { env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true" }
@@ -406,24 +397,11 @@ enum QuotaProcess {
         let exeDir = URL(fileURLWithPath: path).deletingLastPathComponent().path
         env["PATH"] = [exeDir, "\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
 
-        let cArgs: [UnsafeMutablePointer<CChar>?] = ([path] + arguments).map { strdup($0) } + [nil]
-        defer { for ptr in cArgs { free(ptr) } }
-        guard !cArgs.dropLast().contains(where: { $0 == nil }) else { throw AntigravityReaderError.unavailable }
-        let cEnv: [UnsafeMutablePointer<CChar>?] = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
-        defer { for ptr in cEnv { free(ptr) } }
-        guard !cEnv.dropLast().contains(where: { $0 == nil }) else { throw AntigravityReaderError.unavailable }
-
-        if cancelToken?.isCancelled == true { throw AntigravityReaderError.cancelled }
-
-        var childPid: pid_t = 0
-        let spawnResult = posix_spawn(&childPid, path, &fileActions, &spawnAttr, cArgs, cEnv)
+        let childPid = try spawnGroup(path: path, arguments: arguments, environment: env, actions: &fileActions,
+                                      cancelled: { cancelToken?.isCancelled == true })
         // Parent never writes to child pipes; close write ends immediately so EOF reflects child/grandchild writers.
         Self.closeFD(&stdoutFDs[1])
         Self.closeFD(&stderrFDs[1])
-        guard spawnResult == 0, childPid > 0 else {
-            if cancelToken?.isCancelled == true { throw AntigravityReaderError.cancelled }
-            throw FileManager.default.fileExists(atPath: path) ? AntigravityReaderError.unavailable : AntigravityReaderError.missing
-        }
 
         // Only this worker signals and reaps. Cancellation is observed at least every poll slice.
         var ownsChild = true
@@ -433,6 +411,7 @@ enum QuotaProcess {
 
         var stdoutData = Data()
         var stderrData = Data()
+        var errorScan = ClaudeQuotaParser.ChargeScan()
         var stdoutEOF = false
         var stderrEOF = false
         var overflowed = false
@@ -452,9 +431,12 @@ enum QuotaProcess {
                             return
                         }
                         stdoutData.append(readBuffer, count: n)
-                    } else if stderrData.count < Self.maxErrorBytes {
-                        let remain = Self.maxErrorBytes - stderrData.count
-                        stderrData.append(readBuffer, count: min(n, remain))
+                    } else {
+                        if claudeDirectory != nil { errorScan.append(readBuffer.prefix(n)) }
+                        if stderrData.count < Self.maxErrorBytes {
+                            let remain = Self.maxErrorBytes - stderrData.count
+                            stderrData.append(readBuffer, count: min(n, remain))
+                        }
                     }
                 } else if n == 0 {
                     if isStdout { stdoutEOF = true } else { stderrEOF = true }
@@ -527,7 +509,7 @@ enum QuotaProcess {
             // Include pending pipe bytes and the chunk crossing the size limit, even during shutdown.
             if !stdoutEOF && !overflowed { drain(stdoutFDs[0], isStdout: true) }
             if !stderrEOF { drain(stderrFDs[0], isStdout: false) }
-            if ClaudeQuotaParser.hasCharge(stdoutData) || ClaudeQuotaParser.hasCharge(stderrData) {
+            if ClaudeQuotaParser.hasCharge(stdoutData) || errorScan.hasCharge {
                 throw AntigravityReaderError.paused
             }
         }
@@ -545,8 +527,42 @@ enum QuotaProcess {
         }
     }
 
-    private static func finishProcessGroup(_ pid: pid_t) -> Int32 {
+    static func spawnGroup(path: String, arguments: [String], environment: [String: String],
+                           actions fileActions: inout posix_spawn_file_actions_t?, cancelled: () -> Bool) throws -> pid_t {
+        var spawnAttr: posix_spawnattr_t?
+        guard posix_spawnattr_init(&spawnAttr) == 0 else { throw AntigravityReaderError.unavailable }
+        defer { posix_spawnattr_destroy(&spawnAttr) }
+        let spawnFlags = Int16(POSIX_SPAWN_SETPGROUP) | Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)
+        guard posix_spawnattr_setflags(&spawnAttr, spawnFlags) == 0,
+              posix_spawnattr_setpgroup(&spawnAttr, 0) == 0 else {
+            throw AntigravityReaderError.unavailable
+        }
+
+        let cArgs: [UnsafeMutablePointer<CChar>?] = ([path] + arguments).map { strdup($0) } + [nil]
+        defer { for ptr in cArgs { free(ptr) } }
+        guard !cArgs.dropLast().contains(where: { $0 == nil }) else { throw AntigravityReaderError.unavailable }
+        let cEnv: [UnsafeMutablePointer<CChar>?] = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer { for ptr in cEnv { free(ptr) } }
+        guard !cEnv.dropLast().contains(where: { $0 == nil }) else { throw AntigravityReaderError.unavailable }
+
+        if cancelled() { throw AntigravityReaderError.cancelled }
+
+        var childPid: pid_t = 0
+        let spawnResult = posix_spawn(&childPid, path, &fileActions, &spawnAttr, cArgs, cEnv)
+        guard spawnResult == 0, childPid > 0 else {
+            if cancelled() { throw AntigravityReaderError.cancelled }
+            throw FileManager.default.fileExists(atPath: path) ? AntigravityReaderError.unavailable : AntigravityReaderError.missing
+        }
+        return childPid
+    }
+
+    static func finishProcessGroup(_ pid: pid_t) -> Int32 {
         // All group signals (including existence checks) precede the only consuming wait.
+        guard pid > 0 else { return -1 }
+        var info = siginfo_t()
+        while waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT) != 0 {
+            if errno != EINTR { return -1 }
+        }
         let deadline = DispatchTime.now() + .milliseconds(600)
         if kill(-pid, SIGTERM) == 0 {
             let grace = DispatchTime.now() + .milliseconds(300)
@@ -766,21 +782,6 @@ public class CliQuotaService: @unchecked Sendable {
         }
     }
 
-    private final class StopWaitBox: @unchecked Sendable {
-        private let lock = NSLock()
-        private var continuation: CheckedContinuation<Void, Never>?
-        init(_ continuation: CheckedContinuation<Void, Never>) {
-            self.continuation = continuation
-        }
-        func finish() {
-            lock.lock()
-            let cont = continuation
-            continuation = nil
-            lock.unlock()
-            cont?.resume()
-        }
-    }
-
     private static func resolveWithTimeout(_ resolver: @escaping Resolver, timeout: TimeInterval, cancelToken: AntigravityCancelToken) async -> LookupOutcome {
         if cancelToken.isCancelled { return .cancelled }
         return await withCheckedContinuation { continuation in
@@ -928,42 +929,29 @@ public class CliQuotaService: @unchecked Sendable {
         if shouldRefresh { _ = refresh() }
     }
 
-    // Bounded synchronous stop for app termination (matches CodexRPC 0.75s exit cleanup without hanging quit).
+    // A prior sleep, disconnect or disable may already have cleared the busy flag.
     public func stop(waitUpTo timeout: TimeInterval = 0) {
-        var toCancel: AntigravityCancelToken?
+        let deadline = DispatchTime.now() + max(0, timeout)
         lock.lock()
         stopped = true
-        toCancel = cancelLocked()
+        let toCancel = cancelLocked()
         lock.unlock()
         toCancel?.cancel()
-        // A prior sleep, disconnect or disable may already have cleared the busy flag.
-        if timeout > 0 { _ = pendingRuns.wait(timeout: .now() + timeout) }
-        retryPauseSave()
+        guard timeout > 0 else { retryPauseSave(); return }
+        guard pendingRuns.wait(timeout: deadline) == .success, let pauseStore else { return }
+        // A cancelled run may just have queued a late charge. Retry a failed write
+        // once, sharing the original deadline with both the run and the first write.
+        guard pauseStore.wait(until: deadline) else { return }
+        pauseStore.retry()
+        pauseStore.wait(until: deadline)
     }
 
-    // Bounded async stop: guaranteed to return within ~timeout even if a child task ignores cancellation.
-    private func stopTask() -> Task<Void, Never>? {
-        var toCancel: AntigravityCancelToken?
-        var task: Task<Void, Never>?
-        lock.lock()
-        stopped = true
-        toCancel = cancelLocked()
-        task = running
-        lock.unlock()
-        toCancel?.cancel()
-        return task
-    }
     public func stopAndWait(timeout: TimeInterval = 3) async {
-        defer { retryPauseSave() }
-        guard let task = stopTask() else { return }
-        await withCheckedContinuation { continuation in
-            let box = StopWaitBox(continuation)
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
-                box.finish()
-            }
-            Task<Void, Never>.detached(priority: .utility) {
-                await task.value
-                box.finish()
+        stop()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .utility).async { [self] in
+                stop(waitUpTo: timeout)
+                continuation.resume()
             }
         }
     }
