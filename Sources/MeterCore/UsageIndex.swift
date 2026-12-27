@@ -19,7 +19,8 @@ private struct LogCursor: Codable {
     var state = TaskLogState()
 }
 private struct IndexCache: Codable {
-    var version = 4
+    static let currentVersion = 5
+    var version = currentVersion
     var files: [String: LogCursor] = [:]
 }
 
@@ -32,7 +33,11 @@ public final class UsageIndex: @unchecked Sendable {
     private var pendingWrite = false
     public init(codexHome: URL, cacheURL: URL? = nil) {
         self.codexHome = codexHome; self.cacheURL = cacheURL
-        if let cacheURL, let data = try? Data(contentsOf: cacheURL), let saved = try? JSONDecoder().decode(IndexCache.self, from: data), saved.version == 4 { cache = saved }
+        if let cacheURL, let data = try? Data(contentsOf: cacheURL), let saved = try? JSONDecoder().decode(IndexCache.self, from: data), saved.version == IndexCache.currentVersion {
+            cache = saved
+        } else if let cacheURL, FileManager.default.fileExists(atPath: cacheURL.path) {
+            pendingWrite = true
+        }
     }
     public func scan() -> UsageIndexResult {
         lock.lock(); defer { lock.unlock() }

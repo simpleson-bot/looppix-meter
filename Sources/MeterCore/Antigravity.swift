@@ -577,6 +577,10 @@ public final class AntigravityService: @unchecked Sendable {
     private var stopped = false
     private var _enabled: Bool
     private var awaitingPath = false
+    public var waitSeconds: Int {
+        lock.lock(); defer { lock.unlock() }
+        return RefreshPolicy.waitSeconds(now: clock(), lastAttempt: lastAttempt)
+    }
     private var lastAttempt: Date?
     private var _consecutiveFailures = 0
     private var rawState: MeterState
@@ -667,7 +671,8 @@ public final class AntigravityService: @unchecked Sendable {
                 fetchedAt: _snapshot?.fetchedAt,
                 consecutiveFailures: _consecutiveFailures,
                 panelOpened: panelOpened,
-                manual: manual
+                manual: manual,
+                signedOut: rawState == .login
               ) else {
             lock.unlock()
             return nil

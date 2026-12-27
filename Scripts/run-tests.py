@@ -2,13 +2,18 @@
 """Run the same core assertions without XCTest, for Command Line Tools-only Macs."""
 import pathlib,re,shutil,subprocess,tempfile
 root=pathlib.Path(__file__).resolve().parents[1]
-s='\n'.join((root/'Tests/MeterCoreTests'/file).read_text() for file in ['QuotaTests.swift', 'PurityTests.swift', 'UpdateTests.swift'])
+import json
+tests=root/'Tests/MeterCoreTests'
+s='\n'.join(file.read_text(encoding='utf-8') for file in sorted(tests.glob('*Tests.swift')))
 s=s.replace('import XCTest','import Foundation').replace('@testable import MeterCore','').replace('final class QuotaTests: XCTestCase','struct QuotaTests')
-for fixture in ['quota-cases', 'antigravity-quota-cases', 'purity-cases', 'update-mac-cases']:
+for path in (tests/'Fixtures').glob('*.json'):
+    fixture=path.stem
     s=s.replace(
         f'Bundle.module.url(forResource: "{fixture}", withExtension: "json", subdirectory: "Fixtures")!',
-        'URL(fileURLWithPath: '+str(root/f'Tests/MeterCoreTests/Fixtures/{fixture}.json').__repr__().replace("'",'"')+')'
+        'URL(fileURLWithPath: '+json.dumps(str(path),ensure_ascii=False)+')'
     )
+if 'Bundle.module' in s:
+    raise RuntimeError('Missing fixture substitution')
 checks='''
 var count = 0
 func XCTAssertEqual<T: Equatable>(_ a: T, _ b: T, _ message: String = "") { count += 1; if a != b { fatalError("Assertion failed: \\(a) != \\(b) \\(message)") } }

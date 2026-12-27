@@ -1,0 +1,121 @@
+import XCTest
+@testable import MeterCore
+
+extension QuotaTests {
+    func reviewRows(_ name: String) throws -> [[Any]] {
+        let url = Bundle.module.url(forResource: "review-rules", withExtension: "json", subdirectory: "Fixtures")!
+        let rules = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+        return rules[name] as! [[Any]]
+    }
+
+    private func reading(_ tool: QuotaToolId, _ date: Date, _ value: Double, _ reset: Date? = nil,
+                         state: MeterState? = nil, duration: Double = 300) -> QuotaToolStatus {
+        let w = QuotaWindow(id: "w", bucket: "test", label: "", remaining: value, durationMinutes: duration, resetsAt: reset)
+        let snap = UsageSnapshot(windows: [w], fetchedAt: date)
+        return QuotaToolStatus(id: tool, name: tool.displayName, enabled: true, busy: false,
+                               state: state ?? snap.state, snapshot: snap, statusTitle: "", statusDetail: "")
+    }
+    func testAlertCyclesAndDrift() throws {
+        let start = Date(timeIntervalSince1970: 100000)
+        func minute(_ n: Int) -> Date { start.addingTimeInterval(Double(n) * 60) }
+        var now = start
+        let monitor = QuotaMonitor { now }
+        monitor.configure(lowEnabled: true, recoveryEnabled: true)
+        func check(_ m: Int, _ value: Int, _ reset: Int?, _ expected: String?) {
+            now = minute(m)
+            let result = monitor.observe([reading(.claude, now, Double(value), reset.map(minute))])
+            XCTAssertEqual(result.map { $0.kind.rawValue }, expected.map { [$0] } ?? [])
+        }
+        for row in try reviewRows("cycles") {
+            monitor.forget(.claude)
+            check(0, 40, 5, nil)
+            check(2, row[0] as! Int, 5, row[0] as! Int <= 5 ? "Critical" : (row[0] as! Int <= 20 ? "Low" : nil))
+            check(6, row[1] as! Int, 305, row[2] as? String)
+            check(7, row[1] as! Int, 305, nil)
+        }
+        for row in try reviewRows("drift") {
+            monitor.forget(.claude)
+            for r in row[1] as! [[Any]] { check(r[0] as! Int, r[1] as! Int, r[2] as? Int, r[3] as? String) }
+        }
+    }
+    func testEstimatesAndDelivery() {
+        var now = Date(timeIntervalSince1970: 100000)
+        let monitor = QuotaMonitor { now }
+        monitor.configure(lowEnabled: true, recoveryEnabled: true)
+        for i in 0...3 {
+            _ = monitor.observe([reading(.codex, now, 23 - Double(i))])
+            if i < 3 {
+                XCTAssertNil(monitor.estimate(.codex, windowID: "w"))
+                now.addTimeInterval(300)
+            }
+        }
+        XCTAssertEqual(monitor.estimate(.codex, windowID: "w")?.runsOutAt, now.addingTimeInterval(6000))
+        XCTAssertTrue(monitor.observe([reading(.codex, now, 20)]).isEmpty)
+        now.addTimeInterval(600)
+        XCTAssertNil(monitor.estimate(.codex, windowID: "w"))
+        for id in QuotaToolId.allCases {
+            monitor.forget(id)
+            XCTAssertTrue(monitor.observe([reading(id, now, 40)]).isEmpty)
+            now.addTimeInterval(60)
+            XCTAssertTrue(monitor.observe([reading(id, now, 5)], preview: true).isEmpty)
+            let alerts = monitor.observe([reading(id, now, 5)])
+            XCTAssertEqual(alerts.first?.kind, .critical)
+            monitor.deliveryFailed(alerts)
+            now.addTimeInterval(60)
+            XCTAssertTrue(monitor.observe([reading(id, now, 50)]).isEmpty)
+            monitor.pause()
+            now.addTimeInterval(60)
+            XCTAssertTrue(monitor.observe([reading(id, now, 4)]).isEmpty)
+        }
+    }
+    func testFirstToolAndRefresh() {
+        let d = Date()
+        let a = reading(.antigravity, d, 20), c = reading(.claude, d, 20)
+        let missing = reading(.codex, d, 20, state: .missing)
+        XCTAssertEqual(FirstTool.pick([a,c,reading(.codex, d, 20, state: .login)], searching: true), .codex)
+        XCTAssertNil(FirstTool.pick([a,c,missing], searching: true))
+        XCTAssertEqual(FirstTool.pick([a,c,missing], searching: false), .claude)
+        XCTAssertEqual(FirstTool.pick([a,reading(.claude, d, 20, state: .paused),missing], searching: false), .antigravity)
+        XCTAssertEqual(QuotaSummary.selectTrayTool([a,c,reading(.codex, d, 20)])?.id, .codex)
+        XCTAssertEqual(QuotaSummary.selectTrayTool([a,c])?.id, .claude)
+        XCTAssertEqual(MeterState.paused.title(for: .claude), "已暂停自动读取")
+        XCTAssertEqual(MeterState.unavailable.title(for: .claude), "暂时读不到")
+        XCTAssertEqual(MeterState.stale.detail, "这是之前的数据，点 ↻ 重新读取。")
+        XCTAssertEqual(RefreshPolicy.waitSeconds(now: d.addingTimeInterval(14.8), lastAttempt: d), 1)
+        XCTAssertEqual(RefreshPolicy.waitSeconds(now: d, lastAttempt: d.addingTimeInterval(1)), 0)
+        for t in [59.0,60,1199,1200,1799,1800] {
+            let at = d.addingTimeInterval(t)
+            XCTAssertEqual(RefreshPolicy.shouldRefreshWithBackoff(now: at, lastAttempt: d, fetchedAt: nil,
+                consecutiveFailures: 3, panelOpened: true, signedOut: true), t >= 60)
+            for n in [2,3] {
+                XCTAssertEqual(RefreshPolicy.shouldRefreshWithBackoff(now: at, lastAttempt: d, fetchedAt: nil,
+                    consecutiveFailures: n, panelOpened: true), t >= Double(n * 600))
+            }
+        }
+    }
+    func testOrcaExtractionAndIndexMigration() throws {
+        let prefix = "You are working inside Orca.\n" + String(repeating: "x", count: 1300)
+        let sent = prefix + "\r\n=== TASK ===\r\n## 我的请求：\n检查布局\n## My request:\n其他"
+        XCTAssertEqual(TaskInstruction(sent)?.title, "检查布局")
+        XCTAssertEqual(TaskInstruction("## My request:\n" + sent)?.title, "检查布局")
+        XCTAssertEqual(TaskInstruction(prefix)?.text, OrcaTask.unknown)
+        XCTAssertEqual(TaskInstruction(prefix)?.merging(TaskInstruction(sent)!).title, "检查布局")
+        XCTAssertEqual(TaskInstruction("普通文字\n=== TASK ===\n其他")?.title, "普通文字")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let sessions = dir.appendingPathComponent("sessions")
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        let cache = dir.appendingPathComponent("index")
+        try "{}\n".write(to: sessions.appendingPathComponent("x.jsonl"), atomically: true, encoding: .utf8)
+        func read() -> UInt64 { UsageIndex(codexHome: dir, cacheURL: cache).scan().bytesRead }
+        XCTAssertEqual(read(), 3)
+        var old = try JSONSerialization.jsonObject(with: Data(contentsOf: cache)) as! [String: Any]
+        old["version"] = 4
+        try JSONSerialization.data(withJSONObject: old).write(to: cache)
+        XCTAssertEqual(read(), 3)
+        XCTAssertEqual(read(), 0)
+        for row in try reviewRows("projects") {
+            XCTAssertEqual(TaskUsageSummary.projectName(row[0] as! String), row[1] as! String)
+        }
+    }
+}

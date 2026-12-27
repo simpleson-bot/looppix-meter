@@ -25,6 +25,11 @@ public struct SettledTask: Codable, Identifiable, Equatable {
     public var id: String, conversationID: String, project: String
     public var startedAt: Date, completedAt: Date
     public var tokens: TokenTally
+    public var title: String {
+        if instruction?.text == OrcaTask.unknown { return OrcaTask.title(startedAt) }
+        guard let title = instruction?.title, !title.isEmpty else { return "任务指令不可用" }
+        return title
+    }
     public var instruction: TaskInstruction?
     public var aborted: Bool, partial: Bool
     public init(id: String, conversationID: String, project: String, startedAt: Date, completedAt: Date, tokens: TokenTally, aborted: Bool = false, partial: Bool = false, instruction: TaskInstruction? = nil) {
@@ -124,9 +129,22 @@ public struct UsageProject: Identifiable {
     public let id: String
     public let tasks: [SettledTask]
     public var total: Int64 { tasks.reduce(0) { $0 + $1.tokens.total } }
-    public var name: String { id.isEmpty ? "未记录项目" : URL(fileURLWithPath: id).lastPathComponent }
+    public var name: String { TaskUsageSummary.projectName(id) }
 }
 public enum TaskUsageSummary {
+    public static func projectName(_ path: String) -> String {
+        if path.isEmpty { return "未记录项目" }
+        var folder = path.replacingOccurrences(of: "\\", with: "/")
+        while folder.last == "/" { folder.removeLast() }
+        if folder.hasPrefix("//?/") { folder.removeFirst(4) }
+        var local = folder
+        if local.range(of: "^[a-zA-Z]:", options: .regularExpression) != nil { local.removeFirst(2) }
+        if local.isEmpty { return "磁盘根目录" }
+        let parent = (local as NSString).deletingLastPathComponent
+        if parent.lowercased() == "/users" || parent == "/home" ||
+            folder.caseInsensitiveCompare(NSHomeDirectory()) == .orderedSame { return "用户目录" }
+        return (folder as NSString).lastPathComponent
+    }
     public static func deduplicated(_ tasks: [SettledTask]) -> [SettledTask] {
         var map: [String: SettledTask] = [:]
         for task in tasks {
