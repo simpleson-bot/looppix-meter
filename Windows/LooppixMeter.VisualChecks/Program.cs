@@ -47,6 +47,16 @@ app.Controller.Prefs.ShowPercentage=true;Check(app.TrayNumber==46,"tray number f
  Check(!demoController.Claude.Busy&&demoController.Claude.Snapshot==null,"Claude preview cannot launch CLI");
  demoController.DisposeAsync().AsTask().GetAwaiter().GetResult();
 }
+{
+ var at=(DateTimeOffset)DateTime.Today.AddHours(17);
+ var window=new QuotaWindow("session","Claude","Claude",20,300,at.AddMinutes(130));
+ var alert=new QuotaAlert(QuotaToolId.Claude,window,QuotaAlertKind.Low,new(at,at.AddMinutes(40),.5));
+ var critical=alert with{Window=window with{Remaining=5},Kind=QuotaAlertKind.Critical};
+ Check(QuotaNotice.Format([alert],at)==new QuotaNotice("Claude 5 小时额度剩 20%","照现在的速度，约 40 分钟后用完。今天 19:10 重置。"),"quota low notice");
+ Check(QuotaNotice.Format([critical],at)==new QuotaNotice("Claude 5 小时额度剩 5%","快用完了。今天 19:10 重置。"),"quota critical notice");
+ Check(QuotaNotice.Format([alert with{Kind=QuotaAlertKind.Recovered}],at)==new QuotaNotice("Claude 5 小时额度已恢复","现在可以继续用了。"),"quota restored notice");
+ Check(QuotaNotice.Format([alert,critical],at).Body.Split('\n').Length==2,"quota combined notice");
+}
 Interactions();
 if(errors.Count!=0){Console.Error.WriteLine("FAIL: "+string.Join(", ",errors));return 1;}
 if(!service.Refresh(opened:true).IsCompletedSuccessfully||!service.Refresh(manual:true).IsCompletedSuccessfully)throw new Exception("Preview queued a quota read");

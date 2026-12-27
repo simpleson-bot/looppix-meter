@@ -123,6 +123,13 @@ public sealed class MeterController: IAsyncDisposable {
     public UpdateService Updates {get;}
     public MeterService Service {get;}
     public AntigravityService Antigravity {get;}
+    readonly QuotaMonitor monitor=new();
+    public event Action<IReadOnlyList<QuotaAlert>>? QuotaAlerts;
+    public QuotaEstimate? Estimate(QuotaToolId tool,string windowId)=>monitor.Estimate(tool,windowId);
+    public void SetQuotaAlerts(bool low,bool recovery){
+        Prefs.LowQuotaAlerts=low;Prefs.RecoveryAlerts=recovery;
+        monitor.Configure(low,recovery);Save();
+    }
     public ClaudeService Claude {get;}
     public bool ClaudeVisible=>Claude.Enabled&&(Claude.State!=MeterState.Missing||!string.IsNullOrWhiteSpace(Prefs.ClaudePath));
     public PurityService Purity {get;}
@@ -170,6 +177,7 @@ public sealed class MeterController: IAsyncDisposable {
         this.probeTimeout=agyProbeTimeout??TimeSpan.FromSeconds(5);
         this.saveAction=saveAction;
         Prefs=initialPrefs??(preview?new():Preferences.Load());
+        monitor.Configure(Prefs.LowQuotaAlerts,Prefs.RecoveryAlerts);
         Updates=new UpdateService(Prefs,()=>Save(),(path,build,ct)=>OperatingSystem.IsWindows()
             ?UpdateInstaller.Launch(path,build,ct):throw new PlatformNotSupportedException(),preview:preview||Program.VisualTesting){
                 CheckInstall=()=>OperatingSystem.IsWindows()&&!preview&&!Program.VisualTesting?UpdateInstaller.InstallRestriction():null
@@ -194,16 +202,27 @@ public sealed class MeterController: IAsyncDisposable {
             new ClaudeService(ct=>Task.FromResult(ClaudeLocator.Find(Prefs.ClaudePath)),
                 (path,ct)=>client.FetchAsync(path,Prefs.ClaudeConfigDir,ct),Prefs.ClaudeEnabled==true,paused:Prefs.ClaudePaused));
         Claude.Changed+=ClaudeChanged;
-        Service.Changed+=Notify;
-        Antigravity.Changed+=Notify;
+        Service.Changed+=QuotaChanged;
+        Antigravity.Changed+=QuotaChanged;
         Purity.Changed+=Notify;
+    }
+    void QuotaChanged(){
+        // RefreshAll starts each tool synchronously. Wait until the last reader finishes, including
+        // manually started reads and automatic retries, then deliver a single batch.
+        if(!preview&&!Program.VisualTesting)Dispatcher.UIThread.Post(()=>{
+            if(stopping.IsCancellationRequested||sleeping||Service.Busy||Antigravity.Busy||Claude.Busy)return;
+            var alerts=monitor.Observe(Tools);
+            if(alerts.Count>0)QuotaAlerts?.Invoke(alerts);
+        });
+        Notify();
     }
     void ClaudeChanged(){
         if(!preview&&Prefs.ClaudePaused!=Claude.Paused){
             if(!Dispatcher.UIThread.CheckAccess()){Dispatcher.UIThread.Post(ClaudeChanged);return;}
             Prefs.ClaudePaused=Claude.Paused;
             Save();
-        }else Notify();
+        }
+        QuotaChanged();
     }
     public bool Save(){
         bool ok=true;
@@ -260,8 +279,9 @@ public sealed class MeterController: IAsyncDisposable {
     public Task CheckPurityAsync()=>sleeping?Task.CompletedTask:Purity.CheckAsync();
     public void SavePurityKey(string? key)=>Purity.SaveKey(key);
     public void ClearPurityKey()=>Purity.ClearKey();
-    public void SetAntigravityEnabled(bool enabled){lock(probeGate){Interlocked.Increment(ref agyProbeGeneration);Prefs.AntigravityEnabled=enabled;Antigravity.SetEnabled(enabled);}Save();}
+    public void SetAntigravityEnabled(bool enabled){monitor.Pause(QuotaToolId.Antigravity);lock(probeGate){Interlocked.Increment(ref agyProbeGeneration);Prefs.AntigravityEnabled=enabled;Antigravity.SetEnabled(enabled);}Save();}
     public void SetAntigravityPath(string? path){
+        monitor.Forget(QuotaToolId.Antigravity);
         var automatic=Prefs.AntigravityEnabled is null;
         lock(probeGate){
             Interlocked.Increment(ref agyProbeGeneration);
@@ -272,10 +292,12 @@ public sealed class MeterController: IAsyncDisposable {
         if(automatic&&!preview)_ =ProbeAntigravityAsync(path);
     }
     public void SetClaudeEnabled(bool enabled){
+        monitor.Pause(QuotaToolId.Claude);
         lock(probeGate){Interlocked.Increment(ref claudeProbeGeneration);Prefs.ClaudeEnabled=enabled;Claude.SetEnabled(enabled);}
         Save();
     }
     public void SetClaudePath(string? path){
+        monitor.Forget(QuotaToolId.Claude);
         var automatic=Prefs.ClaudeEnabled is null;
         lock(probeGate){
             Interlocked.Increment(ref claudeProbeGeneration);
@@ -287,16 +309,17 @@ public sealed class MeterController: IAsyncDisposable {
     }
     public bool SetClaudeConfigDir(string? path){
         if(!ClaudeLocator.ValidConfigDir(path))return false;
+        monitor.Forget(QuotaToolId.Claude);
         Prefs.ClaudeConfigDir=string.IsNullOrWhiteSpace(path)?null:path;
         if(!preview)Claude.Reconnect();
         Save();return true;
     }
     void Notify()=>Changed?.Invoke();
-    void Network(object? sender,NetworkAvailabilityEventArgs e){Dispatcher.UIThread.Post(()=>Updates.Network(e.IsAvailable));Service.Network(e.IsAvailable);Antigravity.Network(e.IsAvailable);Claude.Network(e.IsAvailable);Purity.Network(e.IsAvailable);}
+    void Network(object? sender,NetworkAvailabilityEventArgs e){Dispatcher.UIThread.Post(()=>{monitor.Pause();Updates.Network(e.IsAvailable);});Service.Network(e.IsAvailable);Antigravity.Network(e.IsAvailable);Claude.Network(e.IsAvailable);Purity.Network(e.IsAvailable);}
     void NetworkAddress(object? sender,EventArgs e)=>Purity.NetworkChanged();
     internal void SimulateNetworkAddressChanged()=>NetworkAddress(null,EventArgs.Empty);
-    internal void SimulateWake(){sleeping=false;Dispatcher.UIThread.Post(()=>Updates.Sleep(false));Service.Wake();Antigravity.Wake();Claude.Wake();Purity.NetworkChanged();}
-    void Power(object sender,PowerModeChangedEventArgs e){if(!OperatingSystem.IsWindows())return;if(e.Mode==PowerModes.Suspend){sleeping=true;Dispatcher.UIThread.Post(()=>Updates.Sleep(true));Service.Sleep();Antigravity.Sleep();Claude.Sleep();Purity.NetworkChanged();}else if(e.Mode==PowerModes.Resume){sleeping=false;Dispatcher.UIThread.Post(()=>Updates.Sleep(false));Service.Wake();Antigravity.Wake();Claude.Wake();Purity.NetworkChanged();}}
+    internal void SimulateWake(){sleeping=false;Dispatcher.UIThread.Post(()=>{monitor.Pause();Updates.Sleep(false);});Service.Wake();Antigravity.Wake();Claude.Wake();Purity.NetworkChanged();}
+    void Power(object sender,PowerModeChangedEventArgs e){if(!OperatingSystem.IsWindows())return;if(e.Mode==PowerModes.Suspend){sleeping=true;Dispatcher.UIThread.Post(()=>{monitor.Pause();Updates.Sleep(true);});Service.Sleep();Antigravity.Sleep();Claude.Sleep();Purity.NetworkChanged();}else if(e.Mode==PowerModes.Resume){sleeping=false;Dispatcher.UIThread.Post(()=>{monitor.Pause();Updates.Sleep(false);});Service.Wake();Antigravity.Wake();Claude.Wake();Purity.NetworkChanged();}}
     async Task RunIndex(){while(!stopping.IsCancellationRequested){try{if(!sleeping){var home=Prefs.CodexHome;index??=new(home,Path.Combine(Preferences.DataDirectory,"usage-index-windows-v1.json"));var current=index;var result=await Task.Run(()=>current.Scan(stopping.Token));if(home!=Prefs.CodexHome||!ReferenceEquals(current,index))continue;
             var first=IndexedAt is null;var dataChanged=first||!result.Tasks.SequenceEqual(Usage.Tasks)||result.Files!=Usage.Files||result.Active!=Usage.Active||result.Unreadable!=Usage.Unreadable||result.Skipped!=Usage.Skipped;if(dataChanged){Usage=result;Titles=await Task.Run(()=>UsageIndex.Titles(home));IndexedAt=DateTimeOffset.Now;Notify();}}
             var priorCodex=Service.State;var priorAgy=Antigravity.State;_ =RefreshAll();if(priorCodex!=Service.State||priorAgy!=Antigravity.State)Notify();await Task.Delay(5000,stopping.Token);
