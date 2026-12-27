@@ -67,9 +67,9 @@ public sealed class QuotaMonitor(Func<DateTimeOffset>? clock=null) {
         var value=w.Remaining;
         var baseline=h.Baseline||h.Last is not {} last||at<last||at-last>=TimeSpan.FromMinutes(10);
         // Keep the original reset as an anchor so small changes never accumulate into a moving threshold.
-        var newCycle=h.Reset is {} old&&(at>=old||w.ResetsAt is {} next&&next-old>TimeSpan.FromMinutes(2));
+        var resetChanged=h.Reset is {} old&&(at>=old||w.ResetsAt is {} next&&next-old>TimeSpan.FromMinutes(2));
         var rebound=h.Last!=null&&value-h.Lowest>=10;
-        if(h.Reset==null&&w.ResetsAt==null&&rebound)newCycle=true;
+        var newCycle=resetChanged||(h.Reset==null&&w.ResetsAt==null&&rebound);
         var recovered=h.Recoverable&&(newCycle||rebound);
         if(newCycle||rebound){
             h.Recoverable=false;h.Lowest=value;
@@ -79,11 +79,11 @@ public sealed class QuotaMonitor(Func<DateTimeOffset>? clock=null) {
         h.Reset??=w.ResetsAt;
         if(newCycle||value>h.Remaining||at<h.Last||at-h.Last>=TimeSpan.FromMinutes(10))h.Samples.Clear();
         h.Estimate=Sample(h,w,at);
-        var previous=h.Remaining;
+        var previous=resetChanged?100:h.Remaining;
         h.Last=at;h.Remaining=value;h.Baseline=false;
         if(baseline)return null;
-        if(recovered&&recovery&&value>0)return QuotaAlertKind.Recovered;
-        if(!low||newCycle)return null;
+        if(recovered&&recovery&&value>0&&(!resetChanged||value>20))return QuotaAlertKind.Recovered;
+        if(!low)return null;
         h.PreviouslyNotified=h.Recoverable;
         if(!h.Critical&&previous>5&&value<=5){
             h.Low=h.Critical=h.Recoverable=true;

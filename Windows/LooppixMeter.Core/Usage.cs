@@ -107,7 +107,20 @@ public record UsagePart(string Id,string Title,long Total,string Help,bool Other
 public static class UsageSummary {
     public static double Share(long amount,long total)=>total>0?amount/(double)total*100:0;
     public static string Percentage(long amount,long total)=>amount>0&&Share(amount,total)<.1?"<0.1%":Share(amount,total).ToString("F1",System.Globalization.CultureInfo.InvariantCulture)+"%";
-    public static string ProjectName(string path)=>string.IsNullOrEmpty(path)?"未记录项目":path.Replace('\\','/').TrimEnd('/').Split('/').Last();
+    public static string ProjectName(string path){
+        if(string.IsNullOrEmpty(path))return "未记录项目";
+        static string Normalize(string value)=>value.Replace('\\','/').TrimEnd('/');
+        var folder=Normalize(path);
+        if(folder.StartsWith("//?/",StringComparison.Ordinal))folder=folder[4..];
+        var drive=folder.Length>=2&&char.IsAsciiLetter(folder[0])&&folder[1]==':';
+        var local=drive?folder[2..]:folder;
+        if(local.Length==0)return "磁盘根目录";
+        var parent=local[..(local.LastIndexOf('/')+1)];
+        if(parent.Equals("/Users/",StringComparison.OrdinalIgnoreCase)||parent=="/home/"||
+           folder.Equals(Normalize(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)),StringComparison.OrdinalIgnoreCase))
+            return "用户目录";
+        return folder[(folder.LastIndexOf('/')+1)..];
+    }
     public static List<SettledTask> Filter(IEnumerable<SettledTask> tasks,int days,DateTimeOffset now)=>tasks.Where(x=>x.Completed<=now&&(days==0||x.Completed>=new DateTimeOffset(now.LocalDateTime.Date.AddDays(-(days-1))))).ToList();
     public static List<UsagePart> Projects(IEnumerable<SettledTask> tasks)=>tasks.GroupBy(x=>x.Project,StringComparer.Ordinal).Select(g=>new UsagePart(g.Key,ProjectName(g.Key),g.Sum(x=>x.Tokens.Total),g.Key+"\n"+g.Count()+" 次已结算任务")).OrderByDescending(x=>x.Total).ThenBy(x=>x.Id,StringComparer.Ordinal).ToList();
     public static List<UsagePart> Compact(List<UsagePart> parts)=>parts.Count<=4?parts:parts.Take(3).Append(new("other",$"其他（{parts.Count-3} 项）",parts.Skip(3).Sum(x=>x.Total),"点击查看全部排名",true)).ToList();
