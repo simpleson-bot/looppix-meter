@@ -8,38 +8,38 @@ static class PurityChecks {
     static readonly string[] Names=["Claude 接口","Claude 网页","Claude 控制台","Claude 登录","人机验证","ChatGPT"];
     static string Trace(string ip=V4)=>$"fl=test\r\nip={ip}\r\nloc=JP\r\nwarp=off\r\n";
     static HttpResponseMessage Reply(string body,HttpStatusCode status=HttpStatusCode.OK)=>new(status){Content=new StringContent(body)};
-    static string Lookup(string ip=V4,string? code=null,string? missing=null) {
+    static string Lookup(string ip=V4,string? code=null,string? missing=null,string type="Residential") {
         var flags=new Dictionary<string,bool>{{"proxy",false},{"vpn",false},{"tor",false},{"hosting",false},{"compromised",false}};
         if(missing is not null)flags.Remove(missing);
-        return JsonSerializer.Serialize(new Dictionary<string,object>{{"status","ok"},{ip,new{detections=flags,location=new{country_code=code},network=new{type="Business"}}}});
+        return JsonSerializer.Serialize(new Dictionary<string,object>{{"status","ok"},{ip,new{detections=flags,location=new{country_code=code},network=new{type}}}});
     }
     static TaskCompletionSource Gate()=>new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public static async Task Run(Action<bool,string> check) {
-        var clean=new PurityResult(V4,DateTimeOffset.Now,Proxy:false,Vpn:false,Tor:false,Hosting:false,Compromised:false);
+        var clean=new PurityResult(V4,DateTimeOffset.Now,NetworkType:"Residential",Proxy:false,Vpn:false,Tor:false,Hosting:false,Compromised:false);
         foreach(var (sample,score) in new[]{
-            (clean,96),(clean with{Hosting=true},82),(clean with{Vpn=true},78),(clean with{Proxy=true},78),
-            (clean with{Proxy=true,Vpn=true},78),(clean with{Tor=true},61),(clean with{Compromised=true},72),
+            (clean,96),(clean with{Hosting=true},72),(clean with{Vpn=true},64),(clean with{Proxy=true},64),
+            (clean with{Proxy=true,Vpn=true},64),(clean with{Tor=true},20),(clean with{Compromised=true},72),
             (clean with{Warp=true},88),(clean with{Warp=false},96),(clean with{ExitCount=2},74),(clean with{ExitCount=3},66),
-            (clean with{ExitCount=6},66),(clean with{Vpn=true,Hosting=true},64),(clean with{CountryCode="HK",Vpn=true,Hosting=true},14)
-        })check(sample.Score==score&&sample.Deductions.Sum(d=>d.Points)==96-score,"purity deductions "+score);
+            (clean with{ExitCount=6},66),(clean with{Vpn=true,Hosting=true},40),(clean with{CountryCode="HK",Vpn=true},14),(clean with{CountryCode="HK",Vpn=true,Hosting=true},10)
+        }){check(sample.Score==score,"purity score "+score);PurityScoreChecks.Adds(check,sample,"purity deductions "+score);}
         foreach(var code in "CN HK MO RU BY KP IR SY CU VE AF CF SD SS".Split(' ')) {
             var r=clean with{CountryCode=code};
             check(r is {Score:46,Supported:false}&&r.Country.Any(c=>c is >='\u4e00' and <='\u9fff'),"unsupported "+code);
         }
         check(clean is {Supported:null,Country:"未知",Warp:null,Score:96},"missing country and warp have no penalty");
         var worst=clean with{Vpn=true,Proxy=true,Tor=true,Hosting=true,Compromised=true,Warp=true,CountryCode="CN",ExitCount=4};
-        check(worst is {Score:10,Grade:PurityGrade.F}&&worst.Deductions.Select(d=>d.Points).SequenceEqual([50,35,30,24,18,14,8]),"sorted, no double VPN penalty and floor");
+        check(worst is {Score:10,Grade:PurityGrade.F}&&worst.Deductions.Select(d=>d.Points).SequenceEqual([50,32,30,24,24,8]),"sorted, no double VPN penalty and floor");
         check(PurityEvaluator.Limit(101)==99&&PurityEvaluator.Limit(99)==99&&PurityEvaluator.Limit(10)==10&&PurityEvaluator.Limit(9)==10,"limits");
         foreach(var (n,label) in new[]{(99,"A+"),(90,"A+"),(89,"A"),(80,"A"),(79,"B"),(68,"B"),(67,"C"),(52,"C"),(51,"D"),(35,"D"),(34,"F"),(10,"F")})
             check(PurityText.GradeTitle(PurityEvaluator.Grade(n))==label,"grade "+n);
         check(PurityText.Flag(true)=="是"&&PurityText.Flag(false)=="否"&&PurityText.Flag(null)=="未知"&&
             (clean with{Vpn=null}).VpnOrProxy is null&&(clean with{Proxy=null,Vpn=true}).VpnOrProxy==true&&clean.VpnOrProxy==false,"three-state flags");
         foreach(var (sample,label) in new[]{
-            (clean,"没查到"),(clean with{NetworkType="Residential",Hosting=true},"住宅宽带"),(clean with{NetworkType="Wireless"},"住宅宽带"),
+            (clean with{NetworkType=null},"没查到"),(clean with{NetworkType="Residential",Hosting=true},"住宅宽带"),(clean with{NetworkType="Wireless"},"住宅宽带"),
             (clean with{NetworkType="Business"},"商业宽带"),(clean with{NetworkType="Business",Hosting=null},"没查到"),
             (clean with{NetworkType="Business",Hosting=true},"机房托管线路"),(clean with{NetworkType="Hosting"},"机房托管线路"),
-            (clean with{Hosting=true},"机房托管线路"),(clean with{NetworkType="Other"},"普通海外线路"),
+            (clean with{NetworkType=null,Hosting=true},"机房托管线路"),(clean with{NetworkType="Other"},"普通海外线路"),
             (clean with{ExitCount=2,NetworkType="Residential"},"多个出口轮换")
         })check(sample.LineType==label,"line "+label);
         Texts(check,clean);
@@ -66,21 +66,21 @@ static class PurityChecks {
             check(PurityText.ChineseCountry(code)==name,"short region name "+code);
         check(PurityText.ChineseCountry(null)=="未知"&&PurityText.Region(clean)=="没查到"&&PurityText.Region(clean with{CountryCode="HK"})=="中国香港 · 不支持"&&PurityText.Region(clean with{CountryCode="JP"})=="日本 · 支持","region with support");
         foreach(var (sample,text) in new[]{
-            (clean,"没有发现问题"),(clean with{Vpn=true,Hosting=true},"识别为 VPN（−18），机房线路（−14）"),
-            (clean with{CountryCode="HK",Vpn=true,Hosting=true},"地区不支持（−50），VPN（−18），机房（−14）"),
-            (clean with{ExitCount=2},"有 2 个不同出口（−22）"),(clean with{ExitCount=4,Proxy=true},"有 4 个不同出口（−30），识别为代理（−18）"),
+            (clean,"没有发现问题"),(clean with{Vpn=true,Hosting=true},"识别为 VPN（−32），机房线路（−24）"),
+            (clean with{CountryCode="HK",Vpn=true,Hosting=true},"地区不支持（−50），VPN（−32），机房（−24）"),
+            (clean with{ExitCount=2},"有 2 个不同出口（−22）"),(clean with{ExitCount=4,Proxy=true},"识别为代理（−32），有 4 个不同出口（−30）"),
             (clean with{ExitCount=0},"出口无响应，请检查网络或节点"),(clean with{Vpn=null,Hosting=null},"出口一致，但没查到是不是 VPN 或机房，所以不打分。"),
             (clean with{Tor=null,Compromised=null,ExitCount=2},"有 2 个不同出口，也没查到这些标记：Tor、滥用记录，所以不打分。"),
             (clean with{Vpn=null,Sites=[new("甲",null,null,"无响应")]},"有 1 个网站没响应，也没查到这些标记：VPN，所以不打分。"),
             (clean with{Vpn=null,Hosting=null,ExitCount=2,Sites=[new("甲",null,null,"无响应")]},"有 2 个不同出口，有 1 个网站没响应，也没查到是不是 VPN 或机房，所以不打分。")
         })check(PurityText.ResultDetail(sample)==text,"reason "+text);
-        check(PurityText.ResultSpoken(clean with{Vpn=true,Hosting=true})=="识别为 VPN，扣 18 分；机房线路，扣 14 分","reason read out");
-        // Missing answers come first, never replace the reasons and never change the score.
+        check(PurityText.ResultSpoken(clean with{Vpn=true,Hosting=true})=="识别为 VPN，扣 32 分；机房线路，扣 24 分","reason read out");
+        // Missing answers come first and never replace the reasons. They cap the score at 89 and say so only when that counts.
         PuritySite[] gaps=[new("甲",9,"JP","一致",true),new("乙",null,null,"无响应"),new("丙",null,null,"无响应")];
         var partial=clean with{Sites=gaps};var both=partial with{Vpn=true,Hosting=true};
-        check(partial is {Score:96,Grade:PurityGrade.APlus,Deductions.Count:0}&&PurityText.ResultDetail(partial)=="有 2 个网站没响应，结果可能不完整"&&PurityText.ResultSpoken(partial)==PurityText.ResultDetail(partial),"partial without deductions");
-        check(both is {Score:64,Grade:PurityGrade.C}&&PurityText.ResultDetail(both)=="有 2 个网站没响应，结果可能不完整。识别为 VPN（−18），机房线路（−14）"&&
-            PurityText.ResultSpoken(both)=="有 2 个网站没响应，结果可能不完整。识别为 VPN，扣 18 分；机房线路，扣 14 分","partial with deductions");
+        check(partial is {Score:89,Grade:PurityGrade.A,Deductions.Count:0}&&PurityText.ResultDetail(partial)=="有 2 个网站没响应，结果可能不完整（最高 89）"&&PurityText.ResultSpoken(partial)=="有 2 个网站没响应，结果可能不完整，最高 89 分","partial without deductions");
+        check(both is {Score:40,Grade:PurityGrade.D}&&PurityText.ResultDetail(both)=="有 2 个网站没响应，结果可能不完整。识别为 VPN（−32），机房线路（−24）"&&
+            PurityText.ResultSpoken(both)=="有 2 个网站没响应，结果可能不完整。识别为 VPN，扣 32 分；机房线路，扣 24 分","partial with deductions");
         PurityStep waiting=new("站"),silent=new("站",PurityStepState.Silent),answered=new("站",PurityStepState.Answered,9,"HK");
         check(PurityText.StepSpoken(waiting)=="站，等待中。"&&PurityText.StepSpoken(silent)=="站，无响应。"&&PurityText.StepSpoken(answered)=="站，延迟 9 毫秒，地区中国香港。"&&
             PurityText.StepValue(answered with{CountryCode=null})=="没查到","running rows state delay and region only");
@@ -143,7 +143,7 @@ static class PurityChecks {
         check(calls==6&&service.Busy,"six parallel requests, duplicate check blocked");
         release.SetResult();await run;
         check(calls==7&&service.Result is {Score:96,Grade:PurityGrade.APlus,MaskedIp:"93.184.*.*",Country:"日本",Supported:true,Warp:false,
-            LineType:"商业宽带"} r&&r.Sites.Select(t=>t.Name).SequenceEqual(Names)&&r.Sites.All(t=>t is {Status:"一致",LatencyMs:>=0,Country:"日本"}),"manual check with six same exits");
+            LineType:"住宅宽带"} r&&r.Sites.Select(t=>t.Name).SequenceEqual(Names)&&r.Sites.All(t=>t is {Status:"一致",LatencyMs:>=0,Country:"日本"}),"manual check with six same exits");
         now=now.AddSeconds(14);await service.CheckAsync();check(calls==7,"under 15 seconds");
         now=now.AddSeconds(1);await service.CheckAsync();check(calls==14,"15 seconds");
         service.Network(false);now=now.AddMinutes(1);await service.CheckAsync();
@@ -205,12 +205,12 @@ static class PurityChecks {
         }));
         var timer=System.Diagnostics.Stopwatch.StartNew();
         var (_,partial)=await slow.CheckAsync(null);
-        check(timer.Elapsed.TotalSeconds is >=4.8 and <8&&partial is {Score:96}&&partial.Sites[0].Status=="无响应"&&
+        check(timer.Elapsed.TotalSeconds is >=4.8 and <8&&partial is {Score:89}&&partial.Sites[0].Status=="无响应"&&
             partial.Sites.Skip(1).All(s=>s.Status=="一致"),"five-second site timeout, 64 KiB accepted, partial success");
     }
 
     static void PlaceTexts(Action<bool,string> check) {
-        PurityResult At(string? code,string? region,string? city)=>new(V4,DateTimeOffset.Now,code,region,city,Proxy:false,Vpn:false,Tor:false,Hosting:false,Compromised:false);
+        PurityResult At(string? code,string? region,string? city)=>new(V4,DateTimeOffset.Now,code,region,city,NetworkType:"Residential",Proxy:false,Vpn:false,Tor:false,Hosting:false,Compromised:false);
         foreach(var (r,text) in new[]{
             (At("US","New York","New York"),"美国 · 纽约 · 支持"),(At("US","New York",null),"美国 · 纽约州 · 支持"),(At("US",null,null),"美国 · 支持"),
             (At("us","WASHINGTON","seattle"),"美国 · 西雅图 · 支持"),(At("US","Washington",null),"美国 · 华盛顿州 · 支持"),(At("US","District of Columbia","Washington"),"美国 · 华盛顿 · 支持"),
@@ -337,7 +337,7 @@ static class PurityChecks {
         var at=DateTimeOffset.Now;var started=Gate();var finish=Gate();int calls=0;
         using var svc=new PurityService(async (_,ct,time)=>{
             if(++calls==1){started.SetResult();await finish.Task;return (PurityState.Failed,new PurityResult(V4,time));}
-            return (PurityState.Ready,new PurityResult(V6,time,Proxy:false,Vpn:false,Tor:false,Hosting:false,Compromised:false));
+            return (PurityState.Ready,new PurityResult(V6,time,NetworkType:"Residential",Proxy:false,Vpn:false,Tor:false,Hosting:false,Compromised:false));
         },new MemoryPurityKeyStore(),()=>at);
         var old=svc.CheckAsync();await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
         svc.NetworkChanged();at=at.AddMinutes(1);await svc.CheckAsync();finish.SetResult();await old;

@@ -86,7 +86,7 @@ static class PurityComparisonChecks {
             var v6Id=cmp.Items.Single(x=>x.Country=="美国").Id;
             cmp.Rename(v6Id,"美V6");
             cmp.Record(Make(IpV6Short,t0.AddMinutes(3),"US","New York",provider:"V6",vpn:true));
-            check(cmp.Items.Count==2&&cmp.Items.Single(x=>x.Id==v6Id) is {CustomName:"美V6",Score:78},"comparison deduplicates canonical IPv6");
+            check(cmp.Items.Count==2&&cmp.Items.Single(x=>x.Id==v6Id) is {CustomName:"美V6",Score:64},"comparison deduplicates canonical IPv6");
             check(!JsonSerializer.Serialize(cmp.Items).Contains(IpV6Short)&&!JsonSerializer.Serialize(cmp.Items).Contains(IpV6Full),"comparison never serializes raw IPv6");
 
             // Fill to 5, then 6th evicts oldest (id1, which was sequence 2; v6 was sequence 4).
@@ -133,7 +133,7 @@ static class PurityComparisonChecks {
 
             // Add:
             // - Ip2: supported, 6/6, score 96, latency 110ms (beats Ip1 on latency!)
-            // - Ip3: supported, 5/6 (1 silent), score 96, latency 80ms -> sorts AFTER 6/6 tier, but ties 96 with lowest latency!
+            // - Ip3: supported, 5/6 (1 silent), score capped at 89, latency 80ms -> sorts AFTER 6/6 tier and is no longer the cleanest
             // - Ip4: unsupported HK, 6/6, score 46, latency 40ms -> tier 2, never cleanest
             // - Ip5: unscored (vpn=null), 6/6, latency 30ms -> after all scored items, never cleanest
             cmp.Record(Make(Ip2,t0.AddMinutes(1),"US","New York",provider:"美6通",vpn:false,sites:Sites("US",110,110,110,110,110,110)));
@@ -150,8 +150,8 @@ static class PurityComparisonChecks {
                 "德国 · 德无分"
             ]),"comparison sorts: scored supported 6/6 (score, latency) -> partial -> unsupported -> unscored");
 
-            // Cleanest rule: highest score (96), tie-break lowest latency (80ms on 新5通), excluding unsupported/unscored.
-            check(cmp.Items.Count(x=>x.IsCleanest)==1&&cmp.Items.Single(x=>x.IsCleanest).DefaultName=="新加坡 · 新5通","comparison cleanest picks highest score then lowest latency");
+            // Cleanest rule: highest score (96), tie-break lowest latency (110ms on 美6通), excluding unsupported/unscored.
+            check(cmp.Items.Count(x=>x.IsCleanest)==1&&cmp.Items.Single(x=>x.IsCleanest).DefaultName=="美国 · 纽约 · 美6通"&&cmp.Items.Single(x=>x.DefaultName=="新加坡 · 新5通").Score==89,"comparison cleanest picks highest score then lowest latency");
 
             // Verify unsupported items never get cleanest even when 2+ unsupported items are scored.
             var onlyBad=new PurityComparison();

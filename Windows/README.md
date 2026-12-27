@@ -45,9 +45,36 @@
 
 ### 网络纯净度
 
-点顶栏的盾牌“网络”进入。**只有点“检测”才联网**，两次检测至少间隔 15 秒。Windows 同时访问 `api.anthropic.com`、`claude.ai`、`platform.claude.com`、`anthropic.auth0.com`、`challenges.cloudflare.com`、`chatgpt.com` 的 `/cdn-cgi/trace`，每站最多等 5 秒。取出现次数最多的公网地址作为主出口，并列时按上面的顺序选。IPv4 和 IPv6 分开计数。只把主出口发给 `proxycheck.io` 查询，整轮最多 20 秒。Windows 已停用 ipify.org，Mac 仍用 ipify.org 和原来的五档评分。
+点顶栏的盾牌“网络”进入。**只有点“检测”才联网**，两次检测至少间隔 15 秒。Windows 同时访问 `api.anthropic.com`、`claude.ai`、`platform.claude.com`、`anthropic.auth0.com`、`challenges.cloudflare.com`、`chatgpt.com` 的 `/cdn-cgi/trace`，每站最多等 5 秒。取出现次数最多的公网地址作为主出口，并列时按上面的顺序选。IPv4 和 IPv6 分开计数。只把主出口发给 `proxycheck.io` 查询，整轮最多 20 秒。已停用 ipify.org。
 
-从 96 分起，机房扣 14 分，VPN 或代理合计扣 18 分，Tor 扣 35 分，滥用记录扣 24 分，不支持的地区扣 50 分，WARP 开启扣 8 分。两个出口扣 22 分，三个及以上扣 30 分。最后限制在 10–99 分之间。分数越高越干净。
+Windows 0.9.9 起用下面的新规则，Mac 0.9.8 仍是旧规则，所以同一条线路两边的分数暂时可能不同。分数是参考值，不代表 AI 平台的判断。
+
+从 96 分起扣，可以累加：
+
+| 情况 | 扣分 |
+|---|---|
+| 不支持的地区 | 50 |
+| VPN 或代理（两样都有也只扣一次） | 32 |
+| 3 个及以上出口 | 30 |
+| 机房 | 24 |
+| 有滥用记录 | 24 |
+| 2 个出口 | 22 |
+| WARP 开启 | 8 |
+| 有最近攻击记录 | 8 |
+
+扣完再看最高分限制，几条都符合时取最低的：
+
+| 情况 | 最高 |
+|---|---|
+| 识别为 Tor | 20 |
+| 不是机房，也没法确认是家庭宽带或手机网络 | 88 |
+| 6 个网站里有没响应的 | 89 |
+
+最后限制在 10–99 分之间，分数越高越干净。结果里只写真正影响了分数的扣分和限制。例如家庭宽带 96 分，商业网络 88 分，机房 72 分，家庭宽带开 VPN 64 分，机房加 VPN 40 分。“没法确认是家庭宽带”只表示证据不足，不表示线路有问题，不少正常的家庭宽带也会被 proxycheck 归为商业网络。
+
+机房这样判断：proxycheck 标了机房，或者网络类型是 Hosting，就算机房。类型是 Residential 或 Wireless 且没标机房时，相信 proxycheck。其他情况（商业网络、没写类型、不认识的类型）再用网络编号（ASN）对照程序自带的机房名单，在名单里也算机房。名单只在本机比对，不联网。读不到或损坏时当作没有名单，检测照常进行。
+
+名单取自 [ipverse/as-metadata](https://github.com/ipverse/as-metadata)（CC0 1.0）里标为 hosting 的编号，只有数字，没有公司名，来源提交、日期和数量见 `Assets/Notices/ipverse-as-metadata.txt`。这份资料是自动归类的，可能有错漏。
 
 | A+ | A | B | C | D | F |
 |---|---|---|---|---|---|
@@ -58,7 +85,7 @@
 “出口地区”按“国家 · 城市 · 支持／不支持”显示，如“美国 · 纽约 · 支持”。城市来自 proxycheck，没有城市时改用州或省，都没有就只写国家。名称和国家相同时不重复，如新加坡、中国香港。只有 proxycheck 的国家与主出口网站看到的国家一致时才显示城市，对不上或任一边缺失时只写国家。城市只供参考，不影响打分。6 个网站各行只有国家，没有城市数据。
 
 - 检测时先列出 6 个网站，都显示“等待中”，谁先回来就先显示它的延迟和地区。全部结束后显示“正在查询线路标记”。过程中不打分，也不判断出口是否一致。上次结果会暂时收起，检测被取消后再显示。
-- 结果页依次是等级和分数、扣分原因、“检测”按钮、线路信息，以及 6 个网站各自的延迟和地区，全部直接显示。最后是可以展开的“本次检测对比”。网站卡右上角写明几个出口一致、几个无响应。能打分但有网站没响应时，扣分原因前会写明“有 N 个网站没响应，结果可能不完整”，分数不变。内容超出屏幕时可以滚动，也可以用方向键、Page Up／Page Down、Home、End。
+- 结果页依次是等级和分数、扣分原因、“检测”按钮、线路信息，以及 6 个网站各自的延迟和地区，全部直接显示。最后是可以展开的“本次检测对比”。网站卡右上角写明几个出口一致、几个无响应。能打分但有网站没响应时，扣分原因前会写明“有 N 个网站没响应，结果可能不完整”，最高 89 分。扣分后本来就不高于 89 分的，分数不变。内容超出屏幕时可以滚动，也可以用方向键、Page Up／Page Down、Home、End。
 - 系统已断网时不评分。在线但六站都没有有效出口时显示“出口无响应，请检查网络或节点”，固定 20 分、F，不查询 proxycheck，也不显示线路信息卡。
 - proxycheck 查询失败，或机房、VPN、代理、Tor、滥用记录中任一标记缺失时，保留本轮六站结果和原因，显示“无法判断”，不显示分数和等级条。需要密钥、密钥无效或次数用完时，页面上有“去设置填写密钥”按钮。
 - 页面最下面、免责说明之前是“本次检测对比”（0.9.9 开发中，Mac 版还没有）。平时收成一行，写明条数、最干净的线路和分数，点这一行展开或收起。软件运行期间会记住，退出后恢复收起。换节点后再检测一次，就会多一条，写明地区、几个网站连得通、大概延迟、分数和等级，分数最好的标“最干净”。点铅笔可以改名（最多 16 个字），回车或点别处保存，Esc 取消。可以单独删掉一条，也可以清空。只留最近 5 条，同一个出口再测一次会更新原来那条。延迟只测了一次，会有波动。对比里不显示出口地址。
@@ -107,5 +134,6 @@ Windows 与 WSL 的登录／历史目录可能不同，本版默认当前 Window
 - Claude 页的模拟状态：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --claude paused`，加 `--estimate 40` 会显示“约 40 分钟后用完”（可填 1 到 300）。全部使用虚构数据，不运行任何命令行程序，不发系统通知。加 `--usage partial` 换一种虚构的 Claude 记录（见 `ClaudeUseScenes`）。可选状态见 `MeterApp.cs` 里的 `ClaudeScenes`。离屏检查加 `--claude-shots <目录>` 只导出 Claude 页、用完时间和两组设置的图。
 - 直接打开某个窗口：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --open settings`。换成 `weekly`、`weekly-partial`、`weekly-none` 打开周报窗口，分别是完整、不完整和没有数据的虚构记录。换成 `compare` 打开网络页，带 5 条虚构线路。
 - 离屏检查加 `--page-shots <目录>` 只导出设置、周报、用量分析按钮和线路对比的图。加 `--test-clipboard` 用真实的 Windows 剪贴板代码写入并读回图片，全程在单独的窗口站里进行，不碰当前用户的剪贴板。
+- 更新机房名单：下载 ipverse/as-metadata 某个提交里的 `as.json`（约 70 MB，不要放进仓库），运行 `python Windows/Scripts/update-hosting-asns.py <as.json> --commit <提交号> --date <日期>`。脚本会重新生成 `Windows/Assets/hosting-asns.bin` 和来源说明，并核对几个必须在、不能在名单里的编号。
 - 纯净度的模拟结果：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --purity two-exits`，点“检测”后会逐个模拟网站返回，再显示结果，不联网。可选状态见 `MeterApp.cs` 里的 `PurityScenes`。
 - 包检查：`python3 Windows/Scripts/verify-packages.py`（需要 7-Zip）。

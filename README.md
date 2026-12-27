@@ -10,14 +10,14 @@ Looppix Meter 是一款中文桌面小工具，常驻 Windows 右下角托盘或
 |:---:|:---:|:---:|
 | <img src="Design/readme/codex.png" width="250" alt="Codex 额度页：剩余 72%，列出 5 小时和每周额度、重置机会和 Token 分布"> | <img src="Design/readme/antigravity.png" width="250" alt="Antigravity 额度页：最低剩余 46%，按模型分组列出 5 小时和每周额度"> | <img src="Design/readme/purity.png" width="250" alt="网络纯净度页：A+，96 分，没有发现问题，住宅宽带，出口在美国纽约，6 个 AI 网站出口一致"> |
 
-<sub>截图来自 Windows 版，全部是模拟数据。Mac 版的网络纯净度使用同样的内容和规则。</sub>
+<sub>截图来自 Windows 版，全部是模拟数据。Mac 版的网络纯净度内容相同，打分规则暂时不同，见下文。</sub>
 
 ## 能做什么
 
 - **看剩余额度**：绿、黄、红三色提醒，列出 5 小时、每周等额度和重置时间。
 - **看 Token 用在哪里**：按项目或任务统计本机 Codex 的 Token 分布。Windows 开发中的 0.9.9 也能按项目和日期看本机 Claude Code 的 Token。
 - **分享周报**（Windows 开发中）：把近 7 天的 Claude、Codex 用量合成一张图，也可以只看其中一个，复制或保存后自己发。项目名默认隐藏。
-- **查网络纯净度**：比较六个站点的出口，从 96 分起扣，分为 A+、A、B、C、D、F 六档，出口地区显示国家和城市，城市只供参考。分数越高越干净，结果仅供参考。Windows 开发中的 0.9.9 还能把最近 5 条线路放在一起对比。
+- **查网络纯净度**：比较六个站点的出口，从 96 分起扣，分为 A+、A、B、C、D、F 六档，出口地区显示国家和城市，城市只供参考。分数越高越干净，是参考值，不代表 AI 平台的判断。Windows 0.9.9 起用新的打分规则（机房和 VPN 扣得更多，没法确认是家庭宽带时最高 88 分），Mac 0.9.8 仍是旧规则，同一条线路两边分数可能不同。Windows 开发中的 0.9.9 还能把最近 5 条线路放在一起对比。
 - **新版本提醒**：自动检查新版本，有新版本时在“设置”旁显示小圆点。Windows 点了才下载安装，Mac 点了用浏览器打开下载页。
 - **按自己的习惯显示**：深浅色、四档字号、配色和背景透明度都能调。
 
@@ -54,7 +54,7 @@ Windows 版推荐 Windows 11。Windows 10 和 ARM64 还没有实机测试。Mac 
 - Token 统计只在本机处理。
 - 开发中的 Windows 周报图片在本机生成，软件不会上传，发给谁由你决定。Mac 版还没有这项功能。
 - 启动后和每天各检查一次新版本，会访问 GitHub，可以关闭。GitHub 能看到你的 IP 地址，请求不带账号或设备标识。
-- 网络纯净度只在你点“检测”时联网，结果不保存，Windows 的线路对比也只留到退出软件。软件同时访问 `api.anthropic.com`、`claude.ai`、`platform.claude.com`、`anthropic.auth0.com`、`challenges.cloudflare.com`、`chatgpt.com`，把最常出现的公网 IPv4 或 IPv6 发给 `proxycheck.io`。六站都没有有效出口时跳过查询。两端都已停用 ipify.org。
+- 网络纯净度只在你点“检测”时联网，结果不保存，Windows 的线路对比也只留到退出软件。软件同时访问 `api.anthropic.com`、`claude.ai`、`platform.claude.com`、`anthropic.auth0.com`、`challenges.cloudflare.com`、`chatgpt.com`，把最常出现的公网 IPv4 或 IPv6 发给 `proxycheck.io`。六站都没有有效出口时跳过查询。两端都已停用 ipify.org。Windows 0.9.9 还用自带的机房网络编号名单在本机核对，不联网，也不多发信息。名单来自 [ipverse/as-metadata](https://github.com/ipverse/as-metadata)（CC0 1.0）。
 
 完整说明：[Windows](Windows/Docs/隐私说明.md) · [Mac](Docs/隐私说明.md)
 

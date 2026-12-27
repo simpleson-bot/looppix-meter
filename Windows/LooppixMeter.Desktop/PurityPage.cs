@@ -149,10 +149,12 @@ sealed partial class MeterWindow {
         void Add(string label,string value,bool bad=false,PurityGrade grade=PurityGrade.C)=>rows.Children.Add(new Spoken(label+"，"+value,Fact(label,value,Mark(bad,grade))));
         if(previous){Add("参考等级",PurityText.GradeTitle(r.Grade));if(r.Score is {} score)Add("纯净度",score.ToString());Add("当时情况",PurityText.ResultDetail(r));}
         if(r.ExitCount==0)return rows;
-        Add("线路类型",PurityText.Line(r),r.ExitCount>1||r.Hosting==true,r.ExitCount>1?PurityGrade.B:PurityGrade.C);
+        Add("线路类型",PurityText.Line(r),r.ExitCount>1||r.Datacenter,r.ExitCount>1?PurityGrade.B:PurityGrade.C);
         rows.Children.Add(new Spoken("出口地区，"+PurityText.Region(r),RegionFact(r,Mark(r.Supported==false,PurityGrade.F))));
         Add("VPN / 代理",PurityText.VpnProxy(r),r.VpnOrProxy==true);
         Add("Tor / 滥用记录",PurityText.TorAbuse(r),r.Tor==true||r.Compromised==true,PurityGrade.F);
+        // Only when there is one: a missing record says nothing.
+        if(r.Attacked)Add("攻击记录","最近有",true,PurityGrade.B);
         Add("WARP",PurityText.WarpState(r),r.Warp==true,PurityGrade.B);
         if(r.Ip is null)Add("出口地址",PurityText.NotFound);else rows.Children.Add(AddressRow(r,Mark(false,default)));
         return rows;

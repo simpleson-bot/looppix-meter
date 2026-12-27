@@ -464,9 +464,9 @@ static class Demo {
         var sample=new PurityResult("203.0.113.24",DateTimeOffset.Now,"JP","Tokyo","Tokyo","示例宽带","Residential",false,false,false,false,false,false);
         var result=grade switch {
             PurityGrade.A=>sample with {Warp=true},
-            PurityGrade.B=>sample with {Vpn=true},
-            PurityGrade.C=>sample with {Vpn=true,Hosting=true,NetworkType="Hosting"},
-            PurityGrade.D=>sample with {CountryCode="HK",Region=null,City=null,NetworkType="Business"},
+            PurityGrade.B=>sample with {Provider="示例主机商",NetworkType="Hosting",Hosting=true},
+            PurityGrade.C=>sample with {Vpn=true},
+            PurityGrade.D=>sample with {Provider="示例主机商",Vpn=true,Hosting=true,NetworkType="Hosting"},
             PurityGrade.F=>sample with {Ip="203.0.113.90",CountryCode="US",Region="California",City="Los Angeles",
                 Provider="示例主机商",NetworkType="Hosting",Proxy=true,Vpn=true,Hosting=true,Compromised=true,Tor=true,Warp=null},
             PurityGrade.Unknown=>new PurityResult("203.0.113.61",sample.CheckedAt,"DE"),
@@ -490,7 +490,7 @@ static class Demo {
         foreach(var (result,name) in exits.Take(count)){var known=c.PurityComparisons.Select(x=>x.Id).ToHashSet();c.Purity.Comparison.Record(result);if(name is not null)c.RenamePurityComparison(c.PurityComparisons.Single(x=>!known.Contains(x.Id)).Id,name);}
     }
     internal static PurityStep Step(PuritySite s)=>s.SameExit is null?new(s.Name,PurityStepState.Silent):new(s.Name,PurityStepState.Answered,s.LatencyMs,s.CountryCode);
-    internal static readonly string[] PurityScenes=["two-exits","unsupported","partial","partial-deducted","no-response","unmarked","needs-key","mixed","city","city-long","city-mismatch","city-none"];
+    internal static readonly string[] PurityScenes=["two-exits","unsupported","partial","partial-deducted","no-response","unmarked","needs-key","mixed","city","city-long","city-mismatch","city-none","business","tor","attacked"];
     internal static (PurityState State,PurityResult? Result) PurityScene(string scene) {
         var clean=Purity(PurityGrade.APlus);
         var unmarked=new PurityResult("203.0.113.61",clean.CheckedAt,"US",Warp:false);
@@ -510,6 +510,9 @@ static class Demo {
             // The sites see another country than proxycheck, so its city is not shown.
             "city-mismatch"=>(PurityState.Ready,WithSites(clean with {CountryCode="US",Region="New York",City="New York"},seen:"DE")),
             "city-none"=>(PurityState.Ready,WithSites(clean with {CountryCode="US",Region=null,City=null})),
+            "business"=>(PurityState.Ready,WithSites(clean with {Provider="示例商业网络",NetworkType="Business"})),
+            "tor"=>(PurityState.Ready,WithSites(clean with {CountryCode="DE",Region=null,City=null,Provider="示例主机商",NetworkType="Hosting",Hosting=true,Tor=true})),
+            "attacked"=>(PurityState.Ready,WithSites(clean with {Attacked=true})),
             _=>throw new ArgumentException("Unknown purity scene "+scene)
         };
     }

@@ -1,0 +1,11 @@
+ipverse/as-metadata
+https://github.com/ipverse/as-metadata
+License: CC0 1.0 Universal (public domain dedication)
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Looppix Meter contains the AS numbers marked "hosting" in as.json, as numbers only.
+Commit: 506aa4ae669b9578d72c86c43f30633d844ee48b
+Date: 2026-12-27
+as.json git object: f8c910635b7432fd6925f6bda5f23ce2650436fa
+Numbers: 12538
+hosting-asns.bin SHA-256: ddd8a0243688436475b27a8b640463c9d44c78c2ddc47504a0d368d615a16e1d

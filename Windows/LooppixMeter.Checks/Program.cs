@@ -371,6 +371,9 @@ if mode=='tree':
  }
 
  // --- Network Purity: shared fixtures, IP validation, masking, grading, DPAPI store, service ---
+ // purity-cases.json is shared with the Mac tests, whose "windowsScore" is still the rule up to 0.9.8. The scores of
+ // the same answers under the 0.9.9 rule are in purity-score-cases.json.
+ using(var purityScores=JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"purity-score-cases.json"))))
  using(var purityFixtures=JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"purity-cases.json")))){
   foreach(var f in purityFixtures.RootElement.EnumerateArray()){
    var name=f.Get("name").Str()??"unnamed";
@@ -380,12 +383,13 @@ if mode=='tree':
    var expectedState=f.Get("serviceState").Str()!;
    var (st,res)=PurityParser.ParseProxyCheck(ip,httpStatus,body,now,hasKey:f.Get("hasKey").ValueKind==JsonValueKind.True);
    Check(st.ToString().Equals(expectedState,StringComparison.OrdinalIgnoreCase),"purity fixture state "+name);
-   if(f.TryGetProperty("windowsScore",out var expected))
-    Check(res is not null&&res.Score==(int?)expected.Num(),"purity fixture Windows score "+name);
+   if(f.TryGetProperty("windowsScore",out _))
+    Check(purityScores.RootElement.GetProperty("responseScores").TryGetProperty(name,out var expected)&&res is not null&&res.Score==(int?)expected.Num(),"purity fixture Windows score "+name);
    if(name=="missing-flag-is-unknown")Check(res is not null&&res.Tor is null,"purity missing flag stays null");
   }
  }
- PurityResult MakePurity(bool vpn=false)=>new("198.51.100.1",now,Proxy:false,Vpn:vpn,Tor:false,Hosting:false,Compromised:false);
+ PurityResult MakePurity(bool vpn=false)=>new("198.51.100.1",now,NetworkType:"Residential",Proxy:false,Vpn:vpn,Tor:false,Hosting:false,Compromised:false);
+ PurityScoreChecks.Run(Check);
  await PurityChecks.Run(Check);
  await PurityComparisonChecks.Run(Check);
  // IPv4 public validator & masking
@@ -517,7 +521,7 @@ if mode=='tree':
   at=at.AddSeconds(9);Check(svc.RetryAfter==TimeSpan.Zero,"purity wait over");
   next=(PurityState.Failed,null);await svc.CheckAsync();Check(svc.State==PurityState.Failed&&svc.Result is not null&&svc.ResultIsPrevious,"purity failure keeps result as previous");
   svc.Network(false);svc.Network(true);Check(svc.Result is not null&&svc.ResultIsPrevious,"purity recovery never relabels old result as current");
-  at=at.AddSeconds(20);next=(PurityState.Ready,MakePurity(true));await svc.CheckAsync();Check(!svc.ResultIsPrevious&&svc.Result?.Grade==PurityGrade.B,"purity success clears previous label");
+  at=at.AddSeconds(20);next=(PurityState.Ready,MakePurity(true));await svc.CheckAsync();Check(!svc.ResultIsPrevious&&svc.Result?.Grade==PurityGrade.C,"purity success clears previous label");
   svc.Network(false);svc.Network(true);Check(svc.ResultIsPrevious,"purity offline marks result as previous");
  }
  Check(PurityParser.ParseProxyCheck("192.0.2.1",HttpStatusCode.Unauthorized,"<html>",now).State==PurityState.Denied,"purity bare 401 without key is not an invalid key");

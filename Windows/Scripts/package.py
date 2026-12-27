@@ -100,7 +100,7 @@ def source_and_hashes(universal=True):
         for p in sorted((ROOT/'Windows').rglob('*')):
             rel=p.relative_to(ROOT)
             if p.is_file() and (p.name=='mark-paths.json' or p.suffix.lower() in {'.cs','.csproj','.props','.manifest','.ico','.png','.svg','.txt','.md','.py','.nsi','.nsh','.ps1','.sh'}) and not any(x in {'bin','obj','.DS_Store','__pycache__'} for x in rel.parts):z.write(p,rel)
-        for p in [ROOT/'Assets/looppix-mark.svg',ROOT/'Assets/mark-paths.json',ROOT/'Assets/place-names.json',ROOT/'Tests/MeterCoreTests/Fixtures/quota-cases.json']:z.write(p,p.relative_to(ROOT))
+        for p in [ROOT/'Assets/looppix-mark.svg',ROOT/'Assets/mark-paths.json',ROOT/'Assets/place-names.json',ROOT/'Windows/Assets/hosting-asns.bin',ROOT/'Tests/MeterCoreTests/Fixtures/quota-cases.json']:z.write(p,p.relative_to(ROOT))
     files=sorted(p for p in (ROOT/'dist').glob(f'Looppix-Meter-{VERSION}-*') if 'windows' in p.name)
     result={p.name:{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in files}
     (ROOT/'dist/WINDOWS-SHA256SUMS.txt').write_text('\n'.join(v['sha256']+'  '+name for name,v in result.items())+'\n',encoding='utf-8')

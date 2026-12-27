@@ -7,3 +7,4 @@
 *.ico binary
 *.jpg binary
 Windows/Assets/Notices/** -text -whitespace
+*.bin binary

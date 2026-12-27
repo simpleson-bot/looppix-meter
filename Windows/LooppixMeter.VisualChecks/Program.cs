@@ -164,8 +164,13 @@ void Score(Window w,string tag){
   Expect(!texts.Any(t=>MeterWindow.GradeSteps.Any(g=>Ink(t)==Grade(g))),"old values carry no verdict colours");return;
  }
  Expect(Ink(summary)==Grade(summary.Text=="出口一致"?PurityGrade.APlus:r.ExitCount==0?PurityGrade.F:PurityGrade.B),"summary colour");
- foreach(var (bad,text,g) in new[]{(r.Supported==false,Id("purity-region")?.Text??PurityText.Region(r),PurityGrade.F),(r.VpnOrProxy==true,PurityText.VpnProxy(r),PurityGrade.C),(r.Tor==true||r.Compromised==true,PurityText.TorAbuse(r),PurityGrade.F),(r.Warp==true,"已开启",PurityGrade.B)})
+ foreach(var (bad,text,g) in new[]{(r.Supported==false,Id("purity-region")?.Text??PurityText.Region(r),PurityGrade.F),(r.VpnOrProxy==true,PurityText.VpnProxy(r),PurityGrade.C),(r.Tor==true||r.Compromised==true,PurityText.TorAbuse(r),PurityGrade.F),(r.Datacenter&&r.ExitCount==1,PurityText.Line(r),PurityGrade.C),(r.Attacked,"最近有",PurityGrade.B),(r.Warp==true,"已开启",PurityGrade.B)})
   if(bad)Expect(texts.Any(t=>t.Text==text&&Ink(t)==Grade(g)),"problem marked by words and colour: "+text);
+ // Every reason that counts is on screen, a cap only when it is the score.
+ if(score is not null&&r.ExitCount>0){
+  Expect(r.Deductions.All(d=>texts.Any(t=>t.Text!.Contains($"（−{d.Points}）")))&&texts.Any(t=>t.Text!.Contains("（最高 "))==(r.Cap is not null)&&(r.Cap is not {} cap||score==cap.Max&&texts.Any(t=>t.Text!.EndsWith($"（最高 {cap.Max}）"))),"reasons on screen");
+  Expect(Says("攻击记录")==r.Attacked,"attack row only with a record");
+ }
  // Missing answers are named first, next to the reasons, on screen and read out.
  if(score is not null&&silent is >0 and <6)Expect(texts.Any(t=>t.Text!.StartsWith($"有 {silent} 个网站没响应，结果可能不完整"))&&!Says("没有发现问题")&&r.Deductions.All(d=>texts.Any(t=>t.Text!.Contains($"（−{d.Points}）"))),"partial result says so");
  if(score is null){Expect(number is null&&grade is null&&steps is null&&Says("无法判断"),"no score, grade or steps without the marks");return;}
@@ -213,12 +218,12 @@ void RunningCheck(){
    foreach(var i in new[]{5,3,2}){report(Demo.Step(sample[i]));Jobs();}
    Check(Texts().Contains("正在查询线路标记")&&Texts().Count(t=>t=="无响应")==2&&spokenChanges==1,"all sites done, one announcement");
    hold.SetResult(Demo.PurityScene("partial"));Scenes.Until(()=>!c.Purity.Busy);w.Refresh();Jobs();
-   Check(Texts().Contains("A+")&&Texts().Contains("有 2 个网站没响应，结果可能不完整")&&!Texts().Contains("等待中")&&By<Button>("purity-back").IsFocused,"result replaces the progress and leaves the focus alone");
+   Check(Texts().Contains("A")&&Texts().Contains("89")&&Texts().Contains("有 2 个网站没响应，结果可能不完整（最高 89）")&&!Texts().Contains("等待中")&&By<Button>("purity-back").IsFocused,"result replaces the progress and leaves the focus alone");
   }else{
    var queued=report;queued(Demo.Step(sample[2]));// still waiting in the queue when the check is stopped
    switch(end){case "wake":c.SimulateWake();break;case "offline":c.Purity.Network(false);break;case "key":c.SavePurityKey("simulated");break;default:c.SimulateNetworkAddressChanged();break;}
    Jobs();w.Refresh();Jobs();report(Demo.Step(sample[5]));Jobs();
-   Check(c.Purity.Progress is null&&!Texts().Any(t=>t is "等待中" or "检测中…"||t.Contains("已完成"))&&Texts().Contains("机房托管线路"),end+" removes the progress and brings the old result back");
+   Check(c.Purity.Progress is null&&!Texts().Any(t=>t is "等待中" or "检测中…"||t.Contains("已完成"))&&Texts().Contains("识别为 VPN"),end+" removes the progress and brings the old result back");
    Check(end=="key"?Texts().Contains("C")&&!Texts().Contains("上次结果"):Texts().Contains("上次结果")&&!Texts().Contains("纯净等级"),end+" labels the old result as before");
    c.DemoClock+=TimeSpan.FromMinutes(1);c.Purity.Network(true);var next=new TaskCompletionSource<(PurityState,PurityResult?)>();c.DemoReport=null;c.DemoCheck=()=>next.Task;_=c.CheckPurityAsync();Scenes.Until(()=>c.DemoReport is not null);w.Refresh();Jobs();
    report(Demo.Step(sample[1]));hold.TrySetResult(Demo.PurityScene("unsupported"));Jobs();
@@ -231,7 +236,7 @@ void RunningCheck(){
  // The preview plays the same steps by itself.
  app.PrepareVisualCheck();app.Controller.DemoPace=TimeSpan.FromMilliseconds(15);app.Controller.DemoCheck=()=>Task.FromResult(Demo.PurityScene("partial"));
  var counts=new List<int>();app.Controller.Purity.Progressed+=()=>counts.Add(app.Controller.Purity.Progress?.Count(s=>s.State!=PurityStepState.Waiting)??-1);
- _=app.Controller.CheckPurityAsync();Scenes.Until(()=>!app.Controller.Purity.Busy);Check(counts.SequenceEqual([1,2,3,4,5,6])&&app.Controller.Purity.Result?.Score==96,"preview plays six sites, then the result");
+ _=app.Controller.CheckPurityAsync();Scenes.Until(()=>!app.Controller.Purity.Busy);Check(counts.SequenceEqual([1,2,3,4,5,6])&&app.Controller.Purity.Result?.Score==89,"preview plays six sites, then the result");
  app.PrepareVisualCheck();
 }
 // A long result on a short screen: everything can be reached by wheel or keyboard, and a rebuild keeps the place.
@@ -393,7 +398,7 @@ void Interactions(){
  Press(w,"purity-open");Check(w.PurityOpen&&c.Purity.State==PurityState.Idle&&Texts(w).Any(t=>t.Contains("6 个 AI 相关网站")&&t.Contains("proxycheck.io")&&t.Contains("结果不保存")),"purity explains before first check");
  c.DemoCheck=()=>Task.FromResult<(PurityState,PurityResult?)>((PurityState.Ready,Demo.Purity(PurityGrade.F)));
  Press(w,"purity-check");Scenes.Until(()=>!c.Purity.Busy);w.Refresh();Jobs();
- Check(Texts(w).Contains("F")&&Texts(w).Contains("Tor（−35），滥用记录（−24），VPN 和代理（−18），机房（−14）")&&Texts(w).Contains("10")&&Texts(w).Contains("纯净度 · 越高越干净")&&!Texts(w).Any(t=>t.Contains("/ 100")||t=="纯净度"||t=="网站风险分"),"every risk flag and the score");
+ Check(Texts(w).Contains("F")&&Texts(w).Contains("VPN 和代理（−32），滥用记录（−24），机房（−24）")&&Texts(w).Contains("16")&&Texts(w).Contains("纯净度 · 越高越干净")&&!Texts(w).Any(t=>t.Contains("/ 100")||t=="纯净度"||t=="网站风险分"),"every risk flag and the score");
  Check(new[]{"机房托管线路","美国 · 洛杉矶 · 支持","识别为 VPN 和代理","识别为 Tor，有滥用记录"}.All(x=>Texts(w).Contains(x))&&Texts(w).Any(t=>t.StartsWith("运营商 示例主机商 · 检测于 ")),"all facts shown without folding");
  Check(!w.GetVisualDescendants().OfType<Button>().Any(b=>AutomationProperties.GetAutomationId(b)=="purity-details"),"nothing left to unfold");
  Check(Texts(w).Contains("203.0.•••.•••")&&!Texts(w).Any(t=>t.Contains("203.0.113.90")),"address masked by default");
