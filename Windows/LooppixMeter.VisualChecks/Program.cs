@@ -51,6 +51,7 @@ if(Option("--owner") is {} ownerFolder)return OwnerPreview.Export(app,Path.GetFu
 if(Option("--update-shots") is {} shotFolder)return OwnerPreview.ExportUpdates(app,Path.GetFullPath(shotFolder));
 if(Option("--claude-shots") is {} claudeFolder)return OwnerPreview.ExportClaude(app,Path.GetFullPath(claudeFolder));
 if(Option("--page-shots") is {} pageFolder)return OwnerPreview.ExportPages(app,Path.GetFullPath(pageFolder));
+if(Option("--usage-shots") is {} usageFolder)return OwnerPreview.ExportUsage(app,Path.GetFullPath(usageFolder));
 if(Option("--purity-shots") is {} purityFolder)return OwnerPreview.ExportPurity(app,Path.GetFullPath(purityFolder));
 var onlyTheme=Option("--theme");var onlySize=Option("--size");
 var folder=Path.GetFullPath(args.Length>0&&!args[0].StartsWith("--")?args[0]:"Windows/Docs/previews");Directory.CreateDirectory(folder);
@@ -550,6 +551,7 @@ void Interactions(){
  var signedOut=new AntigravityService(_=>Task.FromResult<string?>("agy.exe"),(_,_)=>throw new ReaderException(MeterState.Login));signedOut.Refresh();Scenes.Until(()=>!signedOut.Busy);
  app.PrepareVisualCheck(signedOut);app.Controller.Prefs.SelectedTool="antigravity";w=new MeterWindow(app);w.Refresh();w.Show();Jobs();Check(Texts(w).Contains("请先登录 Antigravity"),"signed-out antigravity page");w.Close();
  ClaudePages();
+ ClaudeTokens();
  QuotaSettings();
  SettingsPage();
  SettingsBack();
@@ -591,7 +593,7 @@ void ClaudePages(){
  Check(MeterApp.AboutText.Contains("Claude、Antigravity 和 Codex"),"about lists the tools in order");
  Scenes.Claude(app,"ready");w=Open();
  Check(w.Tool==QuotaToolId.Claude&&Texts(w).Contains("38.0")&&Texts(w).Contains("当前关注 · Claude · 5 小时额度")&&Texts(w).Contains("5 小时额度")&&Texts(w).Contains("每周额度")&&Texts(w).Contains("88.0%"),"claude page shows both limits");
- Check(!Texts(w).Any(t=>t.Contains("all models")||t.Contains("重置机会")||t.Contains("Token 分布")||t.Contains("后用完")),"claude page has nothing of the other tools and no forecast without data");
+ Check(!Texts(w).Any(t=>t.Contains("all models")||t.Contains("重置机会")||t.Contains("任务")||t.Contains("后用完")),"claude page has nothing of the other tools and no forecast without data");
  Check(AutomationProperties.GetName(Find(w,"tool-Claude"))=="Claude，留意用量，最低剩余 38.0%，已选中"&&AutomationProperties.GetName(Find(w,"refresh"))=="刷新 Claude 额度"&&(ToolTip.GetTip(Find(w,"refresh")) as string)!.Contains("Claude"),"claude tab and refresh are spoken");
  Find(w,"purity-open").Focus();var order=new List<string?>();for(var i=0;i<4;i++){w.KeyPress(Key.Tab,RawInputModifiers.None,PhysicalKey.Tab,null);Jobs();order.Add(AutomationProperties.GetAutomationId((Control)w.FocusManager!.GetFocusedElement()!));}
  Check(order.SequenceEqual(["refresh","tool-Claude","tool-Antigravity","tool-Codex"]),"tab order with three tools "+string.Join(",",order));
@@ -628,6 +630,44 @@ void ClaudePages(){
  time+=TimeSpan.FromHours(1);w.SelectTool(QuotaToolId.Claude);Jobs();Check(claude.Paused&&reads==1&&Texts(w).Contains("已暂停自动读取"),"looking at the page leaves the pause alone");
  paid=false;Press(w,"refresh");Scenes.Until(()=>!claude.Busy);w.Refresh();Jobs();Check(!claude.Paused&&reads==2&&Texts(w).Contains("70.0"),"refreshing on the Claude page reads again");w.Close();
  app.PrepareVisualCheck();
+}
+
+// Claude's records in the panel and in the analysis window: replies and days, never tasks, and a reason whenever there are no figures.
+void ClaudeTokens(){
+ void Jobs(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}
+ string[] Texts(Window w)=>w.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsEffectivelyVisible).Select(t=>t.Text??"").ToArray();
+ T? By<T>(Window w,string id) where T:Control=>w.GetVisualDescendants().OfType<T>().FirstOrDefault(b=>AutomationProperties.GetAutomationId(b)==id);
+ void Click(Button b){b.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));Jobs();}
+ Button Named(Window w,string name)=>w.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetName(b)?.StartsWith(name)==true);
+ // The panel: the same card as for Codex, by project only.
+ Scenes.Claude(app,"ready");var c=app.Controller;var w=new MeterWindow(app);w.Refresh();w.Show();Jobs();
+ Check(new[]{"Token 分布 ›","近 7 天","Looppix Meter","41.0%","内部工具","26.0%","其他（2 项）","16.0%","本机 Claude Code 记录，不等于会员额度"}.All(Texts(w).Contains)&&!Texts(w).Any(t=>t is "项目" or "✓ 项目"||t.Contains("任务")),"claude card: "+string.Join('|',Texts(w)));
+ foreach(var (scene,says) in new[]{("busy","正在整理本机 Claude Code 记录…"),("none","没有找到 Claude Code 记录"),("quiet","近 7 天没有用量"),("unreadable","Claude Code 记录暂时读不到")}){
+  c.DemoClaudeUsage=Demo.ClaudeUse(scene);w.Refresh();Jobs();Check(Texts(w).Contains(says)&&!Texts(w).Contains("Looppix Meter")&&Texts(w).Contains("38.0"),"claude card without figures, "+scene);}
+ c.DemoClaudeUsage=Demo.ClaudeUse("partial");w.Refresh();Jobs();Check(Texts(w).Contains("部分记录读不到，只统计了已知用量")&&Texts(w).Contains("41.0%"),"known use stays with unreadable records");w.Close();
+ // The quota may be out of reach while the records are not, and the other way round Antigravity gets no card at all.
+ foreach(var state in new[]{"login","unavailable","paused","offline"}){Scenes.Claude(app,state);w=new MeterWindow(app);w.Refresh();w.Show();Jobs();Check(Texts(w).Contains("41.0%"),"claude card while the quota is "+state);w.Close();}
+ Scenes.Claude(app,"ready");c=app.Controller;c.Prefs.SelectedTool="antigravity";w=new MeterWindow(app);w.Refresh();w.Show();Jobs();Check(!Texts(w).Any(t=>t.Contains("Token 分布"))&&Texts(w).Contains("只读额度，不统计 Token"),"no made-up card for Antigravity");w.Close();
+ // The analysis opens on the tool it was opened from.
+ c.Prefs.SelectedTool="claude";app.ShowPanel();Jobs();Click(Named(app.Panel!,"内部工具"));var a=app.Analysis!;
+ Check(a.Tool==QuotaToolId.Claude&&new[]{"按项目和日期查看 Token","5,616,000 Token · 127 条回复 · 含缓存 82%","占当前项目 Token"}.All(Texts(a).Contains),"claude project opens its days: "+string.Join('|',Texts(a)));
+ Click(Named(a,"全部项目"));Check(Texts(a).Contains("21,600,000 Token · 494 条回复 · 含缓存 82%")&&Texts(a).Contains("占全部项目 Token"),"back to all projects");
+ Check(!Texts(a).Any(t=>t.Contains("任务")||t.Contains("按对话")||t.Contains("指令"))&&Texts(a).Any(t=>t.Contains("总量＝输入＋缓存写入＋缓存读取＋输出"))&&Texts(a).Contains("网页版和其他电脑不算"),"claude analysis has no tasks and says what counts");
+ // Days newest first, days without records left out, spoken as one sentence, and adding up to the whole.
+ var days=a.GetVisualDescendants().OfType<Spoken>().Select(s=>Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(s).GetName()).ToArray();var today=DateOnly.FromDateTime(DateTime.Today);
+ Check(days.Length==6&&days[0].StartsWith("今天 · ")&&days[1].StartsWith("昨天 · ")&&days[0].EndsWith("3,050,000 Token，70 条回复，含缓存 82%")&&!days.Any(d=>d.Contains(AnalysisWindow.Date(today.AddDays(-3),today))),"days: "+string.Join(" / ",days));
+ Check(AnalysisWindow.Date(new(2025,12,31),new(2026,1,2))=="2025年12月31日 周三"&&AnalysisWindow.Date(new(2025,12,31),new(2026,1,1))=="昨天 · 2025年12月31日 周三","dates of another year carry it");
+ // Other ranges and the other tool. Codex is as before.
+ a.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex=0;Jobs();Check(Texts(a).Contains("3,050,000 Token · 70 条回复 · 含缓存 82%"),"today only");
+ a.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex=3;Jobs();Check(a.GetVisualDescendants().OfType<Spoken>().Count()==18,"all days");
+ Click(By<Button>(a,"usage-Codex")!);Check(a.Tool==QuotaToolId.Codex&&Texts(a).Contains("按每次具体任务查看 Token")&&Texts(a).Contains("✓ 按任务")&&Texts(a).Contains("按 Codex 工作目录")&&Texts(a).Any(t=>t.Contains("次任务已结算")),"over to Codex");
+ Click(By<Button>(a,"usage-Claude")!);Check(a.Tool==QuotaToolId.Claude&&AutomationProperties.GetName(By<Button>(a,"usage-Claude")!)=="Claude，已选中"&&AutomationProperties.GetName(By<Button>(a,"usage-Codex")!)=="Codex","and back, spoken");
+ foreach(var (scene,says) in new[]{("busy","正在整理本机 Claude Code 记录…"),("none","没有找到 Claude Code 记录"),("unreadable","Claude Code 记录暂时读不到")}){c.DemoClaudeUsage=Demo.ClaudeUse(scene);a.Refresh();Jobs();Check(Texts(a).Contains(says)&&!Texts(a).Any(t=>t.StartsWith("0 Token")),"claude analysis "+scene+" shows no zero");}
+ c.DemoClaudeUsage=Demo.ClaudeUse("ready");c.SetClaudeEnabled(false);a.Refresh();Jobs();Check(Texts(a).Contains("已关闭 Claude 读取")&&!Texts(a).Contains("41.0%")&&By<Button>(a,"usage-settings") is not null,"switched off: nothing left on show, and the way to settings");a.Close();Jobs();
+ // Entries without a tool page: the tray follows the page last looked at, Codex otherwise.
+ app.ShowAnalysis();Jobs();Check(app.Analysis!.Tool==QuotaToolId.Codex,"tray opens Codex while Claude has no page");app.Analysis.Close();c.SetClaudeEnabled(true);c.Prefs.SelectedTool="claude";app.ShowAnalysis();Jobs();Check(app.Analysis!.Tool==QuotaToolId.Claude,"tray opens the tool last looked at");app.Analysis.Close();
+ c.Prefs.SelectedTool="codex";app.ShowPanel();Jobs();if(app.Panel?.IsVisible!=true){app.ShowPanel();Jobs();}Click(Named(app.Panel!,"Token 分布"));Check(app.Analysis!.Tool==QuotaToolId.Codex,"Codex page opens Codex");app.Analysis.Close();app.Panel!.Close();Jobs();
+ app.PrepareVisualCheck();Check(app.Controller.ClaudeUsageGap(7,DateTimeOffset.Now)=="没有找到 Claude Code","never found is not the same as switched off");
 }
 
 // Quota notices and the Claude group in settings, with made-up paths and nothing but real folders of this check on disk.
@@ -1157,6 +1197,12 @@ static class Scenes {
   return Panel(app,true);
  }
  static WeeklyWindow Weekly(MeterApp app,string scene,bool names=false){Fresh(app);app.Controller.Usage=Demo.Weekly(scene);var w=new WeeklyWindow(app);if(names)w.GetLogicalDescendants().OfType<CheckBox>().Single().IsChecked=false;return After(app,w);}
+ // One tool's records in the analysis window, or a Claude page with other records than usual.
+ public static AnalysisWindow Analysis(MeterApp app,string scene,QuotaToolId tool=QuotaToolId.Claude,string? project=null){
+  Claude(app,"ready");var c=app.Controller;if(scene=="off")c.SetClaudeEnabled(false);else c.DemoClaudeUsage=Demo.ClaudeUse(scene);c.Usage=Demo.Weekly(scene=="partial"?"weekly-partial":"weekly");
+  var w=new AnalysisWindow(app);w.Select(project,null,tool);return After(app,w);
+ }
+ static MeterWindow Tokens(MeterApp app,string scene){Claude(app,"ready");app.Controller.DemoClaudeUsage=Demo.ClaudeUse(scene);return After(app,Panel(app,tool:"claude"));}
  public static bool Compared(Visual v)=>v.GetSelfAndVisualAncestors().OfType<Control>().Any(c=>AutomationProperties.GetAutomationId(c)=="compare");
  static MeterWindow Compare(MeterApp app,int count,bool rename=false){
   Fresh(app);Check(app,PurityState.Ready,Demo.PurityScene("partial").Result! with{Ip="203.0.113.11"});app.Controller.ClearPurityComparisons();Demo.Compare(app.Controller,count);var w=After(app,Panel(app,true));
@@ -1215,6 +1261,11 @@ static class Scenes {
   ("settings-full-advanced",()=>Advanced(app)),
   ("settings-save-failed",()=>{Fresh(app,_=>throw new IOException("simulated"));app.Controller.Save();var w=new SettingsWindow(app);w.Closed+=(_,_)=>Fresh(app);return w;}),
   ..Demo.ClaudeScenes.Select(scene=>("claude-"+scene,(Func<Window>)(()=>ClaudePanel(app,scene)))),
+  ..Demo.ClaudeUseScenes.Where(x=>x!="ready").Select(scene=>("claude-tokens-"+scene,(Func<Window>)(()=>Tokens(app,scene)))),
+  ..Demo.ClaudeUseScenes.Append("off").Select(scene=>("analysis-claude-"+scene,(Func<Window>)(()=>Analysis(app,scene)))),
+  ("analysis-claude-project",()=>Analysis(app,"ready",project:@"c:\示例\LOOPPIX METER")),
+  ("analysis-codex",()=>Analysis(app,"ready",QuotaToolId.Codex)),
+  ("analysis-codex-partial",()=>Analysis(app,"partial",QuotaToolId.Codex)),
   ("claude-estimate",()=>ClaudePanel(app,"ready",40)),
   ("claude-estimate-hours",()=>ClaudePanel(app,"groups",290)),
   ("claude-long-group",()=>LongGroup(app)),
@@ -1365,6 +1416,19 @@ static class OwnerPreview {
    Shoot("14-网络页对比-最大字号","purity-compare-five","extraLarge",Below);Shoot("15-网络页对比-矮屏","purity-compare-five",act:w=>{w.MaxHeight=420;Dispatcher.UIThread.RunJobs();Below(w);});
    foreach(var (file,names) in new[]{("9-导出图-隐藏项目名",false),("10-导出图-显示项目名",true)})
     File.WriteAllBytes(Path.Combine(folder,file+(theme=="dark"?"-深色":"-浅色")+".png"),WeeklyCard.Png(WeeklyCard.Draw(WeeklyReportBuilder.Build(Demo.Weekly(),names).Report!,theme=="dark")));
+  }
+  return 0;
+ }
+ // Claude's records in the panel, the analysis window and the weekly picture, and the pages as they are now.
+ public static int ExportUsage(MeterApp app,string folder){
+  Directory.CreateDirectory(folder);var only=Option("--only");
+  foreach(var theme in new[]{"dark","light"})foreach(var (file,scene,size) in new[]{
+   ("1-Claude页","claude-ready","standard"),("2-Claude页-没有记录","claude-tokens-none","standard"),("3-Claude页-部分记录读不到","claude-tokens-partial","standard"),("4-Claude页-额度读不到","claude-login","standard"),
+   ("5-用量分析-Claude","analysis-claude-ready","standard"),("6-用量分析-Claude-选中项目","analysis-claude-project","standard"),("7-用量分析-Claude-已关闭读取","analysis-claude-off","standard"),("8-用量分析-Codex","analysis-codex","standard"),("9-用量分析-Claude-最大字号","analysis-claude-partial","extraLarge")}){
+   if(only is not null&&!only.Split(',').Contains(file.Split('-')[0]))continue;
+   var p=app.Controller.Prefs;p.Theme=theme;p.FontSize=size;p.Background="solid";app.ApplyTheme();Dispatcher.UIThread.RunJobs();
+   var window=Scenes.All(app).First(x=>x.Name==scene).Open();window.SetRenderScaling(2);window.Show();Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(20);Dispatcher.UIThread.RunJobs();
+   var path=Path.Combine(folder,file+(theme=="dark"?"-深色":"-浅色")+".png");window.CaptureRenderedFrame()!.Save(path,PngBitmapEncoderOptions.Default);Console.WriteLine(path);window.Close();Dispatcher.UIThread.RunJobs();
   }
   return 0;
  }

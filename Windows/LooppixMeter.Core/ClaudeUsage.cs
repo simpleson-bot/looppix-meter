@@ -14,6 +14,8 @@ public readonly record struct ClaudeTokens(long Uncached,long CacheCreation,long
     [JsonIgnore] public long Input=>Uncached+CacheCreation+CacheRead;
     [JsonIgnore] public long Total=>Input+Output;
     [JsonIgnore] public double? CacheReadShare=>Input>0?UsageSummary.Share(CacheRead,Input):null;
+    // The figure shown to the user, worked out as for Codex: cache reads out of everything, output included.
+    [JsonIgnore] public double CachedShare=>UsageSummary.Share(CacheRead,Total);
     // Generous sanity bound per field of a single response, not a model/context limit.
     internal bool Valid=>Uncached is >=0 and <=100_000_000 && CacheCreation is >=0 and <=100_000_000
         && CacheRead is >=0 and <=100_000_000 && Output is >=0 and <=100_000_000;

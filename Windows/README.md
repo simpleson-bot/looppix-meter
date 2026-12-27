@@ -21,7 +21,9 @@
 - 找不到 Claude Code 时没有 Claude 标签。设置里的 Claude 一组始终都在，在“高级”里可以手动选择 `claude.exe` 和登录资料文件夹，也可以恢复自动查找和默认位置。请选命令行程序，不要选 Claude 桌面版。
 - Claude Code 报告了对话轮次或费用时，软件会停止自动读取，并显示“已暂停自动读取”。要恢复，在 Claude 页点刷新，或在设置里把“读取 Claude 额度”关掉再打开。在别的页刷新不会恢复读取。
 
-- Windows 已有 Claude 项目用量的后台统计，尚未增加对应界面。开启 Claude 读取后，在本机整理 `projects` 中的记录，关闭后停止。文件范围和索引内容见[隐私说明](Docs/隐私说明.md)。
+- Claude 页下方有“Token 分布”，列出近 7 天用得最多的项目，点击进入用量分析。来源是本机 Claude Code 的 `projects` 记录，额度读不到时也照常显示。总量 = 输入 + 缓存写入 + 缓存读取 + 输出，不等于会员额度，网页版和其他电脑不算。
+- Claude Code 的记录里只有项目、日期和回复数，没有“任务”，所以用量分析里按天列出，不能按任务或对话看。
+- 开启 Claude 读取后才整理这些记录，关闭后停止，已显示的数字也会清掉。文件范围和索引内容见[隐私说明](Docs/隐私说明.md)。
 
 ### 预计用完时间和额度提醒（0.9.9 开发中，Mac 版还没有）
 
@@ -72,9 +74,11 @@
 
 托盘区域与 Mac 菜单栏不同：常显数值绘制在图标内（最多一位小数，省略 % 以适应固定图标槽），悬停可读完整百分比、状态及额度周期。登录时启动默认关闭。
 
-主面板近七天 Token 分布可按项目或具体任务切换；前三项加“其他”覆盖所有用量，点击进入分析。分析可选今天／7天／30天／全部、项目筛选、按任务／按对话。任务名称是本地生成的短标题，悬停或点击查看脱敏指令节选与输入／输出／缓存明细。
+主面板 Codex 页的近七天 Token 分布可按项目或具体任务切换；前三项加“其他”覆盖所有用量，点击进入分析。分析可选今天／7天／30天／全部、项目筛选、按任务／按对话。任务名称是本地生成的短标题，悬停或点击查看脱敏指令节选与输入／输出／缓存明细。
 
-统计的是本机已结束任务的输入＋输出 Token（包含缓存输入），**不是 ChatGPT 会员额度实际扣减占比**。进行中的任务待结束后结算。缺失记录标为不完整，不推测丢失用量。
+用量分析顶部可以在 Claude 和 Codex 之间切换，从哪个工具页点进来就先显示哪个。两边的“含缓存”都是缓存读取占总量的比例。
+
+Codex 统计的是本机已结束任务的输入＋输出 Token（包含缓存输入），**不是 ChatGPT 会员额度实际扣减占比**。进行中的任务待结束后结算。缺失记录标为不完整，不推测丢失用量。
 
 Windows 与 WSL 的登录／历史目录可能不同，本版默认当前 Windows 用户的 CODEX_HOME 或 `.codex`，不会自动读取 WSL 或其他用户的登录凭据。可手选已授权访问的任务记录目录；记录解析兼容性取决于 Codex 本机日志实际格式。
 
@@ -98,7 +102,7 @@ Windows 与 WSL 的登录／历史目录可能不同，本版默认当前 Window
 - 离屏界面检查：`dotnet run --project Windows/LooppixMeter.VisualChecks -c Release -- .build/visual-checks`。此检查不连接真实账号、不保存偏好，不代表 Windows 实机通过。
 - 离屏检查可拆开并行：先编译，再分别加 `--theme light` 或 `--theme dark`，还可以加 `--size small`、`standard`、`large`、`extraLarge` 只跑一档字号。加 `--purity-shots <目录>` 只导出纯净度各状态和设置页的图，再加 `--only purity-city,settings-tools` 可只导出名称以这些开头的场景。加 `--owner .build/owner-preview` 只导出 2 倍清晰度的评审图。
 - 更新界面的模拟状态：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --update available`，不联网、不保存设置。可选状态见 `MeterApp.cs` 里的 `UpdateScenes`。离屏检查加 `--update-shots <目录>` 只导出这些状态的图。
-- Claude 页的模拟状态：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --claude paused`，加 `--estimate 40` 会显示“约 40 分钟后用完”（可填 1 到 300）。全部使用虚构数据，不运行任何命令行程序，不发系统通知。可选状态见 `MeterApp.cs` 里的 `ClaudeScenes`。离屏检查加 `--claude-shots <目录>` 只导出 Claude 页、用完时间和两组设置的图。
+- Claude 页的模拟状态：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --claude paused`，加 `--estimate 40` 会显示“约 40 分钟后用完”（可填 1 到 300）。全部使用虚构数据，不运行任何命令行程序，不发系统通知。加 `--usage partial` 换一种虚构的 Claude 记录（见 `ClaudeUseScenes`）。可选状态见 `MeterApp.cs` 里的 `ClaudeScenes`。离屏检查加 `--claude-shots <目录>` 只导出 Claude 页、用完时间和两组设置的图。
 - 直接打开某个窗口：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --open settings`。换成 `weekly`、`weekly-partial`、`weekly-none` 打开周报窗口，分别是完整、不完整和没有数据的虚构记录。换成 `compare` 打开网络页，带 5 条虚构线路。
 - 离屏检查加 `--page-shots <目录>` 只导出设置、周报、用量分析按钮和线路对比的图。加 `--test-clipboard` 用真实的 Windows 剪贴板代码写入并读回图片，全程在单独的窗口站里进行，不碰当前用户的剪贴板。
 - 纯净度的模拟结果：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --purity two-exits`，点“检测”后会逐个模拟网站返回，再显示结果，不联网。可选状态见 `MeterApp.cs` 里的 `PurityScenes`。

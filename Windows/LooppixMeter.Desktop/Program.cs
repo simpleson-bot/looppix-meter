@@ -9,6 +9,8 @@ static class Program {
     // --preview --claude <scene> shows one simulated Claude page; --preview --estimate <minutes> adds a simulated forecast to every 5-hour window.
     // --preview --open settings opens that window at once; weekly, weekly-partial and weekly-none open the weekly picture;
     // compare opens the network page with five made-up exits.
+    // --preview --claude ready --usage <scene> picks the made-up Claude records: ready, partial, none, quiet, busy, unreadable.
+    internal static string? PreviewUsage=>After("--usage");
     internal static string? PreviewOpen=>After("--open");
     internal static string? PreviewUpdate=>After("--update");
     internal static string? PreviewPurity=>After("--purity");

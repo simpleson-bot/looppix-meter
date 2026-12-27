@@ -94,8 +94,9 @@ sealed partial class MeterWindow:Window {
             var count=Ui.Text(app,snapshot.Resets?.Count is {} n?n.ToString():"—",26,true);var reset=Ui.Button(app,"",()=>{});reset.Content=Ui.Row(Ui.Text(app,"重置机会",11,color:secondary),new StackPanel{Orientation=Orientation.Horizontal,Spacing=5,Children={count,Ui.Text(app,"次",11,color:secondary)}});reset.HorizontalContentAlignment=HorizontalAlignment.Stretch;reset.Height=38;reset.Margin=new Thickness(0,6,0,0);
             AutomationProperties.SetName(reset,"重置机会");var expirations=ResetText(snapshot.Resets);ToolTip.SetTip(reset,expirations);reset.Click+=(_,_)=>{var flyout=new Flyout{Content=new TextBlock{Text=expirations,FontSize=11*p.FontScale,TextWrapping=TextWrapping.Wrap,MaxWidth=280},Placement=PlacementMode.Top};flyout.ShowAt(reset);};parts.Add(reset);
         }
+        if(claude)parts.Add(ClaudeDistribution());
         if(codex){var (distribution,spare)=Distribution();parts.Add(distribution);reserve=spare;}
-        var update=snapshot is null?"尚未获取额度":(state.IsQuota()||state==MeterState.Incomplete?"更新于 ":"上次更新 ")+snapshot.FetchedAt.ToLocalTime().ToString("HH:mm");var line=Ui.Row(Ui.Text(app,codex?"用量 · 近 7 天":claude&&state.IsQuota()&&snapshot?.Incomplete==true?"有一部分额度没读到":"只读额度，不统计 Token",10,color:secondary),Ui.Text(app,update,10,color:secondary));line.Height=18;line.Margin=new Thickness(0,6,0,0);parts.Add(line);
+        var update=snapshot is null?"尚未获取额度":(state.IsQuota()||state==MeterState.Incomplete?"更新于 ":"上次更新 ")+snapshot.FetchedAt.ToLocalTime().ToString("HH:mm");var line=Ui.Row(Ui.Text(app,codex?"用量 · 近 7 天":claude?state.IsQuota()&&snapshot?.Incomplete==true?"有一部分额度没读到":"":"只读额度，不统计 Token",10,color:secondary),Ui.Text(app,update,10,color:secondary));line.Height=18;line.Margin=new Thickness(0,6,0,0);parts.Add(line);
         return (parts,reserve);
     }
     void Present(Control root,IBrush background){
@@ -146,14 +147,30 @@ sealed partial class MeterWindow:Window {
     }
     string ResetText(ResetCredits? credits){if(credits is null)return "当前账号暂未提供重置机会信息。";var text=credits.Count is {} n?$"可用 {n} 次\n":"可用次数未提供\n";if(credits.Expirations.Count==0)return text+"到期时间未提供。";return text+string.Join("\n",credits.Expirations.Take(8).Select((d,i)=>$"第{i+1}次 · "+(d?.ToLocalTime().ToString("M月d日 HH:mm")??"到期时间未提供")+(d is not null?(d<=DateTimeOffset.Now?" 已到期，请刷新核对":" 到期"):"")));}
     // Spare is the room the other list (projects or tasks) would need, so that switch does not move the panel either.
-    (Control Section,double Spare) Distribution(){var recent=UsageSummary.Filter(M.Usage.Tasks,7,DateTimeOffset.Now).Where(x=>x.Tokens.Total>0).ToList();long total=recent.Sum(x=>x.Tokens.Total);List<UsagePart> Parts(bool byTask)=>UsageSummary.Compact(byTask?recent.OrderByDescending(x=>x.Tokens.Total).ThenBy(x=>x.Id,StringComparer.Ordinal).Select(x=>new UsagePart(x.Id,x.Title,x.Tokens.Total,x.Instruction?.Text??"这条旧记录没有可靠关联的指令。")).ToList():UsageSummary.Projects(recent)).ToList();var parts=Parts(tasks);int Rows(int count)=>Math.Max(1,(count+1)/2);var rows=Rows(parts.Count);var spare=(Math.Max(rows,Rows(Parts(!tasks).Count))-rows)*18;var colors=Palette.Colors(M.Prefs,app.Dark);
+    (Control Section,double Spare) Distribution(){var recent=UsageSummary.Filter(M.Usage.Tasks,7,DateTimeOffset.Now).Where(x=>x.Tokens.Total>0).ToList();long total=recent.Sum(x=>x.Tokens.Total);List<UsagePart> Parts(bool byTask)=>UsageSummary.Compact(byTask?recent.OrderByDescending(x=>x.Tokens.Total).ThenBy(x=>x.Id,StringComparer.Ordinal).Select(x=>new UsagePart(x.Id,x.Title,x.Tokens.Total,x.Instruction?.Text??"这条旧记录没有可靠关联的指令。")).ToList():UsageSummary.Projects(recent)).ToList();var parts=Parts(tasks);int Rows(int count)=>Math.Max(1,(count+1)/2);var rows=Rows(parts.Count);var spare=(Math.Max(rows,Rows(Parts(!tasks).Count))-rows)*18;
         var switches=new StackPanel{Orientation=Orientation.Horizontal,Children={Ui.Button(app,tasks?"项目":"✓ 项目",()=>{tasks=false;Refresh();},10.5),Ui.Button(app,tasks?"✓ 任务":"任务",()=>{tasks=true;Refresh();},10.5)}};
-        var section=new StackPanel{Margin=new Thickness(0,6,0,0),Children={Ui.Row(Ui.Button(app,"Token 分布 ›",()=>app.ShowAnalysis(),11),switches)}};
+        var section=new StackPanel{Margin=new Thickness(0,6,0,0),Children={Ui.Row(Ui.Button(app,"Token 分布 ›",()=>app.ShowAnalysis(tool:QuotaToolId.Codex),11),switches)}};
+        section.Children.Add(Shares(parts,total,rows,M.IndexedAt is null?"正在整理本机任务记录…":M.Usage.Files==0?"暂未找到可读取的任务记录":"近 7 天暂无已结算用量",
+            "近 7 天 · 本机输入＋输出 Token（含缓存），不等于会员额度扣减。",part=>app.ShowAnalysis(!tasks&&!part.Other?part.Id:null,tasks&&!part.Other?part.Id:null,QuotaToolId.Codex)));
+        return (section,spare);
+    }
+    // Claude Code writes down projects and replies but no tasks, so there is nothing to switch to.
+    Control ClaudeDistribution(){
+        var now=DateTimeOffset.Now;var gap=M.ClaudeUsageGap(7,now);var parts=new List<UsagePart>();var secondary=Ui.Secondary(app.Dark);
+        if(gap is null)parts=UsageSummary.Compact(ClaudeUsageSummary.Projects(ClaudeUsageSummary.Filter(M.ClaudeUsage.Result!.Rows,7,now)));
+        var card=Shares(parts,parts.Sum(x=>x.Total),Math.Max(1,(parts.Count+1)/2),gap??"","近 7 天 · 本机 Claude Code 记录，不等于会员额度。\n总量＝输入＋缓存写入＋缓存读取＋输出，网页版和其他电脑不算。",
+            part=>app.ShowAnalysis(part.Other?null:part.Id,tool:QuotaToolId.Claude));
+        var note=Ui.Text(app,M.ClaudeUsage.Incomplete?"部分记录读不到，只统计了已知用量":"本机 Claude Code 记录，不等于会员额度",10,color:secondary);note.Margin=new Thickness(0,5,0,0);AutomationProperties.SetAutomationId(note,"token-note");
+        var section=Ui.Column(Ui.Row(Ui.Button(app,"Token 分布 ›",()=>app.ShowAnalysis(tool:QuotaToolId.Claude),11),Ui.Text(app,"近 7 天",10,color:secondary)),card,note);section.Margin=new Thickness(0,6,0,0);return section;
+    }
+    // One bar for all, then up to four parts in two columns, for either tool.
+    Control Shares(List<UsagePart> parts,long total,int rows,string nothing,string help,Action<UsagePart> open){
+        var colors=Palette.Colors(M.Prefs,app.Dark);
         var grid=new Grid{RowDefinitions=new RowDefinitions(rows>1?"3,4,18,18":"3,4,18"),ColumnDefinitions=new ColumnDefinitions("*,*")};
         if(total>0){var bar=new Grid{Height=3,ClipToBounds=true};for(int i=0;i<parts.Count;i++){bar.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(parts[i].Total,GridUnitType.Star)));var segment=new Border{Background=Ui.Brush(colors[i]),Margin=new Thickness(0,0,.5,0)};Grid.SetColumn(segment,i);bar.Children.Add(segment);}Grid.SetColumnSpan(bar,2);grid.Children.Add(bar);
             for(int i=0;i<parts.Count;i++){var index=i;var part=parts[i];var textColor=Palette.Readable(colors[i],app.Dark);var name=Ui.Text(app,part.Title,10.5);var marker=new Border{Width=6,Height=6,Background=Ui.Brush(colors[i]),CornerRadius=new CornerRadius(1.5),VerticalAlignment=VerticalAlignment.Center};var label=new Grid{ColumnDefinitions=new ColumnDefinitions("6,4,*,Auto")};label.Children.Add(marker);Grid.SetColumn(name,2);label.Children.Add(name);var share=Ui.Text(app,UsageSummary.Percentage(part.Total,total),12,true,textColor);Grid.SetColumn(share,3);label.Children.Add(share);
-                var b=Ui.Button(app,"",()=>app.ShowAnalysis(!tasks&&!part.Other?part.Id:null,tasks&&!part.Other?part.Id:null));Avalonia.Automation.AutomationProperties.SetName(b,part.Title+"，"+UsageSummary.Percentage(part.Total,total));b.Content=label;b.Height=18;b.Padding=new Thickness(0);b.HorizontalContentAlignment=HorizontalAlignment.Stretch;b.Margin=new Thickness(index%2==0?0:7,0,index%2==0?7:0,0);ToolTip.SetTip(b,part.Title+"\n"+part.Help+"\n"+part.Total.ToString("N0")+" Token\n近 7 天 · 本机 Token，非会员额度扣减");Grid.SetColumn(b,i%2);Grid.SetRow(b,i/2+2);grid.Children.Add(b);}
-        }else{var empty=Ui.Text(app,M.IndexedAt is null?"正在整理本机任务记录…":M.Usage.Files==0?"暂未找到可读取的任务记录":"近 7 天暂无已结算用量",10.5,color:Ui.Secondary(app.Dark));Grid.SetColumnSpan(empty,2);Grid.SetRowSpan(empty,3);grid.Children.Add(empty);}
-        var card=Ui.Card(app,grid,8);card.Padding=new Thickness(8,6);card.Height=19+18*rows;ToolTip.SetTip(card,"近 7 天 · 本机输入＋输出 Token（含缓存），不等于会员额度扣减。");section.Children.Add(card);return (section,spare);
+                var b=Ui.Button(app,"",()=>open(part));Avalonia.Automation.AutomationProperties.SetName(b,part.Title+"，"+UsageSummary.Percentage(part.Total,total));b.Content=label;b.Height=18;b.Padding=new Thickness(0);b.HorizontalContentAlignment=HorizontalAlignment.Stretch;b.Margin=new Thickness(index%2==0?0:7,0,index%2==0?7:0,0);ToolTip.SetTip(b,part.Title+"\n"+part.Help+"\n"+part.Total.ToString("N0")+" Token\n近 7 天 · 本机 Token，非会员额度扣减");Grid.SetColumn(b,i%2);Grid.SetRow(b,i/2+2);grid.Children.Add(b);}
+        }else{var empty=Ui.Text(app,nothing,10.5,color:Ui.Secondary(app.Dark));Grid.SetColumnSpan(empty,2);Grid.SetRowSpan(empty,3);grid.Children.Add(empty);}
+        var card=Ui.Card(app,grid,8);card.Padding=new Thickness(8,6);card.Height=19+18*rows;ToolTip.SetTip(card,help);return card;
     }
 }

@@ -70,7 +70,8 @@ public sealed class MeterApp:Application {
     // Alt+F4 really closes the panel; a closed window can never be shown again, so the next opening needs a new one.
     public void ShowPanel(){FinishSwitch();if(panel?.IsVisible==true){panel.Hide();return;}OpenPanel();_ =Controller.RefreshAll(opened:true);}
     MeterWindow OpenPanel(){if(panel is null){panel=new MeterWindow(this);panel.Closed+=(_,_)=>panel=null;}panel.Refresh();panel.Show();panel.PositionAtTray();panel.Activate();return panel;}
-    public void ShowAnalysis(string? project=null,string? task=null){panel?.Hide();if(analysis is null){analysis=new AnalysisWindow(this);analysis.Closed+=(_,_)=>analysis=null;}analysis.Select(project,task);analysis.Show();analysis.Activate();}
+    // From a tool's own page its records are shown; otherwise those of the tool last looked at. Antigravity keeps none.
+    public void ShowAnalysis(string? project=null,string? task=null,QuotaToolId? tool=null){var shown=tool??(Controller.Prefs.SelectedTool=="claude"&&Controller.ClaudeVisible?QuotaToolId.Claude:QuotaToolId.Codex);panel?.Hide();if(analysis is null){analysis=new AnalysisWindow(this);analysis.Closed+=(_,_)=>analysis=null;}analysis.Select(project,task,shown);analysis.Show();analysis.Activate();}
     internal WeeklyWindow? Weekly=>weekly;
     internal AnalysisWindow? Analysis=>analysis;
     public void ShowWeekly(){
@@ -270,7 +271,7 @@ public sealed partial class MeterController: IAsyncDisposable {
         Changed?.Invoke();
         return ok;
     }
-    public async Task StartAsync(){if(preview){Usage=Program.PreviewOpen is {} open&&open.StartsWith("weekly")?Demo.Weekly(open):Demo.Tasks();Titles=new(){{"demo","优化透明磨砂与外观设置"}};IndexedAt=DateTimeOffset.Now;Notify();return;}
+    public async Task StartAsync(){if(preview){Usage=Program.PreviewOpen is {} open&&open.StartsWith("weekly")?Demo.Weekly(open):Demo.Tasks();DemoClaudeUsage=Demo.ClaudeUse(Program.PreviewUsage??"ready");Titles=new(){{"demo","优化透明磨砂与外观设置"}};IndexedAt=DateTimeOffset.Now;Notify();return;}
         NetworkChange.NetworkAvailabilityChanged+=Network;
         NetworkChange.NetworkAddressChanged+=NetworkAddress;
         if(OperatingSystem.IsWindows())SystemEvents.PowerModeChanged+=Power;
@@ -427,6 +428,19 @@ static class Demo {
     internal static Func<QuotaToolId,string,QuotaEstimate?> Estimate(double minutes)=>(_,id)=>
         id is "claude:session" or "codex:primary" or "3p-5h"?new(DateTimeOffset.Now,DateTimeOffset.Now.AddMinutes(minutes),.5):null;
     public static IndexResult Tasks(){var now=DateTimeOffset.Now;var names=new[]{"修复 Codex 识别","制作品牌首页","调整磨砂透明度","检查断网恢复","修改字体大小","整理设计资源"};var amounts=new[]{420000,200000,180000,120000,100000,80000};return new(names.Select((n,i)=>new SettledTask("sample"+i,"demo",i%2==0?@"C:\Projects\Looppix Meter":@"C:\Projects\品牌官网",now.AddHours(-i-2),now.AddHours(-i-1),new(amounts[i]*9/10,amounts[i]/2,amounts[i]/10),Instruction:Instruction.From("请"+n+"，完成后检查结果。"))).ToList(),3,1,0,0,0);}
+    internal static readonly string[] ClaudeUseScenes=["ready","partial","none","quiet","busy","unreadable"];
+    // Three weeks of made-up Claude Code records. Some folders are those of the made-up Codex work.
+    internal static ClaudeUsageState ClaudeUse(string scene,DateTimeOffset? at=null){
+        var now=at??DateTimeOffset.Now;var today=DateOnly.FromDateTime(now.LocalDateTime);var rows=new List<ClaudeProjectDay>();
+        if(scene=="busy")return new(Busy:true);
+        (string Name,int Share)[] work=[("Looppix Meter",41),("内部工具",26),("品牌官网",17),("名字特别长的客户项目-2026-整站重构与内容迁移",9),("文档整理",7)];
+        long[] week=[210,480,395,0,620,150,305];
+        if(scene is "ready" or "partial" or "quiet")for(var ago=0;ago<21;ago++){
+            var amount=week[6-ago%7]*(ago<7?10_000:8_500);if(amount==0||scene=="quiet"&&ago<8)continue;
+            foreach(var (name,share) in work){var total=amount*share/100;rows.Add(new(today.AddDays(-ago),@"C:\示例\"+name,new(total/100,total*13/100,total*82/100,total-total/100-total*13/100-total*82/100),(int)(total/45_000)+1));}
+        }
+        return new(new(rows,scene=="none"?0:6,0,scene is "partial" or "unreadable"?1:0,0),false,now);
+    }
     // Two weeks and a bit of made-up work, the same share for every project each day.
     internal static IndexResult Weekly(string scene="weekly",DateTimeOffset? at=null){
         var now=at??DateTimeOffset.Now;var today=now.LocalDateTime.Date;var tasks=new List<SettledTask>();
