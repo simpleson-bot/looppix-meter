@@ -55,7 +55,7 @@ static class ReviewChecks {
     static double Top(SettingsWindow s)=>s.GetVisualDescendants().OfType<ScrollViewer>().First().Offset.Y;
     static bool InView(Window w,string id){var c=By<Control>(w,id)!;var y=c.TranslatePoint(default,w)!.Value.Y;return y>=0&&y<w.Bounds.Height-40;}
     public static void Run(MeterApp app,Action<bool,string> check){
-        First(app,check);NotFound(app,check);Cooling(app,check);SignIn(app,check);Paused(app,check);Settings(app,check);Panel(app,check);Analysis(app,check);
+        First(app,check);NotFound(app,check);Cooling(app,check);SignIn(app,check);Paused(app,check);Bound(app,check);Settings(app,check);Panel(app,check);Analysis(app,check);
         app.PrepareVisualCheck();
     }
     static void First(MeterApp app,Action<bool,string> check){
@@ -143,6 +143,41 @@ static class ReviewChecks {
         try{var read=kept.Refresh();Scenes.Until(()=>read.IsCompleted&&saves>0);check(real.ShownTool==QuotaToolId.Claude&&real.Pages.Single(t=>t.Id==QuotaToolId.Claude).StatusDetail.StartsWith("暂停状态没能保存"),"an unsaved pause is explained on the page picked by itself");}
         finally{var stop=real.DisposeAsync().AsTask();Scenes.Until(()=>stop.IsCompleted);}
     }
+    // Results arrive on other threads, before the panel is drawn again. What is pressed is what is on show; Claude, which
+    // may have become the page by itself in between, is never read by it.
+    static void Bound(MeterApp app,Action<bool,string> check){
+        void Ctrl(MeterWindow w){w.KeyPress(Key.R,RawInputModifiers.Control,PhysicalKey.R,null);w.KeyRelease(Key.R,RawInputModifiers.Control,PhysicalKey.R,null);Jobs();}
+        foreach(var way in new[]{"refresh","signed-in","ctrl"}){
+            var time=DateTimeOffset.Now;var asked=0;var charged=true;var found=true;var signedIn=true;
+            var claude=new ClaudeService(_=>Task.FromResult<string?>("claude.exe"),(_,_)=>{asked++;return charged?throw new ReaderException(MeterState.Paused):Task.FromResult(new Snapshot([new("claude:session","Claude","Claude",70,300,null)],time,false,null));},clock:()=>time);
+            var agy=new AntigravityService(_=>Task.FromResult(found?"agy.exe":null),(_,_)=>signedIn?Task.FromResult(Demo.Antigravity() with{FetchedAt=time}):throw new ReaderException(MeterState.Login),clock:()=>time);
+            Scenes.Fresh(app,claude:claude,codex:ReviewScenes.Codex(MeterState.Missing),antigravity:agy);var c=app.Controller;
+            void Agy(){time+=TimeSpan.FromMinutes(1);agy.Refresh(manual:true);Scenes.Until(()=>!agy.Busy);}
+            claude.Refresh();Scenes.Until(()=>!claude.Busy);Agy();var w=Open(app);
+            if(way=="signed-in"){signedIn=false;Agy();w.Refresh();Jobs();}
+            check(w.Tool==QuotaToolId.Antigravity&&claude.Paused&&asked==1,way+": Antigravity came up by itself, Claude is paused");
+            var old=By<Button>(w,way=="ctrl"?"refresh":way)!;charged=false;found=false;Agy();time+=TimeSpan.FromMinutes(1);
+            check(old.IsEffectivelyVisible&&AutomationProperties.GetName(By<Button>(w,"refresh")!)=="刷新 Antigravity 额度",way+": the old page is still on show");
+            if(way=="ctrl")Ctrl(w);else Click(old);Scenes.Until(()=>!claude.Busy);
+            check(asked==1&&claude.Paused,way+": Claude is not read in its place, reads "+asked);
+            check(w.Tool==QuotaToolId.Claude&&Texts(w).Contains("已暂停自动读取")&&AutomationProperties.GetName(By<Button>(w,"refresh")!)=="刷新 Claude 额度",way+": the panel catches up instead");
+            if(way=="ctrl")Ctrl(w);else Click(By<Button>(w,"refresh")!);Scenes.Until(()=>!claude.Busy);
+            check(asked==2&&!claude.Paused,way+": once Claude is on show the user can read it");w.Close();
+        }
+        // The page on show stays the one that is read while it is there, also with Claude next to it.
+        {
+            var time=DateTimeOffset.Now;int claudeReads=0,agyReads=0;
+            var claude=new ClaudeService(_=>Task.FromResult<string?>("claude.exe"),(_,_)=>{claudeReads++;return Task.FromResult(new Snapshot([new("claude:session","Claude","Claude",70,300,null)],time,false,null));},clock:()=>time);
+            var agy=new AntigravityService(_=>Task.FromResult<string?>("agy.exe"),(_,_)=>{agyReads++;return Task.FromResult(Demo.Antigravity() with{FetchedAt=time});},clock:()=>time);
+            Scenes.Fresh(app,claude:claude,antigravity:agy);var c=app.Controller;claude.Refresh();agy.Refresh();Scenes.Until(()=>!claude.Busy&&!agy.Busy);c.Prefs.SelectedTool="antigravity";var w=Open(app);time+=TimeSpan.FromMinutes(1);
+            Click(By<Button>(w,"refresh")!);Scenes.Until(()=>!agy.Busy);check(agyReads==2&&claudeReads==1,"the tool on show is read");
+            // Another choice, not drawn yet.
+            w.Refresh();Jobs();time+=TimeSpan.FromMinutes(1);var old=By<Button>(w,"refresh")!;c.ChooseTool(QuotaToolId.Claude);Click(old);Scenes.Until(()=>!agy.Busy&&!claude.Busy);
+            check(agyReads==2&&claudeReads==1&&w.Tool==QuotaToolId.Claude,"a button of another page does nothing but draw the new one");
+            // Claude switched off while its page is on show.
+            old=By<Button>(w,"refresh")!;c.SetClaudeEnabled(false);w.Hide();Jobs();w.Show();Jobs();Click(old);check(claudeReads==1&&w.Tool==QuotaToolId.Codex,"a tool that is gone is not read");w.Close();
+        }
+    }
     static void Settings(MeterApp app,Action<bool,string> check){
         Scenes.Fresh(app);var c=app.Controller;var s=new SettingsWindow(app);s.Show();Jobs();var size=By<ComboBox>(s,"font-size")!;
         double Label()=>s.GetVisualDescendants().OfType<TextBlock>().First(t=>t.Text=="文字大小").FontSize;
@@ -203,6 +238,13 @@ static class ReviewChecks {
                 Range(0);check(Shown("品牌官网")&&Texts(a).Contains("这段时间没有用量"),tool+" and over a shorter one");
                 Range(3);check(Shown("品牌官网")&&Texts(a).Any(t=>t.StartsWith("1,000 Token")),tool+" and over all");Range(1);
                 a.Refresh();Jobs();check(Shown("品牌官网"),tool+" plain refresh keeps it");
+                string[] Left()=>a.GetVisualDescendants().OfType<Button>().Select(b=>AutomationProperties.GetAutomationId(b)??"").Where(i=>i.StartsWith("usage-project-")).Select(i=>i[14..]).ToArray();
+                Records((home,12),(other,0),(other+"2",1));a.Refresh();Jobs();check(Left().SequenceEqual(new[]{"",home,other,other+"2"}),tool+" the quiet project comes right below all projects: "+string.Join('|',Left()));
+                Range(2);check(Left().Length==4&&Left().Count(i=>i==home)==1,tool+" and only once when it has records");Range(1);
+                // Only some of the records can be read for a moment.
+                void Part(bool partial){if(claude){var u=c.DemoClaudeUsage!;c.DemoClaudeUsage=u with{Result=u.Result! with{Unreadable=partial?1:0}};}else c.Usage=c.Usage with{Unreadable=partial?1:0};}
+                Records((other,0));Part(true);a.Refresh();Jobs();check(Shown("品牌官网")&&Left().Contains(home),tool+" keeps it while only others can be read");
+                Records((home,0),(other,0));a.Refresh();Jobs();check(Shown("品牌官网")&&Texts(a).Any(t=>t.StartsWith("1,000 Token")),tool+" and has it when they are back");
                 // What cannot be read for a moment is not gone.
                 if(claude)c.DemoClaudeUsage=new(Busy:true);else c.Usage=new([],0,0,0,1,0);a.Refresh();Jobs();check(Shown("品牌官网"),tool+" keeps it while records are out of reach");
                 Records((other,0));a.Refresh();Jobs();check(Shown("全部项目")&&!Shown("品牌官网"),tool+" gone from all records: back to all projects");
@@ -211,7 +253,18 @@ static class ReviewChecks {
                 if(claude)c.SetClaudeConfigDir(folder.FullName);else c.Prefs.RecordsPath=folder.FullName;a.Refresh();Jobs();
                 check(Shown("全部项目")&&!Shown("品牌官网")&&By<Button>(a,"usage-detail-close") is null&&a.RankScroll!.Offset.Y==0,tool+" other folder: no project, no details, at the top");
                 // The other tool's folder is none of its business.
+                a.Select(home,null,tool);Jobs();Records((other,0));Part(true);if(claude)c.SetClaudeConfigDir(folder.FullName+"3");else c.Prefs.RecordsPath=folder.FullName+"3";a.Refresh();Jobs();
+                check(Shown("全部项目"),tool+" another folder counts at once, also when only partly readable");Records((home,0),(other,0));
                 a.Select(home,null,tool);Jobs();if(claude)c.Prefs.RecordsPath=folder.FullName+"2";else c.SetClaudeConfigDir(folder.FullName);a.Refresh();Jobs();check(Shown("品牌官网"),tool+" ignores the other tool's folder");a.Close();
+            }
+            // The window is open for one tool; a project or task of the other one is chosen the first time.
+            {
+                Scenes.Claude(app,"ready");var c=app.Controller;c.DemoClaudeUsage=Rows((home,0),(other,0));c.Usage=new([Task("t0",home,0),Task("t1",other,0)],2,0,0,0,0);
+                bool Shown(string title)=>app.Analysis!.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Text==title&&t.FontSize>=17);
+                app.ShowAnalysis(tool:QuotaToolId.Codex);Jobs();app.ShowAnalysis(home,tool:QuotaToolId.Claude);Jobs();check(app.Analysis!.Tool==QuotaToolId.Claude&&Shown("品牌官网"),"a Claude project at the first click");
+                app.ShowAnalysis(other,tool:QuotaToolId.Codex);Jobs();check(app.Analysis!.Tool==QuotaToolId.Codex&&Shown("只在别处"),"a Codex project too");
+                app.ShowAnalysis(tool:QuotaToolId.Claude);Jobs();app.ShowAnalysis(null,"t0",QuotaToolId.Codex);Jobs();check(Shown("全部项目")&&By<Button>(app.Analysis!,"usage-detail-close") is not null,"and a task");
+                app.Analysis!.Close();Jobs();
             }
             // Scrolled down in one folder, at the top in the next.
             Scenes.Claude(app,"ready");var x=app.Controller;x.ConfigDirValid=_=>true;x.DemoClaudeUsage=Demo.ClaudeUse("ready");var s=new AnalysisWindow(app);s.Select(null,null,QuotaToolId.Claude);s.Show();Jobs();

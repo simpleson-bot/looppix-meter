@@ -11,7 +11,14 @@ public static partial class OrcaTask {
     // Null when nothing follows, for example because the text was cut off before. The task may quote such a line itself, so the first counts.
     public static string? Body(string text)=>Marker().Match(text) is {Success:true} m&&text[(m.Index+m.Length)..].Trim() is {Length:>0} body?body:null;
     public static string Title(DateTimeOffset at)=>Unknown+" · "+at.ToLocalTime().ToString("M月d日 HH:mm");
-    // Caches of earlier versions kept the beginning of the introduction only; such files are read once more.
-    internal static bool Outdated(LogState? state)=>state is not null&&
-        (Is(state.Pending?.Instruction?.Text)||state.Tasks?.Values.Any(t=>Is(t?.Instruction?.Text))==true||state.Early?.Values.Any(i=>Is(i?.Text))==true);
+    [GeneratedRegex(@"^[ \t]*## (?:My request:|我的请求：)",RegexOptions.Multiline|RegexOptions.CultureInvariant)] private static partial Regex Heading();
+    // What was sent, without the context and the heading around it, or null when it does not come from Orca. Only the first
+    // heading can be around it; later ones belong to the task.
+    internal static string? Sent(string raw){
+        var text=Instruction.WithoutContext(raw);
+        if(Is(text))return text;
+        return Heading().Match(text) is {Success:true} m&&text[(m.Index+m.Length)..] is var inner&&Is(inner)?inner:null;
+    }
+    // A task may start with such a heading of its own; one that is only mentioned further down stays.
+    internal static string WithoutHeading(string task)=>Heading().Match(task) is {Success:true} m&&task[..m.Index].Trim().Length==0?task[(m.Index+m.Length)..]:task;
 }

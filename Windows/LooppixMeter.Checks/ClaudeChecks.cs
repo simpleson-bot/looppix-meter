@@ -113,6 +113,12 @@ if mode=='tree':
     child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(90)'])
     with open(os.path.join(folder,'pid'),'w') as f: f.write(str(child.pid))
     time.sleep(90)
+if mode.startswith('raw'):
+    with open(os.path.join(folder,'raw-'+mode.split('-')[1]),'rb') as f: sys.stdout.buffer.write(f.read())
+    sys.stdout.flush()
+    if mode.endswith('Cancel'):open(os.path.join(folder,mode+'-ready'),'w').close()
+    if mode.endswith(('Timeout','Cancel')):time.sleep(90)
+    sys.exit(0)
 if mode in ('paidTimeout','paidCancel','paidLong','partial','plainTimeout','nested'):
     text={'paidTimeout':'{"num_turns":1,"total_cost_usd":0.01}',
           'paidCancel':'{"total_cost_usd":0.01,',
@@ -149,6 +155,39 @@ if mode=='paid':sys.exit(1)
             try{await waiting;check(false,"Claude cancelled after cost");}
             catch(OperationCanceledException){check(false,"Claude cancellation lost billing signal");}
             catch(ReaderException e){check(e.State==MeterState.Paused,"Claude cancellation preserves cost");}
+        }
+        await Lines();
+        // A charge counts wherever its object starts on a line of its own, however the process ends.
+        async Task Lines(){
+            const string paid="""{"type":"result","num_turns":1,"total_cost_usd":0.01,"result":"x"}""",free="""{"num_turns":0,"total_cost_usd":0,"result":"Current session: 8% used"}""",init="""{"type":"system","subtype":"init"}""";
+            var charged=new (string Name,string Text)[]{
+                ("notice","Checking usage\n"+paid+"\n"),("object",init+"\n"+paid+"\n"),("crlf","Checking usage\r\n"+init+"\r\n"+paid+"\r\n"),
+                ("no newline",init+"\n"+paid),("then text",init+"\n"+paid+"\nDone"),("free first",free+"\n"+paid+"\n"),
+                ("cost only","Notice\n{\"total_cost_usd\":0.01}\n"),("cut off","Notice\n{\"type\":\"result\",\"num_turns\":1"),("cut off later",init+"\r\n"+paid[..^6]),
+                ("broken line","{oops\n[info] start\n"+paid+"\n"),("indented","Notice\n  {\n    \"num_turns\": 2\n  }\n"),("mark","\uFEFFNotice\n"+paid)};
+            var quiet=new (string Name,string Text)[]{
+                ("free after notice","Notice\n"+free+"\n"),("nested","Notice\n{\"usage\":{\"num_turns\":1,\"total_cost_usd\":1}}\n"),
+                ("nested on its own line","{\"num_turns\":0,\"usage\":\n{\"num_turns\":1}\n}\n"),("nested and cut off","{\"usage\":\n{\"num_turns\":1}\n"),
+                ("in a string","Notice\n{\"result\":\"\\n{\\\"num_turns\\\":1}\\n\"}\n"),("text only","num_turns 1 total_cost_usd 0.01\n\"num_turns\":1\n"),
+                ("cut off before the number","Notice\n{\"num_turns\":"),("cut off at zero","Notice\n{\"total_cost_usd\":0.0")};
+            foreach(var (name,text) in charged)check(ClaudeQuotaParser.HasCharge(System.Text.Encoding.UTF8.GetBytes(text)),"Claude charge found: "+name);
+            foreach(var (name,text) in quiet)check(!ClaudeQuotaParser.HasCharge(System.Text.Encoding.UTF8.GetBytes(text)),"Claude no charge: "+name);
+            void Raw(int i,string text)=>File.WriteAllBytes(Path.Combine(home,"raw-"+i),System.Text.Encoding.UTF8.GetBytes(text));
+            for(var i=0;i<4;i++)Raw(i,charged[i].Text);Raw(4,quiet[0].Text);Raw(5,init+"\n"+free+"\n");Raw(6,"Notice\n"+paid+"\n"+new string('x',5000));Raw(7,charged[7].Text);
+            await Task.WhenAll(new[]{0,1,2,7}.SelectMany(i=>new[]{Try("raw-"+i+"-Exit",MeterState.Paused),Try("raw-"+i+"-Timeout",MeterState.Paused),Stop("raw-"+i+"-Cancel")})
+                .Concat([Try("raw-4-Exit",MeterState.Unavailable),Try("raw-5-Exit",MeterState.Unavailable),Try("raw-6-Exit",MeterState.Paused)]));
+            async Task Stop(string mode){
+                using var cancel=new CancellationTokenSource();var ready=Path.Combine(home,mode+"-ready");
+                var waiting=client.FetchAsync(python,null,cancel.Token,prefixArguments:[mock,mode,home]);
+                for(int i=0;i<1000&&!File.Exists(ready);i++)await Task.Delay(10);
+                cancel.Cancel();MeterState? end=null;try{await waiting;}catch(OperationCanceledException){}catch(ReaderException e){end=e.State;}
+                check(end==MeterState.Paused,"Claude cancelled after a charge, "+mode);
+            }
+            // The whole way: one paid answer behind a notice, then ten minutes and more of automatic reads.
+            var at=DateTimeOffset.Now;var asked=0;
+            await using var guarded=new ClaudeService(_=>Task.FromResult<string?>(python),(p,ct)=>{asked++;return client.FetchAsync(p,null,ct,prefixArguments:[mock,"raw-0-Exit",home]);},clock:()=>at);
+            await guarded.Refresh();at=at.AddMinutes(11);await guarded.Refresh();await guarded.Refresh(opened:true);
+            check(guarded.Paused&&asked==1,"Claude is not asked again after a charge behind a notice: "+asked);
         }
         var pid=Path.Combine(home,"pid");
         check(File.Exists(pid),"Claude timeout reached child");

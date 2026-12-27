@@ -56,19 +56,39 @@ public static class ClaudeGroups {
 }
 
 public static class ClaudeQuotaParser {
-    // A complete numeric field is enough even if the process never finishes the JSON object.
+    // Notices or other objects may come before the one with the charge, so every object that starts on a line of its own is
+    // looked at. A finished object is passed over as a whole: its nested lines are no objects of their own.
+    // This only decides about the pause. Parse still accepts nothing but a single object as limits.
     internal static bool HasCharge(ReadOnlySpan<byte> bytes){
         if(bytes.StartsWith("\uFEFF"u8))bytes=bytes[3..];
-        var reader=new Utf8JsonReader(bytes);
+        while(true){
+            bytes=bytes.TrimStart(" \r\n\t"u8);
+            if(bytes.IsEmpty)return false;
+            if(bytes[0]=='{'){
+                if(HasCharge(bytes,out var length))return true;
+                if(length>0){bytes=bytes[length..];continue;}
+            }
+            var end=bytes.IndexOfAny((byte)'\r',(byte)'\n');
+            if(end<0)return false;
+            bytes=bytes[end..];
+        }
+    }
+    // A complete numeric field is enough even if the process never finishes the object. Length is what can be passed over:
+    // the finished object, everything if the output ends within it, or nothing if this is no JSON.
+    static bool HasCharge(ReadOnlySpan<byte> bytes,out int length){
+        length=0;
+        var reader=new Utf8JsonReader(bytes,isFinalBlock:false,default);
         try{
             while(reader.Read()){
+                if(reader.TokenType==JsonTokenType.EndObject&&reader.CurrentDepth==0){length=(int)reader.BytesConsumed;return false;}
                 if(reader.TokenType!=JsonTokenType.PropertyName||reader.CurrentDepth!=1||
                     !reader.ValueTextEquals("num_turns"u8)&&!reader.ValueTextEquals("total_cost_usd"u8))continue;
                 // The last number may lack a JSON delimiter because the pipe was closed mid-object.
                 var value=bytes[(int)reader.BytesConsumed..].TrimStart(" \r\n\t"u8);
-                if(System.Buffers.Text.Utf8Parser.TryParse(value,out double n,out var length)&&n!=0&&!double.IsNaN(n)&&
-                   (length==value.Length||" \r\n\t,}"u8.Contains(value[length])))return true;
+                if(System.Buffers.Text.Utf8Parser.TryParse(value,out double n,out var digits)&&n!=0&&!double.IsNaN(n)&&
+                   (digits==value.Length||" \r\n\t,}"u8.Contains(value[digits])))return true;
             }
+            length=bytes.Length;
         }catch(JsonException){}
         return false;
     }

@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <Version>0.9.9</Version>
-    <MeterBuild>22</MeterBuild>
+    <MeterBuild>23</MeterBuild>
     <FileVersion>$(Version).$(MeterBuild)</FileVersion>
     <AssemblyVersion>$(FileVersion)</AssemblyVersion>
     <Deterministic>true</Deterministic>

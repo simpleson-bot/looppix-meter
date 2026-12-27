@@ -48,6 +48,16 @@ static class PanelRuleChecks {
         check(From(Intro+"=== TASK ===\n整理 token=abcdefgh123").Text.Contains("[已隐藏]"),"secrets stay hidden");
         foreach(var none in new[]{Intro,Intro+"=== TASK ===\n  \n",Intro[..70]})check(From(none).Text==OrcaTask.Unknown,"no task in the record");
         check(From("请看 Orca 的说明\n=== TASK ===\n别的").Text.StartsWith("请看 Orca")&&From("You are a helpful example").Title=="You are a helpful ex…","other text is left alone");
+        foreach(var head in new[]{"## My request:\n","## 我的请求：\r\n","# Files mentioned by the user:\nexample.png\n\n## My request:\n","<environment_context>made up</environment_context>\n","<environment_context>made up</environment_context>\n## 我的请求：\n"}){
+            check(From(head+Intro+"=== TASK ===\n整理示例相册").Title=="整理示例相册"&&From(head+Intro).Text==OrcaTask.Unknown,"behind the heading "+head.ReplaceLineEndings(" "));
+            check(From(head+Intro+new string('x',5000)+"\n=== TASK ===\n整理示例相册").Text=="整理示例相册","also when long");
+        }
+        check(From(Intro+"=== TASK ===\n## My request:\n整理示例相册").Title=="整理示例相册","a heading inside the task goes too");
+        foreach(var head in new[]{"","## My request:\n"}){
+            var quoting=From(head+Intro+"=== TASK ===\n# 检查示例标题\n带 `## My request:` 或 `## 我的请求：` 的记录。");
+            check(quoting.Title=="检查示例标题"&&quoting.Merge(From("再看一遍")).Title=="检查示例标题","a task that only mentions the heading keeps its beginning: "+quoting.Title);
+        }
+        check(From("说明\n## My request:\n整理示例相册").Text=="整理示例相册"&&From("## 我的请求：\n检查示例页面").Text=="检查示例页面","other requests as before");
         var at=new DateTimeOffset(new DateTime(2026,3,4,15,6,0));var task=new SettledTask("t","c","/示例",at,at.AddHours(2),new(10,0,1),Instruction:From(Intro));
         check(task.Title=="Orca 任务 · 3月4日 15:06","time stands in for a title: "+task.Title);
         check(From(Intro).Merge(From("整理示例相册")).Text=="整理示例相册"&&From("整理示例相册").Merge(From(Intro)).Text=="整理示例相册","a real instruction replaces the stand-in");
@@ -64,9 +74,19 @@ static class PanelRuleChecks {
         var stored=JsonSerializer.Deserialize<Dictionary<string,UsageIndex.Cursor>>(File.ReadAllText(cache))!;
         foreach(var state in stored.Values.Select(x=>x.State))foreach(var (id,t) in state.Tasks.ToArray())if(id=="turn-a")state.Tasks[id]=t with{Instruction=new(Intro,true)};
         File.WriteAllText(cache,JsonSerializer.Serialize(stored));
-        var again=new UsageIndex(home,cache).Scan();var size=new FileInfo(Path.Combine(folder,"a.jsonl")).Length;
-        check(again.Tasks.Any(t=>t.Title=="整理示例相册")&&again.BytesRead==size&&again.Tasks.Sum(t=>t.Tokens.Total)==22,"an old entry is read once more, the other file is not");
+        // An index without a version is an old one, whatever its texts look like.
+        File.WriteAllText(cache,System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(cache),"\"Version\":\\d+,?",""));
+        long Size()=>Directory.GetFiles(folder).Sum(f=>new FileInfo(f).Length);
+        var again=new UsageIndex(home,cache).Scan();
+        check(again.Tasks.Any(t=>t.Title=="整理示例相册")&&again.BytesRead==Size()&&again.Tasks.Sum(t=>t.Tokens.Total)==22,"an old index is read once more: "+again.BytesRead);
         check(new UsageIndex(home,cache).Scan().BytesRead==0,"and only once");
+        // Texts do not decide: whatever a current index holds is kept, also what reads like the introduction.
+        foreach(var (name,head) in new[]{("c",""),("d","## My request:\n"),("e","## 我的请求：\n")})Log(name,head+Intro+"=== TASK ===\n整理示例相册 "+name);
+        var before=Size();var added=new UsageIndex(home,cache).Scan();check(added.BytesRead>0&&added.BytesRead<before&&new[]{"c","d","e"}.All(n=>added.Tasks.Any(t=>t.Title=="整理示例相册 "+n)),"wrapped records have their titles too");
+        for(var i=0;i<2;i++){var next=new UsageIndex(home,cache).Scan();check(next.BytesRead==0&&next.Tasks.Count==5&&next.Tasks.Count(t=>t.Title.StartsWith("整理示例相册"))==4,"start "+(i+2)+" reads nothing: "+next.BytesRead);}
+        stored=JsonSerializer.Deserialize<Dictionary<string,UsageIndex.Cursor>>(File.ReadAllText(cache))!;
+        foreach(var state in stored.Values.Select(x=>x.State))foreach(var (id,t) in state.Tasks.ToArray())if(id=="turn-a")state.Tasks[id]=t with{Instruction=new(Intro,true)};
+        File.WriteAllText(cache,JsonSerializer.Serialize(stored));check(new UsageIndex(home,cache).Scan().BytesRead==0,"the version decides, not the text");
     }
     static void Wording(Action<bool,string> check) {
         foreach(var tool in new[]{QuotaToolId.Codex,QuotaToolId.Antigravity,QuotaToolId.Claude})check(MeterState.Stale.Detail(tool)=="这是之前的数据，点 ↻ 重新读取。","old data in plain words, "+tool);

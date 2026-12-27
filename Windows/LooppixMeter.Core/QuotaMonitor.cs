@@ -67,7 +67,8 @@ public sealed class QuotaMonitor(Func<DateTimeOffset>? clock=null) {
         var value=w.Remaining;
         var baseline=h.Baseline||h.Last is not {} last||at<last||at-last>=TimeSpan.FromMinutes(10);
         // Keep the original reset as an anchor so small changes never accumulate into a moving threshold.
-        var resetChanged=h.Reset is {} old&&(at>=old||w.ResetsAt is {} next&&next-old>TimeSpan.FromMinutes(2));
+        // A reset that has only moved a little and is still ahead belongs to the same cycle, even once the anchor has passed.
+        var resetChanged=h.Reset is {} old&&(w.ResetsAt is {} next&&next>at?next-old>TimeSpan.FromMinutes(2):at>=old);
         var rebound=h.Last!=null&&value-h.Lowest>=10;
         var newCycle=resetChanged||(h.Reset==null&&w.ResetsAt==null&&rebound);
         var recovered=h.Recoverable&&(newCycle||rebound);

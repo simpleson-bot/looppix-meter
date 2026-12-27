@@ -35,6 +35,15 @@ static class QuotaMonitorChecks {
             var alerts=Read(row[1].GetDouble(),next,4);
             check(alerts.SingleOrDefault()?.Kind.ToString()==row[2].GetString()&&Read(row[1].GetDouble(),next).Count==0,"cycle "+row);
         }
+        foreach(var row in rules.RootElement.GetProperty("drift").EnumerateArray()){
+            Start();var zero=now;
+            foreach(var r in row[1].EnumerateArray()){
+                now=zero.AddMinutes(r[0].GetInt32());
+                DateTimeOffset? end=r[2].ValueKind==System.Text.Json.JsonValueKind.Null?null:zero.AddMinutes(r[2].GetInt32());
+                var got=monitor.Observe([Tool(r[1].GetDouble(),end:end)]).SingleOrDefault()?.Kind.ToString();
+                check(got==r[3].GetString(),$"reset drift, {row[0]}, minute {r[0]}: {got??"nothing"}");
+            }
+        }
         Start();
         check(Read(18).Count==0&&Read(5).Single().Kind==QuotaAlertKind.Critical,"initial low silent then critical");
         check(Read(6).Count+Read(4).Count==0,"critical jitter silent");

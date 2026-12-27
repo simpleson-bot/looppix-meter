@@ -12,17 +12,23 @@ public record Tokens(long Input=0,long Cached=0,long Output=0) {
 public record Instruction(string Text,bool Truncated) {
     public static Instruction? From(string raw) {
         // Before anything is cut: the task stands behind the introduction.
-        if(OrcaTask.Is(raw))return OrcaTask.Body(raw) is {} task&&!OrcaTask.Is(task)&&From(task) is {} given?given:new(OrcaTask.Unknown,false);
+        if(OrcaTask.Sent(raw) is {} sent)return OrcaTask.Body(sent) is {} task&&OrcaTask.Sent(task) is null&&Clean(OrcaTask.WithoutHeading(task)) is {} given?given:new(OrcaTask.Unknown,false);
         var value=raw.Trim();foreach(var marker in new[]{"## My request:","## 我的请求："}){var i=value.LastIndexOf(marker,StringComparison.Ordinal);if(i>=0){value=value[(i+marker.Length)..];break;}}
+        return Clean(value);
+    }
+    internal static string WithoutContext(string value){
         foreach(var tag in new[]{"in-app-browser-context","external_codex_apps_open_page","environment_context"})value=Regex.Replace(value,$@"(?s)<{tag}\b[^>]*>.*?</{tag}>","");
-        value=value.Trim();if(value.Length==0||new[]{"# AGENTS.md","<INSTRUCTIONS>","<permissions instructions>","<system_reminder>","<turn_aborted>"}.Any(value.StartsWith))return null;
+        return value;
+    }
+    static Instruction? Clean(string value) {
+        value=WithoutContext(value).Trim();if(value.Length==0||new[]{"# AGENTS.md","<INSTRUCTIONS>","<permissions instructions>","<system_reminder>","<turn_aborted>"}.Any(value.StartsWith))return null;
         if(value.StartsWith("<send_user_message_question_reply>")){
             try{using var d=JsonDocument.Parse(Regex.Replace(value,@"</?send_user_message_question_reply>","").Trim());var a=d.RootElement.EnumerateArray().ToArray();var answers=a.Select(x=>x.Get("answer").Str()).Where(x=>!string.IsNullOrEmpty(x)).ToArray();if(answers.Length==0)return null;var q=a.Select(x=>x.Get("question").Str()).FirstOrDefault(x=>!string.IsNullOrEmpty(x));value=q is null?"补充确认："+string.Join("；",answers):"确认："+q+"\n答复："+string.Join("；",answers);}catch{return null;}
         }
         foreach(var p in new[]{@"(?i)\bsk-[a-z0-9_-]{8,}\b",@"(?i)Bearer\s+[^\s,;]+","(?i)(?:api[_ -]?key|password|密码|cookie|access[_ -]?token|refresh[_ -]?token|token)\\s*[:=：]\\s*[\"']?[^\\s\"',;，；]+",@"https?://[^\s<>]+"})value=Regex.Replace(value,p,"[已隐藏]");
         var chars=value.EnumerateRunes().ToArray();return new(string.Concat(chars.Take(1200)),chars.Length>1200);
     }
-    public Instruction Merge(Instruction other)=>Text.Contains(other.Text)||other.Text==OrcaTask.Unknown?this:Text==OrcaTask.Unknown?other:From(Text+"\n补充："+other.Text) is {} result?result with{Truncated=result.Truncated||Truncated||other.Truncated}:this;
+    public Instruction Merge(Instruction other)=>Text.Contains(other.Text)||other.Text==OrcaTask.Unknown?this:Text==OrcaTask.Unknown?other:Clean(Text+"\n补充："+other.Text) is {} result?result with{Truncated=result.Truncated||Truncated||other.Truncated}:this;
     public string Title {
         get {
             var source=Regex.Replace(Text,@"(?m)^\s*\[@?[^\]]+\]\(plugin://[^)]+\)\s*$","");source=Regex.Replace(source,@"\[@?([^\]]+)\]\([^)]+\)","$1");
@@ -75,16 +81,18 @@ public sealed class LogState {
 }
 public record IndexResult(List<SettledTask> Tasks,int Files,int Active,int Skipped,int Unreadable,long BytesRead);
 public sealed class UsageIndex(string home,string? cachePath=null) {
-    public sealed class Cursor { public long Offset {get;set;} public long Created {get;set;} public bool Dropping {get;set;} public LogState State {get;set;}=new(); }
+    // Raise this when the same records are to be read differently; files indexed by an earlier version are then read once more.
+    const int Version=1;
+    public sealed class Cursor { public int Version {get;set;} public long Offset {get;set;} public long Created {get;set;} public bool Dropping {get;set;} public LogState State {get;set;}=new(); }
     readonly Dictionary<string,Cursor> cursors=Load(cachePath);
     bool pendingWrite;
-    static Dictionary<string,Cursor> Load(string? path){try{return (JsonSerializer.Deserialize<Dictionary<string,Cursor>>(File.ReadAllText(path!))??[]).Where(x=>!OrcaTask.Outdated(x.Value?.State)).ToDictionary();}catch{return [];}}
+    static Dictionary<string,Cursor> Load(string? path){try{return (JsonSerializer.Deserialize<Dictionary<string,Cursor>>(File.ReadAllText(path!))??[]).Where(x=>x.Value?.Version==Version).ToDictionary();}catch{return [];}}
     public IndexResult Scan(CancellationToken ct=default){var files=new List<string>();int unreadable=0;long bytes=0;
         foreach(var name in new[]{"sessions","archived_sessions"})try{var folder=Path.Combine(home,name);if(Directory.Exists(folder))files.AddRange(Directory.EnumerateFiles(folder,"*.jsonl",new EnumerationOptions{RecurseSubdirectories=true,IgnoreInaccessible=true,AttributesToSkip=FileAttributes.ReparsePoint}));}catch(IOException){unreadable++;}
         var valid=files.ToHashSet(StringComparer.Ordinal);foreach(var key in cursors.Keys.ToArray())if(!valid.Contains(key)){cursors.Remove(key);pendingWrite=true;}
         foreach(var path in files.Order(StringComparer.Ordinal)){
             ct.ThrowIfCancellationRequested();try{var info=new FileInfo(path);var size=info.Length;var created=info.CreationTimeUtc.Ticks;
-                if(!cursors.TryGetValue(path,out var cursor)||cursor?.State?.Tasks is null||cursor.State.Early is null||cursor.Created!=created||cursor.Offset<0||cursor.Offset>size){cursor=new(){Created=created};cursors[path]=cursor;pendingWrite=true;}
+                if(!cursors.TryGetValue(path,out var cursor)||cursor?.State?.Tasks is null||cursor.State.Early is null||cursor.Created!=created||cursor.Offset<0||cursor.Offset>size){cursor=new(){Version=Version,Created=created};cursors[path]=cursor;pendingWrite=true;}
                 if(size<=cursor.Offset)continue;var old=cursor.Offset;
                 using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete,65536,FileOptions.SequentialScan);stream.Position=cursor.Offset;
                 var block=new byte[65536];using var line=new MemoryStream();long position=cursor.Offset;

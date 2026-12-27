@@ -2,9 +2,20 @@
   "format": {
     "cycles": "Each row is [previous remaining %, new remaining %, first alert]. Start at 40%, read previous at minute 2, reset at minute 5, read new at minutes 6 and 7. Alerts enabled. Minute 7 is silent.",
     "weeks": "Each row is [partial previous, partial current, unread Codex, expect comparison, expect incomplete]. Tasks 15, 8 and 0 days ago have 1, 10 and 100 tokens. Unread records have no known date.",
-    "projects": "Each row is [absolute folder, shared report label with names enabled]. Distinct folders count separately."
+    "projects": "Each row is [absolute folder, shared report label with names enabled]. Distinct folders count separately.",
+    "drift": "Each row is [name, readings]. A reading is [minute, remaining %, reset minute or null, alert or null]. Alerts enabled, window of 300 minutes. A reset moved by up to 2 minutes from the first one of the cycle and still ahead belongs to the same cycle."
   },
   "cycles": [[19,4,"Critical"],[4,5,"Critical"],[4,20,"Low"],[19,19,"Low"],[19,21,"Recovered"],[40,5,"Critical"],[40,20,"Low"],[40,70,null]],
   "weeks": [[true,false,false,false,false],[false,true,false,true,true],[false,false,true,false,true],[false,false,false,true,false]],
-  "projects": [["C:/Users/SyntheticUser","用户目录"],["D:\\Users\\SyntheticOther\\","用户目录"],["E:/","磁盘根目录"],["F:\\","磁盘根目录"],["/Users/Example","用户目录"],["/home/example","用户目录"],["C:/Users/Example/demo","demo"],["/","磁盘根目录"]]
+  "projects": [["C:/Users/SyntheticUser","用户目录"],["D:\\Users\\SyntheticOther\\","用户目录"],["E:/","磁盘根目录"],["F:\\","磁盘根目录"],["/Users/Example","用户目录"],["/home/example","用户目录"],["C:/Users/Example/demo","demo"],["/","磁盘根目录"]],
+  "drift": [
+    ["moved by one minute at the reset, then a new cycle", [[0,40,5,null],[2,19,5,"Low"],[5,19,6,null],[7,100,306,"Recovered"],[8,19,306,"Low"]]],
+    ["moved by exactly two minutes after the reset", [[0,40,5,null],[2,4,5,"Critical"],[6,4,7,null],[8,100,307,"Recovered"]]],
+    ["small moves do not carry the first reset along", [[0,40,5,null],[2,19,5,"Low"],[4,19,6,null],[5,19,7,null],[6,19,8,"Low"]]],
+    ["falling further after a small move", [[0,40,5,null],[2,19,5,"Low"],[5,4,6,"Critical"],[6,4,7,null]]],
+    ["a new cycle that is still low", [[0,40,5,null],[2,19,5,"Low"],[6,19,305,"Low"],[7,19,305,null]]],
+    ["recovery after a small move", [[0,40,5,null],[2,19,5,"Low"],[5,60,6,"Recovered"],[7,60,306,null]]],
+    ["the reset passes and is no longer reported", [[0,40,5,null],[2,19,5,"Low"],[5,60,null,"Recovered"]]],
+    ["rise without any reset", [[0,40,null,null],[2,19,null,"Low"],[3,28,null,null],[4,29,null,"Recovered"],[5,19,null,"Low"]]]
+  ]
 }

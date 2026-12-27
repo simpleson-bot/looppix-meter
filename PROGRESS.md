@@ -16,7 +16,7 @@
 | 线路对比 | 0.9.9 开发中：网络页底部可展开的对比、改名、删除已完成，未发布 | 还没有 |
 | 应用内更新 | 已配置主备公钥，0.9.7 更新清单已签名发布 | 只提醒，不下载安装。已在 Mac 上编译并用模拟数据实测，更新清单未发布 |
 
-- **Windows**：.NET 10 + Avalonia 12。核心检查 2227 项通过（含 Mac 签名工具和清单隔离检查），离屏检查深浅色分跑各 12491 项通过（各 631 个窗口）。以上使用模拟数据。此前 0.9.7 的安装、升级、启动和额度读取在一台 Windows 11（x64）电脑上实测过。
+- **Windows**：.NET 10 + Avalonia 12。核心检查 2315 项通过（含 Mac 签名工具和清单隔离检查），离屏检查深浅色分跑各 12522 项通过（各 631 个窗口）。以上使用模拟数据。此前 0.9.7 的安装、升级、启动和额度读取在一台 Windows 11（x64）电脑上实测过。
 - **Mac**：SwiftUI + AppKit，Apple 芯片、macOS 14 起。0.9.8（构建号 19）在 Apple 芯片 Mac 上通过核心检查（48 个场景、1375 条断言）、591 项应用模型检查、发布版构建、包内城市译名和布局检查。生成 228 张预览图，含 30 张更新提醒图。
   - 0.9.7（构建号 18）在 Apple 芯片 Mac 上通过核心检查（41 个场景、1073 条断言）、557 项应用模型检查、发布版构建和包内城市译名检查。模拟数据生成 198 张预览图，深浅色四档字号的布局检查通过。实机预览中设置窗口与面板右上角对齐，点返回箭头或按 Esc 均可回到面板。关闭窗口动画并在关闭设置前显示面板后，复测未再采样到两个窗口同时消失的空档。
 
@@ -37,21 +37,21 @@
 
 ## Windows 开发
 
-### 0.9.9 额度底层（构建号 22）
+### 0.9.9 额度底层（构建号 23）
 
 - Claude 本机用量按日期和项目统计，口径见[用量分析](Docs/用量分析.md)。`MeterController.ClaudeUsage` 提供后台状态和汇总结果，`ClaudeUsageGap` 给出没有数字时的原因，面板和用量分析共用。界面上的“含缓存”两个工具都按缓存读取 ÷ 总量算，取 `ClaudeTokens.CachedShare`，不是 `CacheReadShare`。虚构数据覆盖目录联接、文件增删、占用与替换、跨文件去重、缓存损坏、切换目录和休眠取消。另用独立临时程序只读验证过本机全量与增量扫描。当前 Windows 权限无法创建符号链接，未实测这类链接。
-- Claude 只取 `/usage` 的当前会话和分组周额度。未登录暂按英文明确错误开头判断，其余格式异常显示“暂时读不到”。报告了对话轮次或费用时暂停自动读取。假程序和共享样例覆盖解析、费用保护、超时和进程树退出。真机用 `ClaudeClient` 读到了 5 小时和每周两项额度。
+- Claude 只取 `/usage` 的当前会话和分组周额度。未登录暂按英文明确错误开头判断，其余格式异常显示“暂时读不到”。报告了对话轮次或费用时暂停自动读取，输出里前面有提示行或别的 JSON 对象也能认出来，嵌套字段不算。假程序和共享样例覆盖解析、费用保护、超时和进程树退出。真机用 `ClaudeClient` 读到了 5 小时和每周两项额度。
 - 面板标签、托盘文字和设置分组按 Claude、Antigravity、Codex 排列。没点过标签时默认 Codex 页，找不到 Codex 才换成第一个能用的，规则在 `Core/FirstTool.cs`，选择和“没找到”的判断在 `Desktop/ToolChoice.cs`。`ToolChosen` 记录用户是否点过标签，自动选择不保存。旧设置里存的 `codex` 分不清是默认还是点过，按没点过处理。剩余相同时，托盘图标依次取 Codex、Claude、Antigravity，与显示顺序无关。标签数量随可用工具变化，各页同高。只有在 Claude 页手动刷新并读到额度才会解除 Claude 暂停，打开面板、自动选页和未登录时的重读都不会。预估和通知共用 `QuotaNotice.RunsOut`：不足 60 分钟写分钟，之后取整到半小时。两组新设置在 `Windows/LooppixMeter.Desktop/QuotaSettings.cs`。关闭第一项提醒会同时关闭恢复提醒。
 - 用 `--preview --claude <状态>` 和 `--estimate <分钟>` 预览，状态名见 `MeterApp.cs` 的 `ClaudeScenes`。`--claude-shots <目录>` 导出深浅色检查图。`--usage <场景>` 换 Claude 记录的虚构场景，见 `ClaudeUseScenes`。`--usage-shots <目录>` 导出 Token 分布、用量分析和周报的图。`--scene-shots <目录> --only 场景[:字号[:高度]],…` 导出任意检查场景，适合看矮屏和出错状态。都不启动命令行程序，不发通知。
 - 周报图片由 `Windows/LooppixMeter.Desktop/WeeklyCard.cs` 画成 1080 × 1350 的位图，预览窗显示的和导出的是同一张。统计在 `Core/WeeklyReport.cs`，直接读 Claude 的按日用量和 Codex 的已结束任务，两份记录合并后再算总量、每天用量和占比。Claude 没有任务，`TaskCount` 为空，图上不写这一项。“比上周”要求选中的每个工具都有更早的记录。Claude 只有日期，记录必须早于前一周的第一天才算完整。导出时只保留 PNG 必需的数据块。
 - 剪贴板由 `ImageClipboard.cs` 直接写入 PNG 和 CF_DIB。没用 Avalonia 自带的写法，因为它的 [CF_DIB 是自上而下存放的](https://github.com/AvaloniaUI/Avalonia/blob/12.1.4/src/Windows/Avalonia.Win32/OleDataObjectHelper.cs)，有些软件读不了。`--test-clipboard` 在单独的窗口站里写入并读回，不碰用户的剪贴板。
 - 线路对比在 `PurityCompare.cs`，排在免责说明之前，默认收起。展开状态只在内存里（`MeterController.CompareOpen`），不写入设置。改名时面板暂不重建，免得丢掉正在输入的字和没选完的拼音；检测进度照常在原处更新，改完再补上刷新。
-- ↻ 和“我已登录，重新读取”共用 15 秒冷却，倒计时只改这两个按钮，不重建面板。预览用 `MeterController.DemoWait` 模拟秒数。
-- 用量分析换时间范围时保留项目。记录目录变了，或项目在全部记录里都不存在时，回到“全部项目”。记录暂时读不到不算不存在。整页只取一次 `ClaudeUsage`，再传给 `ClaudeUsageGap`。
-- Orca 派出的任务，标题取 `=== TASK ===` 之后的正文，规则在 `Core/OrcaTask.cs`。真实记录只核对过数量，没有把正文写进测试。
+- ↻ 和“我已登录，重新读取”共用 15 秒冷却，倒计时只改这两个按钮，不重建面板。这两个按钮和 Ctrl+R 只读面板上实际画出来的工具，点击时页面已换就不读取，只刷新面板。预览用 `MeterController.DemoWait` 模拟秒数。
+- 用量分析换时间范围时保留项目。记录目录变了，或项目在全部记录里都不存在时，回到“全部项目”。只要有文件暂时读不到，就不判断项目已不存在。所选时间里没有用量的项目排在“全部项目”正下方。整页只取一次 `ClaudeUsage`，再传给 `ClaudeUsageGap`。
+- Orca 派出的任务，标题取 `=== TASK ===` 之后的正文，规则在 `Core/OrcaTask.cs`。改了记录的解析方式，要把 `UsageIndex` 里的 `Version` 加一，旧索引才会重读。真实记录只核对过数量，没有把正文写进测试。
 - 面板和用量分析每次刷新都会重建控件，键盘焦点按控件的 AutomationId 找回，新按钮要给固定的编号。时间范围列表打开时，用量分析先不刷新，关上再补。
 - 设置窗口没有系统标题栏，和面板共用 `Ui.Frame` 的边框圆角，任务栏按钮保留。
-- 三个工具共用内存采样和提醒。重置时间前后抖动 2 分钟内沿用原周期，较低点回升至少 10 个百分点视为明显恢复。低额度和恢复提醒默认开启，保留已保存的关闭选择，启动后首次读数只作基线。5 小时窗口在近半小时有至少 3 次读数、跨度至少 15 分钟、净消耗至少 3 个百分点时才预估。
+- 三个工具共用内存采样和提醒。重置时间前后抖动 2 分钟内且新时间还没到时沿用原周期，以本周期第一次的时间为准，较低点回升至少 10 个百分点视为明显恢复。低额度和恢复提醒默认开启，保留已保存的关闭选择，启动后首次读数只作基线。5 小时窗口在近半小时有至少 3 次读数、跨度至少 15 分钟、净消耗至少 3 个百分点时才预估。
 - 使用 [Shell_NotifyIconW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shell_notifyiconw) 的 NIM_MODIFY 和 [NIIF_NOSOUND](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ns-shellapi-notifyicondataw)，复用现有托盘图标。相比需要处理 [AUMID 和开始菜单快捷方式的传统桌面 Toast](https://learn.microsoft.com/en-us/windows/win32/shell/enable-desktop-toast-with-appusermodelid)，安装版和便携版都无需新增身份注册、快捷方式、依赖或更换目标框架。通过 [SetWindowSubclass](https://learn.microsoft.com/en-us/windows/win32/api/commctrl/nf-commctrl-setwindowsubclass) 接收点击。依赖 [Avalonia 12.1.4 的内部托盘实现](https://github.com/AvaloniaUI/Avalonia/blob/12.1.4/src/Windows/Avalonia.Win32/TrayIconImpl.cs)，升级时须重新验证。获取失败时跳过通知。
 - 独立预览测试进程发出 3 条标有“测试”的通知，系统均返回成功并收到 NIN_BALLOONSHOW。没有确认屏幕显示、听感或真实点击，未改系统设置。通过 `LooppixMeter.VisualChecks --simulate-balloon-click` 注入点击消息后确实打开预览面板，此检查不发送通知。安装版与便携版的实机验收待做。
 
@@ -63,7 +63,7 @@ Windows 0.9.9 改用新的打分规则，**Mac 0.9.8 仍是旧规则，两边分
 
 - 机房扣 24，VPN 或代理扣 32，新增最近攻击记录扣 8，其余扣分不变。Tor 最高 20，没法确认是家庭宽带最高 88，有网站没响应最高 89。
 - 机房除了看 proxycheck 的标记和类型，还用自带名单 `Windows/Assets/hosting-asns.bin` 补认，例如 proxycheck 没认出的 Hetzner 新加坡（AS215859）。proxycheck 说是家庭或手机网络且没标机房时不用名单。名单有 12538 个编号，约 12 KB，取自 ipverse/as-metadata 的提交 `506aa4a`（2026-12-27，CC0 1.0）。带 SHA-256 校验，读不到就当作没有。用 `Windows/Scripts/update-hosting-asns.py` 更新。
-- `Tests/MeterCoreTests/Fixtures/review-rules.json` 是跨周期提醒、周报可比性和项目名隐私的共用样例，Windows 检查已读取，Mac 还没接入。
+- `Tests/MeterCoreTests/Fixtures/review-rules.json` 是跨周期提醒、重置时间小幅后移（`drift`）、周报可比性和项目名隐私的共用样例，Windows 检查已读取，Mac 还没接入。
 - Windows 已统一用词：家庭宽带、机房线路、其他线路、已结束、还在进行、额度充足时的颜色。Mac 0.9.8 仍是旧词，`PurityTests.swift` 也断言旧词，Mac 改界面时一起改。
 - 打分样例在 `Tests/MeterCoreTests/Fixtures/purity-score-cases.json`，供 Mac 以后对照，Mac 测试现在不读它。`purity-cases.json` 里的 `windowsScore` 仍是旧规则的分数，Mac 测试在用，Mac 改规则前不要动。
 

@@ -11,7 +11,7 @@ sealed class AnalysisWindow:Window {
     readonly MeterApp app;int days=7;string? project,detail;bool conversations,resetScroll;QuotaToolId tool=QuotaToolId.Codex;
     internal QuotaToolId Tool=>tool;
     public AnalysisWindow(MeterApp app){this.app=app;Title="Looppix Meter · 用量分析";Width=740;Height=600;CanResize=false;WindowStartupLocation=WindowStartupLocation.CenterScreen;Ui.Fit(this);KeyDown+=(_,e)=>{if(e.Key==Key.Escape){if(detail is not null)CloseDetail();else Close();}if(e.Key==Key.W&&e.KeyModifiers.HasFlag(KeyModifiers.Control))Close();};}
-    public void Select(string? project,string? task,QuotaToolId tool=QuotaToolId.Codex){this.tool=tool;resetScroll=true;days=7;conversations=false;this.project=project;detail=task;Refresh();}
+    public void Select(string? project,string? task,QuotaToolId tool=QuotaToolId.Codex){this.tool=tool;source=Source();resetScroll=true;days=7;conversations=false;this.project=project;detail=task;Refresh();}
     // The window is rebuilt with every change; the keyboard stays where it was, by the id of the control. An open list of
     // ranges is left alone until it is closed, so that new records do not shut it under the user's hand.
     ComboBox? range;bool waiting;string? focusNext;
@@ -28,7 +28,7 @@ sealed class AnalysisWindow:Window {
     // Same look as the tabs in the panel, in the same order.
     Control Tools()=>Ui.Segments(app,30,11,12,new[]{QuotaToolId.Claude,QuotaToolId.Codex}.Select(id=>("usage-"+id,id.DisplayName(),id==tool,(Action)(()=>Switch(id)))).ToArray());
     // Another records folder is another set of projects, even where a name occurs in both. Within one folder a project stays
-    // chosen as long as it has records at all; what cannot be read just now does not count as gone.
+    // chosen as long as it has records at all. Whether it has can only be said while every file can be read.
     string? source;
     string Source(){var p=app.Controller.Prefs;return tool+"|"+(tool==QuotaToolId.Claude?ClaudeUsageIndex.ConfigDirectory(p.ClaudeConfigDir):p.CodexHome);}
     void CheckProject(ClaudeUsageState claude){
@@ -37,8 +37,8 @@ sealed class AnalysisWindow:Window {
     }
     bool Gone(string project,ClaudeUsageState claude){
         var m=app.Controller;
-        if(tool!=QuotaToolId.Claude)return m.IndexedAt is not null&&(m.Usage.Tasks.Count>0||m.Usage.Unreadable==0)&&!m.Usage.Tasks.Any(x=>x.Project==project);
-        return claude is {Busy:false,Result:{} r}&&(r.Rows.Count>0||!r.Incomplete)&&!r.Rows.Any(x=>x.Project.Equals(project,StringComparison.OrdinalIgnoreCase));
+        if(tool!=QuotaToolId.Claude)return m.IndexedAt is not null&&m.Usage.Unreadable==0&&!m.Usage.Tasks.Any(x=>x.Project==project);
+        return claude is {Busy:false,Result:{Unreadable:0} r}&&(r.Rows.Count>0||!r.Incomplete)&&!r.Rows.Any(x=>x.Project.Equals(project,StringComparison.OrdinalIgnoreCase));
     }
     const string NothingThen="这段时间没有用量";
     // Orca's introduction is no title for a conversation; the task it was started with is.
@@ -59,8 +59,9 @@ sealed class AnalysisWindow:Window {
         var split=new Grid{ColumnDefinitions=new ColumnDefinitions("200,*")};Grid.SetRow(split,1);root.Children.Add(split);
         var projects=new StackPanel{Spacing=8,Margin=new Thickness(12,10)};projects.Children.Add(Ui.Text(app,"项目占比",11,true,color:Ui.Secondary(app.Dark)));
         var allButton=ProjectButton("全部项目",null,recent.Count==0?null:all,null,"按 Codex 工作目录");projects.Children.Add(allButton);
-        foreach(var part in UsageSummary.Projects(recent))projects.Children.Add(ProjectButton(part.Title,part.Id,part.Total,UsageSummary.Percentage(part.Total,all),recent.Count(x=>x.Project==part.Id)+" 次任务"));
+        // Right below, where it can be seen without scrolling.
         if(project is not null&&recent.All(x=>x.Project!=project))projects.Children.Add(ProjectButton(UsageSummary.ProjectName(project),project,null,null,NothingThen));
+        foreach(var part in UsageSummary.Projects(recent))projects.Children.Add(ProjectButton(part.Title,part.Id,part.Total,UsageSummary.Percentage(part.Total,all),recent.Count(x=>x.Project==part.Id)+" 次任务"));
         split.Children.Add(new ScrollViewer{Content=projects,Background=Ui.Brush(app.Dark?"#242528":"#EEEEF0")});
         var right=new Grid{RowDefinitions=new RowDefinitions("76,22,*,Auto")};Grid.SetColumn(right,1);split.Children.Add(right);
         void Mode(bool by){conversations=by;resetScroll=true;detail=null;Refresh();}
@@ -94,8 +95,8 @@ sealed class AnalysisWindow:Window {
         var projects=new StackPanel{Spacing=8,Margin=new Thickness(12,10)};projects.Children.Add(Ui.Text(app,"项目占比",11,true,color:secondary));
         projects.Children.Add(ProjectButton("全部项目",null,all>0?all:null,null,"按 Claude Code 工作目录"));
         var parts=ClaudeUsageSummary.Projects(recent);
-        foreach(var part in parts)projects.Children.Add(ProjectButton(part.Title,part.Id,part.Total,UsageSummary.Percentage(part.Total,all),Replies(recent.Where(x=>x.Project.Equals(part.Id,StringComparison.OrdinalIgnoreCase)))));
         if(project is not null&&!parts.Any(x=>Same(x.Id)))projects.Children.Add(ProjectButton(UsageSummary.ProjectName(project),project,null,null,NothingThen));
+        foreach(var part in parts)projects.Children.Add(ProjectButton(part.Title,part.Id,part.Total,UsageSummary.Percentage(part.Total,all),Replies(recent.Where(x=>x.Project.Equals(part.Id,StringComparison.OrdinalIgnoreCase)))));
         split.Children.Add(new ScrollViewer{Content=projects,Background=Ui.Brush(app.Dark?"#242528":"#EEEEF0")});
         var right=new Grid{RowDefinitions=new RowDefinitions("76,22,*")};Grid.SetColumn(right,1);split.Children.Add(right);
         var summary=Ui.Column(Ui.Text(app,project is null?"全部项目":parts.FirstOrDefault(x=>Same(x.Id))?.Title??UsageSummary.ProjectName(project),17,true),Ui.Text(app,gap is not null?"":$"{total.Total:N0} Token · {Replies(selected)}"+$" · 含缓存 {total.CachedShare:F0}%",11,color:secondary));summary.Margin=new Thickness(20,12);right.Children.Add(summary);

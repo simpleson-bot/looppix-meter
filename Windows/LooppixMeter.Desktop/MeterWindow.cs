@@ -11,16 +11,23 @@ namespace LooppixMeter.Desktop;
 sealed partial class MeterWindow:Window {
     readonly MeterApp app;MeterController M=>app.Controller;bool tasks;
     // Without another usable tool the panel stays exactly the Codex panel it always was.
-    QuotaToolStatus[] Pages()=>M.Pages;
-    internal bool TabsVisible=>Pages().Length>1;
-    internal QuotaToolId Tool=>M.ShownTool;
-    bool ToolBusy=>M.Tools.First(t=>t.Id==Tool).Busy;
-    // Only the tool on show: a manual read is also what lifts Claude's pause.
-    Task RefreshTool()=>Tool switch{QuotaToolId.Claude=>M.Claude.Refresh(manual:true),QuotaToolId.Antigravity=>M.Antigravity.Refresh(manual:true),_=>M.Service.Refresh(manual:true)};
+    // Both are what the panel was last drawn with. States change on other threads, so asking again could name another tool.
+    QuotaToolStatus[] drawn=[];
+    internal QuotaToolId Tool {get;private set;}=QuotaToolId.Codex;
+    QuotaToolStatus[] Pages()=>drawn;
+    internal bool TabsVisible=>drawn.Length>1;
+    void LookUp(){do{Tool=M.ShownTool;drawn=M.Pages;}while(drawn.All(t=>t.Id!=Tool));}
+    bool ToolBusy=>M.Tools.FirstOrDefault(t=>t.Id==Tool)?.Busy==true;
+    // A manual read is also what lifts Claude's pause, so it is only ever for the tool the user sees. When that one is no
+    // longer the page, because it is gone or another was picked, nothing is read and the panel catches up.
+    void RefreshTool(QuotaToolId tool){
+        if(tool!=Tool||M.ShownTool!=tool||M.Pages.All(t=>t.Id!=tool)){Refresh();if(IsVisible)PositionAtTray();return;}
+        _=tool switch{QuotaToolId.Claude=>M.Claude.Refresh(manual:true),QuotaToolId.Antigravity=>M.Antigravity.Refresh(manual:true),_=>M.Service.Refresh(manual:true)};
+    }
     internal void SelectTool(QuotaToolId tool){M.ChooseTool(tool);Refresh();if(IsVisible)PositionAtTray();}
     public MeterWindow(MeterApp app){this.app=app;Title="Looppix Meter";Width=340;SizeToContent=SizeToContent.Height;CanResize=false;ShowInTaskbar=false;Topmost=true;WindowDecorations=Avalonia.Controls.WindowDecorations.None;Background=Brushes.Transparent;Ui.Fit(this);
         var purity=M.Purity;purity.Progressed+=PurityProgressed;Closed+=(_,_)=>purity.Progressed-=PurityProgressed;WatchRenaming();
-        Deactivated+=(_,_)=>Blurred();KeyDown+=(_,e)=>{if(e.Key==Key.Escape){e.Handled=true;if(purityPage)ClosePurity();else Hide();}else if(e.Key==Key.R&&e.KeyModifiers.HasFlag(KeyModifiers.Control)&&!purityPage)_ =RefreshTool();else if(purityPage&&!Renaming&&!e.Handled)e.Handled=ScrollByKey(e.Key);};
+        Deactivated+=(_,_)=>Blurred();KeyDown+=(_,e)=>{if(e.Key==Key.Escape){e.Handled=true;if(purityPage)ClosePurity();else Hide();}else if(e.Key==Key.R&&e.KeyModifiers.HasFlag(KeyModifiers.Control)&&!purityPage)RefreshTool(Tool);else if(purityPage&&!Renaming&&!e.Handled)e.Handled=ScrollByKey(e.Key);};
         // Hiding the panel counts as leaving the page: the address is masked again next time; showing resumes countdown.
         PropertyChanged+=(_,e)=>{if(e.Property!=IsVisibleProperty)return;if(!IsVisible){LeaveRenaming();showAddress=false;countdown?.Stop();countdown=null;cooling?.Stop();cooling=null;}else if(purityPage&&purityCheckButton is not null){UpdateCheckButton(purityCheckButton);}else UpdateReadButtons();};}
     public void PositionAtTray(){var screen=Screens.ScreenFromPoint(Position)??Screens.Primary;if(screen is null)return;var area=screen.WorkingArea;var scale=screen.Scaling;var h=Height>0&&double.IsFinite(Height)?Height:520;if(Content is Control content){content.Measure(new Size(340,double.PositiveInfinity));h=content.DesiredSize.Height;}Position=new PixelPoint(area.Right-(int)(352*scale),Math.Max(area.Y+8,area.Bottom-(int)((h+12)*scale)));}
@@ -51,11 +58,11 @@ sealed partial class MeterWindow:Window {
         cooling=new(){Interval=TimeSpan.FromSeconds(1)};cooling.Tick+=(_,_)=>UpdateReadButtons();cooling.Start();
     }
     Button ReadButton(string text,string id,double size=11){
-        var b=Ui.Button(app,text,()=>_ =RefreshTool(),size);AutomationProperties.SetAutomationId(b,id);ToolTip.SetShowOnDisabled(b,true);b.Resources["ButtonBackgroundDisabled"]=Brushes.Transparent;readButtons.Add(b);return b;
+        var tool=Tool;var b=Ui.Button(app,text,()=>RefreshTool(tool),size);AutomationProperties.SetAutomationId(b,id);ToolTip.SetShowOnDisabled(b,true);b.Resources["ButtonBackgroundDisabled"]=Brushes.Transparent;readButtons.Add(b);return b;
     }
     public void Refresh(){if(!Hold())Rebuild();}
     void Rebuild(){
-        waiting=false;readButtons.Clear();
+        waiting=false;readButtons.Clear();LookUp();
         // The tree is rebuilt below; remember which control had the keyboard so Tab users are not thrown back to the start.
         if(FocusManager?.GetFocusedElement() is Button focused&&this.GetVisualDescendants().Contains(focused)){focusKey=KeyOf(focused);focusVisible=((IPseudoClasses)focused.Classes).Contains(":focus-visible");}
         var p=M.Prefs;
@@ -92,7 +99,7 @@ sealed partial class MeterWindow:Window {
         return body;
     }
     (List<Control> Parts,double Reserve) Sections(QuotaToolId tool){
-        var codex=tool==QuotaToolId.Codex;var claude=tool==QuotaToolId.Claude;var p=M.Prefs;var status=M.Tools.First(t=>t.Id==tool);var state=status.State;var snapshot=status.Snapshot;var color=Palette.Status(p,state,app.Dark);var secondary=Ui.Secondary(app.Dark);var parts=new List<Control>();double reserve=0;
+        var codex=tool==QuotaToolId.Codex;var claude=tool==QuotaToolId.Claude;var p=M.Prefs;var status=drawn.First(t=>t.Id==tool);var state=status.State;var snapshot=status.Snapshot;var color=Palette.Status(p,state,app.Dark);var secondary=Ui.Secondary(app.Dark);var parts=new List<Control>();double reserve=0;
         if(state.IsQuota()&&snapshot?.Tightest is {} quota){
             var chip=Ui.Card(app,Ui.Text(app,"●  "+state.Title(),11,true,Palette.Readable(color,app.Dark)),6);chip.HorizontalAlignment=HorizontalAlignment.Left;chip.Height=25;chip.Padding=new Thickness(6,0);
             var number=Ui.Text(app,quota.Percentage[..^1],62);number.FontWeight=FontWeight.Light;number.FontSize=Math.Min(74,62*p.FontScale);
