@@ -1,0 +1,105 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using LooppixMeter.Core;
+namespace LooppixMeter.Desktop;
+// The exits checked since the program started, below the result. Addresses are never shown here, not even masked.
+sealed partial class MeterWindow {
+    // While a name is being typed the page is not rebuilt: that would take the text box away together with unfinished
+    // Chinese input. The rebuild waits until the name is done, and until a click that ended it has reached its button.
+    string? renaming;TextBox? nameBox;bool clicking,waiting;
+    internal bool Renaming=>renaming is not null;
+    bool Hold(){if(!Renaming&&!clicking)return false;waiting=true;return true;}
+    void WatchRenaming(){
+        AddHandler(PointerPressedEvent,(_,_)=>clicking=Renaming,RoutingStrategies.Tunnel,true);
+        AddHandler(PointerReleasedEvent,(_,_)=>{if(!clicking)return;clicking=false;CatchUp();},RoutingStrategies.Tunnel,true);
+        Deactivated+=(_,_)=>LeaveRenaming();
+    }
+    void CatchUp()=>Dispatcher.UIThread.Post(()=>{if(!waiting||Renaming||clicking)return;Refresh();if(IsVisible)PositionAtTray();});
+    // Also for hiding and leaving the page: what was typed counts, as when clicking elsewhere.
+    void LeaveRenaming(){clicking=false;if(Renaming)EndRename(true);else if(waiting)CatchUp();}
+    // An unknown place without a provider is named by its masked address in the core; that is an address too.
+    internal static string ShownName(PurityComparisonItem item)=>item.CustomName??(item.DefaultName==item.MaskedIp?"未知线路":item.DefaultName);
+    internal void BeginRename(PurityComparisonItem item){
+        if(Renaming)EndRename(true);
+        renaming=item.Id;Rebuild();if(nameBox is not {} box)return;
+        UpdateLayout();box.BringIntoView();box.Focus();box.SelectAll();
+    }
+    void EndRename(bool save){
+        if(renaming is not {} id||nameBox is not {} box)return;
+        var typed=box.Text??"";var ring=box.IsFocused;renaming=null;nameBox=null;waiting=true;
+        // Unchanged text stays the automatic name instead of becoming the user's own.
+        if(save&&M.PurityComparisons.FirstOrDefault(x=>x.Id==id) is {} item&&typed!=ShownName(item))M.RenamePurityComparison(id,typed);
+        // Finished by key: the keyboard goes back to the pencil. Otherwise it is wherever the user went.
+        if(ring){focusKey="compare-rename-"+id;focusVisible=true;}
+        CatchUp();
+    }
+    Control? Comparison(){
+        var items=M.PurityComparisons;if(renaming is not null&&items.All(x=>x.Id!=renaming)){renaming=null;nameBox=null;}
+        if(items.Count==0)return null;
+        var secondary=Ui.Secondary(app.Dark);
+        var clear=Ui.Button(app,"清空",()=>{M.ClearPurityComparisons();Refresh();FocusById("purity-check");if(IsVisible)PositionAtTray();},11,"删掉下面全部记录");AutomationProperties.SetName(clear,"清空本次检测对比");AutomationProperties.SetAutomationId(clear,"compare-clear");
+        var title=Ui.Text(app,"本次检测对比",12,true);AutomationProperties.SetHeadingLevel(title,2);
+        var rows=new StackPanel{Spacing=8};
+        foreach(var item in items){if(rows.Children.Count>0)rows.Children.Add(new Border{Height=1,Background=Ui.Brush(app.Dark?"#3A3B3E":"#E5E5E7")});rows.Children.Add(CompareRow(item));}
+        var all=new StackPanel{Spacing=6,Margin=new Thickness(0,8,0,0),Children={
+            Ui.Column(Ui.Row(title,clear),Ui.Wrapped(app,"换节点后再检测一次，就会加到这里",10.5,secondary)),
+            Ui.Card(app,rows,12),Ui.Wrapped(app,"只留最近 5 条，不写入电脑，退出软件就清空",10,secondary)}};
+        AutomationProperties.SetAutomationId(all,"compare");return all;
+    }
+    Control CompareRow(PurityComparisonItem item){
+        var secondary=Ui.Secondary(app.Dark);var name=ShownName(item);var font=M.Prefs.FontScale;var editing=renaming==item.Id;
+        var color=GradeColor(item.Grade,app.Dark);var grade=item.Score is null?PurityText.GradeTitle(PurityGrade.Unknown):PurityText.GradeTitle(item.Grade);
+        // Line one: name, mark and result. The height is fixed, so that typing a name moves nothing.
+        Control heading;
+        if(editing){
+            nameBox=new TextBox{Text=name=="未知线路"&&!item.HasCustomName?"":name,PlaceholderText="给它起个名字",MaxLength=64,FontSize=12*font,Height=28,MinHeight=0,Padding=new Thickness(7,0),VerticalContentAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,8,0),ContextFlyout=null,SelectionForegroundBrush=Brushes.White};
+            AutomationProperties.SetName(nameBox,"名字，最多 16 个字");AutomationProperties.SetAutomationId(nameBox,"compare-name");
+            nameBox.AddHandler(KeyDownEvent,(_,e)=>{if(e.Key is not (Key.Enter or Key.Escape))return;e.Handled=true;EndRename(e.Key==Key.Enter);},RoutingStrategies.Tunnel);
+            nameBox.LostFocus+=(box,_)=>{if(ReferenceEquals(box,nameBox))EndRename(true);};
+            heading=nameBox;
+        }else{
+            var label=Full(Ui.Text(app,name,12,true));label.Background=Brushes.Transparent;AutomationProperties.SetAutomationId(label,"compare-title-"+item.Id);
+            var line=new Grid{ColumnDefinitions=new ColumnDefinitions("Auto,Auto")};line.Children.Add(label);
+            if(item.IsCleanest){
+                var tag=new Border{Background=Ui.Brush(app.Dark?"#173C2A":"#DDF1E5"),CornerRadius=new CornerRadius(8),Padding=new Thickness(7,1),Margin=new Thickness(6,0,0,0),VerticalAlignment=VerticalAlignment.Center,Child=Ui.Text(app,"最干净",10,true,app.Dark?"#5FD69C":"#0F6640")};
+                Grid.SetColumn(tag,1);line.Children.Add(tag);
+            }
+            heading=line;
+        }
+        var result=item.Score is {} score?Ui.Baseline(28,5,Light(Ui.Text(app,score.ToString(),19)),Ui.Text(app,grade,12,true,color)):new StackPanel{Height=28,Children={Ui.Text(app,grade,11,true,secondary)}};
+        if(item.Score is null)((Control)result.Children[0]).Height=28;
+        var top=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto"),Height=28};top.Children.Add(heading);result.Margin=new Thickness(8,0,0,0);Grid.SetColumn(result,1);top.Children.Add(result);
+        if(!editing&&heading is Grid g){
+            // The name takes what the mark and the result leave.
+            result.Measure(Size.Infinity);var room=Width-44-24-result.DesiredSize.Width;if(g.Children.Count>1){g.Children[1].Measure(Size.Infinity);room-=g.Children[1].DesiredSize.Width;}
+            ((Control)g.Children[0]).MaxWidth=Math.Max(40,room-2);
+        }
+        // Line two: place, sites and delay, which wrap between the parts when the text is large.
+        var facts=new WrapPanel{ItemSpacing=9,LineSpacing=1,Margin=new Thickness(0,0,54,0)};
+        void Fact(TextBlock t,string? tip=null){t.Background=Brushes.Transparent;t.MaxWidth=Width-44-24-54;if(tip is not null)ToolTip.SetTip(t,tip);facts.Children.Add(t);}
+        var place=item.Region=="未知"?"地区未知":item.Region;Fact(Ui.Text(app,place,10.5,color:secondary),place);
+        if(item.Supported==false)Fact(Ui.Text(app,"不支持地区",10.5,true,GradeColor(PurityGrade.F,app.Dark)));
+        var sites=$"{item.AnsweredSites}/{item.TotalSites} 通";Fact(Ui.Text(app,sites,10.5,color:secondary),$"{item.TotalSites} 个网站里有 {item.AnsweredSites} 个连得通");
+        if(item.MedianLatencyMs is {} ms)Fact(Ui.Text(app,$"约 {ms} 毫秒",10.5,color:secondary),"只测了一次，会有波动");
+        var words=string.Join("，",new[]{name,item.IsCleanest?"最干净":"",place,item.Supported==false?"不支持地区":"",$"{item.TotalSites} 个网站里有 {item.AnsweredSites} 个连得通",item.MedianLatencyMs is {} delay?$"约 {delay} 毫秒":"",item.Score is {} n?$"{n} 分，等级 {grade}":grade}.Where(x=>x!=""));
+        Button Tool(string icon,string id,string help,Action action){var b=Ui.IconButton(app,icon,id,help,action);b.Width=24;b.Height=22;b.Padding=new Thickness(0);AutomationProperties.SetName(b,help+"："+name);b.Content=Ui.Icon(app,icon,11,secondary);return b;}
+        var tools=new StackPanel{Orientation=Orientation.Horizontal,Spacing=2,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(0,0,-5,-3),Children={
+            editing?Tool(Icons.Check,"compare-rename-"+item.Id,"保存名字",()=>{}):Tool(Icons.Pencil,"compare-rename-"+item.Id,"改名",()=>BeginRename(item)),Tool(Icons.Cross,"compare-remove-"+item.Id,"删掉这一条",()=>RemoveCompared(item.Id))}};
+        // While a name is typed the pencil is a tick; leaving the text box for it has already saved the name.
+        // Read out as one sentence; the text box and the buttons speak for themselves.
+        if(editing)return new Panel{Children={Ui.Column(top,new Spoken(words,facts)),tools}};
+        return new Panel{Children={new Spoken(words,Ui.Column(top,facts)),tools}};
+    }
+    static TextBlock Light(TextBlock t){t.FontWeight=FontWeight.Light;return t;}
+    void RemoveCompared(string id){
+        var ids=M.PurityComparisons.Select(x=>x.Id).ToList();var at=ids.IndexOf(id);ids.Remove(id);
+        // The keyboard moves on to the next line.
+        M.RemovePurityComparison(id);Refresh();FocusById(ids.Count==0?"purity-check":"compare-remove-"+ids[Math.Clamp(at,0,ids.Count-1)]);if(IsVisible)PositionAtTray();
+    }
+}

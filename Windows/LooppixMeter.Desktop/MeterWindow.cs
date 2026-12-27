@@ -23,10 +23,10 @@ sealed partial class MeterWindow:Window {
     Task RefreshTool()=>Tool switch{QuotaToolId.Claude=>M.Claude.Refresh(manual:true),QuotaToolId.Antigravity=>M.Antigravity.Refresh(manual:true),_=>M.Service.Refresh(manual:true)};
     internal void SelectTool(QuotaToolId tool){M.Prefs.SelectedTool=tool switch{QuotaToolId.Antigravity=>"antigravity",QuotaToolId.Claude=>"claude",_=>"codex"};M.Save();Refresh();if(IsVisible)PositionAtTray();}
     public MeterWindow(MeterApp app){this.app=app;Title="Looppix Meter";Width=340;SizeToContent=SizeToContent.Height;CanResize=false;ShowInTaskbar=false;Topmost=true;WindowDecorations=Avalonia.Controls.WindowDecorations.None;Background=Brushes.Transparent;Ui.Fit(this);
-        var purity=M.Purity;purity.Progressed+=PurityProgressed;Closed+=(_,_)=>purity.Progressed-=PurityProgressed;
-        Deactivated+=(_,_)=>Blurred();KeyDown+=(_,e)=>{if(e.Key==Key.Escape){e.Handled=true;if(purityPage)ClosePurity();else Hide();}else if(e.Key==Key.R&&e.KeyModifiers.HasFlag(KeyModifiers.Control)&&!purityPage)_ =RefreshTool();else if(purityPage&&!e.Handled)e.Handled=ScrollByKey(e.Key);};
+        var purity=M.Purity;purity.Progressed+=PurityProgressed;Closed+=(_,_)=>purity.Progressed-=PurityProgressed;WatchRenaming();
+        Deactivated+=(_,_)=>Blurred();KeyDown+=(_,e)=>{if(e.Key==Key.Escape){e.Handled=true;if(purityPage)ClosePurity();else Hide();}else if(e.Key==Key.R&&e.KeyModifiers.HasFlag(KeyModifiers.Control)&&!purityPage)_ =RefreshTool();else if(purityPage&&!Renaming&&!e.Handled)e.Handled=ScrollByKey(e.Key);};
         // Hiding the panel counts as leaving the page: the address is masked again next time; showing resumes countdown.
-        PropertyChanged+=(_,e)=>{if(e.Property!=IsVisibleProperty)return;if(!IsVisible){showAddress=false;countdown?.Stop();countdown=null;}else if(purityPage&&purityCheckButton is not null){UpdateCheckButton(purityCheckButton);}};}
+        PropertyChanged+=(_,e)=>{if(e.Property!=IsVisibleProperty)return;if(!IsVisible){LeaveRenaming();showAddress=false;countdown?.Stop();countdown=null;}else if(purityPage&&purityCheckButton is not null){UpdateCheckButton(purityCheckButton);}};}
     public void PositionAtTray(){var screen=Screens.ScreenFromPoint(Position)??Screens.Primary;if(screen is null)return;var area=screen.WorkingArea;var scale=screen.Scaling;var h=Height>0&&double.IsFinite(Height)?Height:520;if(Content is Control content){content.Measure(new Size(340,double.PositiveInfinity));h=content.DesiredSize.Height;}Position=new PixelPoint(area.Right-(int)(352*scale),Math.Max(area.Y+8,area.Bottom-(int)((h+12)*scale)));}
     // Off in the preview, so that the panel can be looked at beside other windows.
     internal bool HideOnBlur=!Program.Preview;
@@ -37,7 +37,9 @@ sealed partial class MeterWindow:Window {
     static string? KeyOf(Control c)=>AutomationProperties.GetAutomationId(c) is {Length:>0} id?id:AutomationProperties.GetName(c);
     internal void FocusById(string key){focusKey=key;RestoreFocus();}
     void RestoreFocus(){if(focusKey is null||!IsVisible||FocusManager?.GetFocusedElement() is Control now&&now!=this&&now.IsEffectivelyEnabled&&this.GetVisualDescendants().Contains(now)&&KeyOf(now)==focusKey)return;UpdateLayout();this.GetVisualDescendants().OfType<Button>().FirstOrDefault(b=>KeyOf(b)==focusKey&&b.IsEffectivelyEnabled)?.Focus(focusVisible?NavigationMethod.Tab:NavigationMethod.Unspecified);}
-    public void Refresh(){
+    public void Refresh(){if(!Hold())Rebuild();}
+    void Rebuild(){
+        waiting=false;
         // The tree is rebuilt below; remember which control had the keyboard so Tab users are not thrown back to the start.
         if(FocusManager?.GetFocusedElement() is Button focused&&this.GetVisualDescendants().Contains(focused)){focusKey=KeyOf(focused);focusVisible=((IPseudoClasses)focused.Classes).Contains(":focus-visible");}
         var p=M.Prefs;

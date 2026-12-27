@@ -33,6 +33,7 @@ public sealed class MeterApp:Application {
         if(Program.Preview&&Program.PreviewUpdate is {} scene)Demo.Update(Controller.Updates,scene);
         if(Program.Preview&&Program.PreviewOpen=="settings")ShowSettings();
         if(Program.Preview&&Program.PreviewOpen?.StartsWith("weekly")==true)ShowWeekly();
+        if(Program.Preview&&Program.PreviewOpen=="compare"){Demo.Compare(Controller,5);panel?.OpenPurity();}
     }base.OnFrameworkInitializationCompleted();}
     bool OnQuotaAlerts(IReadOnlyList<QuotaAlert> alerts){
         if(exiting||Program.Preview||alerts.Count==0)return false;
@@ -456,6 +457,17 @@ static class Demo {
     static PurityResult WithSites(PurityResult r,int[]? other=null,int[]? silent=null,string? seen=null)=>PurityEvaluator.CheckPlace(r with {Sites=PurityClient.Targets.Select((t,i)=>
         silent?.Contains(i)==true?new PuritySite(t.Name,null,null,"无响应"):
         new PuritySite(t.Name,65+i*10,seen??r.CountryCode,r.Supported==false?"不支持地区":other?.Contains(i)==true?"出口不同":"一致",other?.Contains(i)!=true)).ToArray()},r.CountryCode);
+    // Addresses from the ranges reserved for documentation, names as a user might give them.
+    internal static void Compare(MeterController c,int count){
+        var clean=Purity(PurityGrade.APlus);PurityResult Slow(PurityResult r,long ms)=>r with{Sites=r.Sites.Select(s=>s.SameExit is null?s:s with{LatencyMs=ms}).ToArray()};
+        (PurityResult Result,string? Name)[] exits=[
+            (Slow(WithSites(clean with{Ip="203.0.113.11"}),145),"日本 1"),
+            (Slow(WithSites(clean with{Ip="203.0.113.12",CountryCode="US",Region="New York",City="New York",Warp=true}),210),"美国家宽"),
+            (Slow(WithSites(clean with{Ip="203.0.113.13",CountryCode="SG",Region=null,City=null,Provider="示例机房",NetworkType="Hosting",Hosting=true,Vpn=true}),98),null),
+            (Slow(WithSites(clean with{Ip="203.0.113.14",CountryCode="HK",Region=null,City=null},silent:[2,4]),62),"备用线路 2"),
+            (Slow(WithSites(clean with{Ip="203.0.113.15",CountryCode="GB",Region="Wales",City="Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch",Provider="Example International Hosting Services"}),1312),null)];
+        foreach(var (result,name) in exits.Take(count)){var known=c.PurityComparisons.Select(x=>x.Id).ToHashSet();c.Purity.Comparison.Record(result);if(name is not null)c.RenamePurityComparison(c.PurityComparisons.Single(x=>!known.Contains(x.Id)).Id,name);}
+    }
     internal static PurityStep Step(PuritySite s)=>s.SameExit is null?new(s.Name,PurityStepState.Silent):new(s.Name,PurityStepState.Answered,s.LatencyMs,s.CountryCode);
     internal static readonly string[] PurityScenes=["two-exits","unsupported","partial","partial-deducted","no-response","unmarked","needs-key","mixed","city","city-long","city-mismatch","city-none"];
     internal static (PurityState State,PurityResult? Result) PurityScene(string scene) {

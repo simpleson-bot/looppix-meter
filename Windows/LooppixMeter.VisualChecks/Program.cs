@@ -107,7 +107,11 @@ foreach(var theme in new[]{"light","dark"}.Where(x=>onlyTheme is null||x==onlyTh
  app.Controller.Prefs.UsagePalette="green";app.Controller.Prefs.CustomColors=LooppixMeter.Core.Palette.GreenLight.ToArray();app.Controller.Prefs.Theme=theme;app.ApplyTheme();Dispatcher.UIThread.RunJobs();
  app.ShowPanel();Dispatcher.UIThread.RunJobs();var first=app.Panel;Check(first?.IsVisible==true,"panel opens");first!.Close();Dispatcher.UIThread.RunJobs();app.ShowPanel();Dispatcher.UIThread.RunJobs();Check(app.Panel is {IsVisible:true} second&&second!=first,"panel opens again after Alt+F4");app.Panel!.Close();Dispatcher.UIThread.RunJobs();
  foreach(var size in new[]{"small","standard","large","extraLarge"}.Where(x=>onlySize is null||x==onlySize)){app.Controller.Prefs.FontSize=size;app.Controller.Prefs.Background="solid";var panel=new MeterWindow(app);panel.Refresh();Render(panel,theme+"-main-"+size);if(Math.Abs(panel.Bounds.Width-340)>1)throw new Exception("Panel width changed");checks++;var analysis=new AnalysisWindow(app);analysis.Select(null,null);Render(analysis,theme+"-analysis-"+size);Render(new SettingsWindow(app),theme+"-settings-"+size);
-  foreach(var (name,open) in Scenes.All(app)){var window=open();Render(window,theme+"-"+name+"-"+size,w=>{foreach(var problem in Layout.Problems(w))errors.Add(theme+"-"+name+"-"+size+": "+problem);checks++;if(name.StartsWith("purity-"))Score(w,theme+"-"+name+"-"+size);});if(name=="antigravity"&&Math.Abs(window.Bounds.Height-(agyHeight??=window.Bounds.Height))>1)errors.Add("Panel height changes with font size "+size);if(window is MeterWindow&&Math.Abs(window.Bounds.Width-340)>1)errors.Add("Panel width changed "+name);}
+  foreach(var (name,open) in Scenes.All(app)){var window=open();Render(window,theme+"-"+name+"-"+size,w=>{
+   // Five lines at the largest text are taller than the simulated screen: looked at from both ends. SmallScreen checks that all of it can be reached.
+   var tall=name.StartsWith("purity-compare-");foreach(var problem in Layout.Problems(w,tall))errors.Add(theme+"-"+name+"-"+size+": "+problem);
+   if(tall){w.GetVisualDescendants().OfType<ScrollViewer>().First().ScrollToEnd();Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);foreach(var problem in Layout.Problems(w,true))errors.Add(theme+"-"+name+"-"+size+" end: "+problem);checks++;}
+   checks++;if(name.StartsWith("purity-"))Score(w,theme+"-"+name+"-"+size);});if(name=="antigravity"&&Math.Abs(window.Bounds.Height-(agyHeight??=window.Bounds.Height))>1)errors.Add("Panel height changes with font size "+size);if(window is MeterWindow&&Math.Abs(window.Bounds.Width-340)>1)errors.Add("Panel width changed "+name);}
   SmallScreen(theme+"-"+size);ThreeTools(theme+"-"+size);Heights(theme+"-"+size);Notice(theme+"-"+size);TopOfSettings(theme+"-"+size);
   if(size=="extraLarge")foreach(var background in new[]{"translucent","frosted"}){app.Controller.Prefs.Background=background;foreach(var name in new[]{"antigravity","purity-high","purity-mixed","settings-full"}){var tag=theme+"-"+name+"-"+background;Render(Scenes.All(app).First(x=>x.Name==name).Open(),tag,w=>{foreach(var problem in Layout.Problems(w))errors.Add(tag+": "+problem);checks++;});}app.Controller.Prefs.Background="solid";}
   Appearance(theme,size);}
@@ -123,12 +127,13 @@ File.WriteAllText(Path.Combine(folder,string.Join("-",new[]{"metrics",onlyTheme,
 // What each state must show: grade, number and steps for a scored current result only, every site in one sentence, old values marked as old.
 void Score(Window w,string tag){
  void Expect(bool ok,string what){checks++;if(!ok)errors.Add(tag+": "+what);}
- var purity=app.Controller.Purity;var texts=w.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsEffectivelyVisible).ToArray();var dark=app.Dark;
+ // The comparison below the result has checks of its own; here only the result counts.
+ var purity=app.Controller.Purity;var texts=w.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsEffectivelyVisible&&!Scenes.Compared(t)).ToArray();var dark=app.Dark;
  TextBlock? Id(string id)=>texts.FirstOrDefault(t=>AutomationProperties.GetAutomationId(t)==id);bool Says(string text)=>texts.Any(t=>t.Text==text);
  string Name(Control c)=>Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(c).GetName();Color Ink(TextBlock t)=>((ISolidColorBrush)t.Foreground!).Color;Color Grade(PurityGrade g)=>Color.Parse(MeterWindow.GradeColor(g,dark));
  Rect Box(Visual v)=>new Rect(v.Bounds.Size).TransformToAABB(v.TransformToVisual(w)!.Value);
  var number=Id("purity-score");var grade=Id("purity-grade");var steps=w.GetVisualDescendants().OfType<Grid>().FirstOrDefault(g=>AutomationProperties.GetAutomationId(g)=="purity-steps");
- var r=purity.Result;var current=r is not null&&!purity.ResultIsPrevious;var score=r?.Score;var old=r is not null&&!current&&purity.State!=PurityState.Checking;var spoken=w.GetVisualDescendants().OfType<Spoken>().ToArray();var names=spoken.Select(Name).ToArray();
+ var r=purity.Result;var current=r is not null&&!purity.ResultIsPrevious;var score=r?.Score;var old=r is not null&&!current&&purity.State!=PurityState.Checking;var spoken=w.GetVisualDescendants().OfType<Spoken>().Where(s=>!Scenes.Compared(s)).ToArray();var names=spoken.Select(Name).ToArray();
  foreach(var s in spoken){var peer=Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(s);Expect(peer.GetName().Length>0&&peer.GetChildren().Count==0&&peer.IsControlElement(),"read out as one sentence: "+peer.GetName());}
  Expect(Says("纯净度")==(old&&score is not null)&&Says("参考等级")==old&&Says("上次结果")==old,"grade row, score row and heading only for a previous result");
  Expect(!Says("数值未知")&&!Says("网站风险分")&&!Says("查看详情")&&!Says("收起详情")&&!Says("特别行政区"),"no placeholder score, raw risk score or folding");
@@ -191,7 +196,7 @@ void RunningCheck(){
  foreach(var end in new[]{"finish","wake","offline","key","address"}){
   app.PrepareVisualCheck();var c=app.Controller;Scenes.Run(app,PurityState.Ready,Demo.Purity(PurityGrade.C));
   var w=new MeterWindow(app);w.OpenPurity();w.Show();w.MaxHeight=230;Jobs();
-  string[] Texts()=>w.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsEffectivelyVisible).Select(t=>t.Text??"").ToArray();
+  string[] Texts()=>w.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsEffectivelyVisible&&!Scenes.Compared(t)).Select(t=>t.Text??"").ToArray();
   T By<T>(string id) where T:Control=>w.GetVisualDescendants().OfType<T>().First(b=>AutomationProperties.GetAutomationId(b)==id);
   var hold=new TaskCompletionSource<(PurityState,PurityResult?)>();c.DemoReport=null;c.DemoCheck=()=>hold.Task;_=c.CheckPurityAsync();Scenes.Until(()=>c.DemoReport is not null);w.Refresh();Jobs();var report=c.DemoReport!;
   Check(Texts().Count(t=>t=="等待中")==6&&!Texts().Contains("上次结果")&&!Texts().Contains("C"),"running check hides the old result");
@@ -229,7 +234,7 @@ void RunningCheck(){
 // A long result on a short screen: everything can be reached by wheel or keyboard, and a rebuild keeps the place.
 void SmallScreen(string tag){
  void Expect(bool ok,string what){checks++;if(!ok)errors.Add(tag+" small screen: "+what);}
- foreach(var scene in new[]{"purity-mixed","purity-needs-key","purity-previous-risk"}){
+ foreach(var scene in new[]{"purity-mixed","purity-needs-key","purity-previous-risk","purity-compare-five"}){
   var w=(MeterWindow)Scenes.All(app).First(x=>x.Name==scene).Open();w.Show();w.MaxHeight=420;
   void Settle(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}Settle();
   ScrollViewer View()=>w.GetVisualDescendants().OfType<ScrollViewer>().First();Rect Box(Visual v)=>new Rect(v.Bounds.Size).TransformToAABB(v.TransformToVisual(w)!.Value);var screen=new Rect(w.Bounds.Size).Inflate(.5);
@@ -548,6 +553,7 @@ void Interactions(){
  SettingsPage();
  SettingsBack();
  WeeklyPicture();
+ Comparing();
  SettingsPlace();
  Updates();
  RunningCheck();
@@ -867,6 +873,64 @@ void SettingsBack(){
  app.Settings!.Close();panel.Close();Jobs();Check(app.Panel is null&&app.Settings is null,"everything closed");
 }
 
+// The comparison on the network page: what a line says, and typing a name while everything around it goes on.
+void Comparing(){
+ void Jobs(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}
+ app.PrepareVisualCheck();var c=app.Controller;Scenes.Run(app,PurityState.Ready,Demo.Purity(PurityGrade.A) with{Ip="203.0.113.99",CountryCode=null,Region=null,City=null,Provider=null});
+ var w=new MeterWindow(app);w.OpenPurity();w.Show();Jobs();
+ void Changed(){w.Refresh();}c.Changed+=Changed;
+ Control[] Part()=>w.GetVisualDescendants().OfType<Control>().Where(x=>Scenes.Compared(x)&&x.IsEffectivelyVisible).ToArray();
+ string[] Texts()=>Part().OfType<TextBlock>().Select(t=>t.Text??"").ToArray();
+ T By<T>(string id) where T:Control=>w.GetVisualDescendants().OfType<T>().First(x=>AutomationProperties.GetAutomationId(x)==id);
+ TextBox? Box()=>w.GetVisualDescendants().OfType<TextBox>().SingleOrDefault();string? Focus()=>w.FocusManager?.GetFocusedElement() is Control f?AutomationProperties.GetAutomationId(f):null;
+ void Hit(Key key,PhysicalKey physical){w.KeyPress(key,RawInputModifiers.None,physical,null);if(w.IsVisible)w.KeyRelease(key,RawInputModifiers.None,physical,null);Jobs();}
+ void Pencil(string id){By<Button>("compare-rename-"+id).Focus(NavigationMethod.Tab);Hit(Key.Enter,PhysicalKey.Enter);}
+ Point Middle(Control b)=>b.TranslatePoint(new Point(b.Bounds.Width/2,b.Bounds.Height/2),w)!.Value;
+ // Addresses stay out of the texts, the tooltips and what is read out, even where the address is the only name.
+ void NoAddress(string when){var all=Part().SelectMany(x=>new[]{(x as TextBlock)?.Text,ToolTip.GetTip(x) as string,Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(x).GetName(),(x as TextBox)?.Text}).OfType<string>().ToArray();
+  Check(all.Length>5&&!all.Any(t=>t.Contains("203.")||t.Contains("•")||t.Contains('*')),"no address in the comparison, "+when);}
+ Check(Texts().Contains("未知线路")&&Texts().Contains("地区未知")&&Texts().Contains("换节点后再检测一次，就会加到这里")&&!Texts().Contains("最干净"),"one unknown exit: "+string.Join('|',Texts()));NoAddress("unknown exit");
+ c.ClearPurityComparisons();Jobs();Check(Part().Length==0,"nothing to compare, nothing shown");
+ Demo.Compare(c,5);Jobs();var items=c.PurityComparisons;NoAddress("five exits");
+ foreach(var text in new[]{"日本 1","美国家宽","新加坡 · 示例机房","备用线路 2","日本 · 东京","6/6 通","4/6 通","约 145 毫秒","不支持地区","最干净","A+","只留最近 5 条，不写入电脑，退出软件就清空"})Check(Texts().Contains(text),"comparison shows "+text);
+ Check(items.Count==5&&Texts().Count(t=>t=="最干净")==1&&items[0].IsCleanest&&Part().OfType<TextBlock>().Where(t=>t.Text!.EndsWith("毫秒")).All(t=>ToolTip.GetTip(t) as string=="只测了一次，会有波动"),"one cleanest, delays explained");
+ Check(Part().OfType<TextBlock>().Where(t=>AutomationProperties.GetAutomationId(t)?.StartsWith("compare-title-")==true).All(t=>ToolTip.GetTip(t) as string==t.Text&&t.TextTrimming!=TextTrimming.None),"long names are shortened, the tooltip has them whole");
+ Check(Part().OfType<Spoken>().Select(s=>Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(s).GetName()).Contains("日本 1，最干净，日本 · 东京，6 个网站里有 6 个连得通，约 145 毫秒，96 分，等级 A+"),"a line is read out as one sentence");
+ // Typing while quota, progress and a finished check come in: same box, same text, same caret, nothing moves.
+ w.MaxHeight=520;Jobs();var second=items[1].Id;var height=w.Bounds.Height;var view=w.GetVisualDescendants().OfType<ScrollViewer>().First();var extent=view.Extent.Height;
+ Pencil(second);var box=Box()!;Check(box.IsFocused&&box.Text==MeterWindow.ShownName(items[1])&&box.SelectedText==box.Text,"pencil opens the name, all selected");
+ view=w.GetVisualDescendants().OfType<ScrollViewer>().First();Check(Math.Abs(view.Extent.Height-extent)<=.5&&w.Bounds.Height==height,$"editing keeps the height, {view.Extent.Height:F1} / {extent:F1}");NoAddress("while renaming");
+ w.KeyTextInput("东京办公室");Jobs();box.CaretIndex=2;var place=view.Offset.Y;
+ var hold=new TaskCompletionSource<(PurityState,PurityResult?)>();c.DemoClock+=TimeSpan.FromMinutes(5);c.DemoReport=null;c.DemoCheck=()=>hold.Task;_=c.CheckPurityAsync();Scenes.Until(()=>c.DemoReport is not null);Jobs();
+ foreach(var i in new[]{0,1,2,3,4,5}){c.DemoReport!(Demo.Step(Demo.Purity(PurityGrade.A).Sites[i]));Jobs();}
+ hold.SetResult(Demo.PurityScene("two-exits"));Scenes.Until(()=>!c.Purity.Busy);c.Save();w.Refresh();Jobs();
+ Check(ReferenceEquals(box,Box())&&box is {IsFocused:true,Text:"东京办公室",CaretIndex:2}&&Math.Abs(view.Offset.Y-place)<=.5&&w.Bounds.Height==height,$"typing survives refreshes: {Box()?.Text} {box.CaretIndex} {view.Offset.Y:F0}/{place:F0}");
+ // The new result pushed the oldest line out; the edited one is still there.
+ Hit(Key.Enter,PhysicalKey.Enter);Check(Box() is null&&c.PurityComparisons.Any(x=>x.Id==second&&x.DisplayName=="东京办公室")&&Texts().Contains("东京办公室")&&Focus()=="compare-rename-"+second&&w.PurityOpen,"enter saves and the keyboard is back on the pencil, focus "+Focus());
+ Check(w.GetVisualDescendants().OfType<TextBlock>().Any(t=>AutomationProperties.GetAutomationId(t)=="purity-score"),"and the finished result appears");
+ // Esc gives up the name only; the next Esc leaves the page.
+ Pencil(second);w.KeyTextInput("算了");Hit(Key.Escape,PhysicalKey.Escape);Check(Box() is null&&w is {IsVisible:true,PurityOpen:true}&&Texts().Contains("东京办公室")&&Focus()=="compare-rename-"+second,"esc keeps the old name and the page");
+ // Home and End move in the text, not the page.
+ Pencil(second);place=w.GetVisualDescendants().OfType<ScrollViewer>().First().Offset.Y;Hit(Key.Home,PhysicalKey.Home);Hit(Key.Up,PhysicalKey.ArrowUp);Hit(Key.PageUp,PhysicalKey.PageUp);Check(w.GetVisualDescendants().OfType<ScrollViewer>().First().Offset.Y==place&&Box() is not null,"keys in the name do not scroll the page");Hit(Key.Escape,PhysicalKey.Escape);
+ // Clicking elsewhere saves, and the click still does its work.
+ var checksBefore=0;c.DemoCheck=()=>{checksBefore++;return Task.FromResult(Demo.PurityScene("two-exits"));};c.DemoClock+=TimeSpan.FromMinutes(5);w.Refresh();Jobs();w.MaxHeight=2000;Jobs();
+ Pencil(second);w.KeyTextInput("点别处");Jobs();var at=Middle(By<Button>("purity-check"));w.MouseDown(at,MouseButton.Left);Jobs();c.Save();Jobs();w.MouseUp(at,MouseButton.Left);Scenes.Until(()=>!c.Purity.Busy);Jobs();
+ Check(checksBefore==1&&Box() is null&&c.PurityComparisons.Any(x=>x.DisplayName=="点别处")&&Texts().Contains("点别处"),$"a click elsewhere saves the name and still counts, {checksBefore}");
+ // From one pencil to the next, Tab, hiding and leaving the page save as well.
+ var third=c.PurityComparisons.First(x=>x.Id!=second).Id;Pencil(second);w.KeyTextInput("第一");at=Middle(By<Button>("compare-rename-"+third));w.MouseDown(at,MouseButton.Left);Jobs();w.MouseUp(at,MouseButton.Left);Jobs();
+ Check(c.PurityComparisons.Any(x=>x.DisplayName=="第一")&&w.Renaming&&Box()!.IsFocused&&Box()!.Text==MeterWindow.ShownName(c.PurityComparisons.Single(x=>x.Id==third)),"straight on to another name");
+ w.KeyTextInput("第二");Hit(Key.Tab,PhysicalKey.Tab);Check(!w.Renaming&&Box() is null&&c.PurityComparisons.Single(x=>x.Id==third).DisplayName=="第二"&&Focus() is not null,"tab saves, focus "+Focus());
+ Pencil(third);w.KeyTextInput("收起");w.Hide();Jobs();w.Show();Jobs();Check(Box() is null&&Texts().Contains("收起"),"hiding the panel saves");
+ Pencil(third);w.KeyTextInput("离开");at=Middle(By<Button>("purity-back"));w.MouseDown(at,MouseButton.Left);w.MouseUp(at,MouseButton.Left);Jobs();Check(!w.PurityOpen&&c.PurityComparisons.Any(x=>x.DisplayName=="离开"),"leaving the page saves");w.OpenPurity();Jobs();
+ // Automatic names stay automatic, long ones are cut by characters, empty ones go back.
+ var auto=c.PurityComparisons.First(x=>!x.HasCustomName);Pencil(auto.Id);Hit(Key.Enter,PhysicalKey.Enter);Check(!c.PurityComparisons.Single(x=>x.Id==auto.Id).HasCustomName,"unchanged automatic name stays automatic");
+ Pencil(auto.Id);w.KeyTextInput(string.Concat(Enumerable.Repeat("👩‍💻",20)));Hit(Key.Enter,PhysicalKey.Enter);Check(new System.Globalization.StringInfo(c.PurityComparisons.Single(x=>x.Id==auto.Id).DisplayName).LengthInTextElements is >5 and <=16,"long names are cut between characters");
+ Pencil(auto.Id);Box()!.Text="";Hit(Key.Enter,PhysicalKey.Enter);Check(!c.PurityComparisons.Single(x=>x.Id==auto.Id).HasCustomName,"empty name goes back to the automatic one");
+ // Deleting one line and all of them.
+ var last=c.PurityComparisons[^1].Id;var next=c.PurityComparisons[^2].Id;By<Button>("compare-remove-"+last).Focus(NavigationMethod.Tab);Hit(Key.Enter,PhysicalKey.Enter);Check(c.PurityComparisons.All(x=>x.Id!=last)&&Focus()=="compare-remove-"+next,"delete moves on to the next line, focus "+Focus());
+ c.DemoClock+=TimeSpan.FromMinutes(5);w.Refresh();Jobs();By<Button>("compare-clear").Focus(NavigationMethod.Tab);Hit(Key.Enter,PhysicalKey.Enter);Check(c.PurityComparisons.Count==0&&Part().Length==0&&c.Purity.Result is not null&&Focus()=="purity-check","clear leaves the result, focus "+Focus());
+ Hit(Key.Escape,PhysicalKey.Escape);Check(!w.PurityOpen&&w.IsVisible,"esc leaves the page as before");c.Changed-=Changed;w.Close();app.PrepareVisualCheck();
+}
 // The weekly picture: always the same pixels, hidden names by default, nothing private in the file, and both ways out.
 void WeeklyPicture(){
  void Jobs(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}
@@ -1090,6 +1154,11 @@ static class Scenes {
   return Panel(app,true);
  }
  static WeeklyWindow Weekly(MeterApp app,string scene,bool names=false){Fresh(app);app.Controller.Usage=Demo.Weekly(scene);var w=new WeeklyWindow(app);if(names)w.GetLogicalDescendants().OfType<CheckBox>().Single().IsChecked=false;return After(app,w);}
+ public static bool Compared(Visual v)=>v.GetSelfAndVisualAncestors().OfType<Control>().Any(c=>AutomationProperties.GetAutomationId(c)=="compare");
+ static MeterWindow Compare(MeterApp app,int count,bool rename=false){
+  Fresh(app);Check(app,PurityState.Ready,Demo.PurityScene("partial").Result! with{Ip="203.0.113.11"});app.Controller.ClearPurityComparisons();Demo.Compare(app.Controller,count);var w=After(app,Panel(app,true));
+  if(rename)w.Opened+=(_,_)=>Dispatcher.UIThread.Post(()=>w.BeginRename(app.Controller.PurityComparisons[1]));return w;
+ }
  static MeterWindow Address(MeterWindow w){w.ToggleAddress();return w;}
  public static UpdateRelease Release(MeterApp app){Demo.Update(app.Controller.Updates,"available");return app.Controller.Updates.Release!;}
  public static SettingsWindow Update(MeterApp app,string scene){Demo.Update(app.Controller.Updates,"disabled");if(scene!="disabled")Demo.Update(app.Controller.Updates,scene);var w=new SettingsWindow(app);w.Closed+=(_,_)=>Fresh(app);return w;}
@@ -1131,6 +1200,9 @@ static class Scenes {
   ("purity-invalid-key",()=>{Check(app,PurityState.InvalidKey,Demo.Purity(PurityGrade.Unknown));return Panel(app,true);}),
   ("purity-offline",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.A));app.Controller.Purity.Network(false);return Panel(app,true);}),
   ("purity-reconnected",()=>{app.Controller.Purity.Network(true);return Panel(app,true);}),
+  ("purity-compare-one",()=>Compare(app,1)),
+  ("purity-compare-five",()=>Compare(app,5)),
+  ("purity-compare-renaming",()=>Compare(app,5,rename:true)),
   ("weekly",()=>Weekly(app,"weekly")),
   ("weekly-names",()=>Weekly(app,"weekly",names:true)),
   ("weekly-partial",()=>Weekly(app,"weekly-partial")),
@@ -1157,11 +1229,11 @@ static class Scenes {
 
 static class Layout {
  // Clipped or shortened text, overlapping text, text outside the window and weak contrast on the visible page.
- public static IEnumerable<string> Problems(Window window){
+ public static IEnumerable<string> Problems(Window window,bool scrolls=false){
   var seen=new List<(string Text,Rect Box)>();
   foreach(var t in window.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsEffectivelyVisible&&!string.IsNullOrWhiteSpace(t.Text))){
    if(t.TransformToVisual(window) is not {} map)continue;var box=new Rect(t.Bounds.Size).TransformToAABB(map);
-   if(t.FindAncestorOfType<ScrollViewer>() is {} view&&view.TransformToVisual(window) is {} vm&&!new Rect(view.Bounds.Size).TransformToAABB(vm).Inflate(.5).Contains(box)){if(window is MeterWindow)yield return "cut off \""+t.Text+"\"";continue;}
+   if(t.FindAncestorOfType<ScrollViewer>() is {} view&&view.TransformToVisual(window) is {} vm&&!new Rect(view.Bounds.Size).TransformToAABB(vm).Inflate(.5).Contains(box)){if(window is MeterWindow&&!scrolls)yield return "cut off \""+t.Text+"\"";continue;}
    var probe=new TextBlock{Text=t.Text,FontSize=t.FontSize,FontWeight=t.FontWeight,FontFamily=t.FontFamily,LetterSpacing=t.LetterSpacing,TextWrapping=t.TextWrapping};
    probe.Measure(new Size(t.TextWrapping==TextWrapping.NoWrap?double.PositiveInfinity:t.Bounds.Width+.5,double.PositiveInfinity));
    // Token names are shortened by design and keep their full text in the tooltip.
@@ -1285,6 +1357,9 @@ static class OwnerPreview {
    }
    Shoot("1-设置-顶部","settings-tools");Shoot("2-设置-滚动后","settings-tools",act:w=>w.GetVisualDescendants().OfType<ScrollViewer>().First().Offset=new Vector(0,520));
    Shoot("3-周报-隐藏项目名","weekly");Shoot("4-周报-显示项目名","weekly-names");Shoot("5-周报-没有数据","weekly-none");Shoot("6-周报-记录不完整","weekly-partial");Shoot("7-周报-最大字号","weekly-partial","extraLarge");Shoot("8-用量分析-分享周报按钮","analysis");
+   void Below(Window w)=>w.GetVisualDescendants().OfType<ScrollViewer>().First().ScrollToEnd();
+   Shoot("11-网络页对比-1条","purity-compare-one");Shoot("12-网络页对比-5条","purity-compare-five");Shoot("13-网络页对比-改名中","purity-compare-renaming");
+   Shoot("14-网络页对比-最大字号","purity-compare-five","extraLarge",Below);Shoot("15-网络页对比-矮屏","purity-compare-five",act:w=>{w.MaxHeight=420;Dispatcher.UIThread.RunJobs();Below(w);});
    foreach(var (file,names) in new[]{("9-导出图-隐藏项目名",false),("10-导出图-显示项目名",true)})
     File.WriteAllBytes(Path.Combine(folder,file+(theme=="dark"?"-深色":"-浅色")+".png"),WeeklyCard.Png(WeeklyCard.Draw(WeeklyReportBuilder.Build(Demo.Weekly(),names).Report!,theme=="dark")));
   }

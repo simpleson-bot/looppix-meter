@@ -17,7 +17,7 @@ Looppix Meter 是一款中文桌面小工具，常驻 Windows 右下角托盘或
 - **看剩余额度**：绿、黄、红三色提醒，列出 5 小时、每周等额度和重置时间。
 - **看 Token 用在哪里**：按项目或任务统计本机 Codex 的 Token 分布。
 - **分享周报**（Windows 开发中）：把近 7 天的 Codex 用量做成一张图，复制或保存后自己发。项目名默认隐藏。
-- **查网络纯净度**：比较六个站点的出口，从 96 分起扣，分为 A+、A、B、C、D、F 六档，出口地区显示国家和城市，城市只供参考。分数越高越干净，结果仅供参考。
+- **查网络纯净度**：比较六个站点的出口，从 96 分起扣，分为 A+、A、B、C、D、F 六档，出口地区显示国家和城市，城市只供参考。分数越高越干净，结果仅供参考。Windows 开发中的 0.9.9 还能把最近 5 条线路放在一起对比。
 - **新版本提醒**：自动检查新版本，有新版本时在“设置”旁显示小圆点。Windows 点了才下载安装，Mac 点了用浏览器打开下载页。
 - **按自己的习惯显示**：深浅色、四档字号、配色和背景透明度都能调。
 
@@ -31,6 +31,7 @@ Looppix Meter 是一款中文桌面小工具，常驻 Windows 右下角托盘或
 | 预计用完时间、额度提醒 | 开发中，随 0.9.9 提供，提醒默认关闭 | 还没有 |
 | 分享周报 | 开发中，随 0.9.9 提供 | 还没有 |
 | 网络纯净度 | ✓ | ✓ 未实测真实网络 |
+| 线路对比 | 开发中，随 0.9.9 提供 | 还没有 |
 | 软件内更新 | ✓ | 只提醒，不下载安装，已在 Mac 上用模拟数据验证 |
 | 可下载的安装包 | ✓ 测试版 | 测试版，从 0.9.8 起提供 |
 
@@ -52,7 +53,7 @@ Windows 版推荐 Windows 11。Windows 10 和 ARM64 还没有实机测试。Mac 
 - Token 统计只在本机处理。
 - 开发中的 Windows 周报图片在本机生成，软件不会上传，发给谁由你决定。Mac 版还没有这项功能。
 - 启动后和每天各检查一次新版本，会访问 GitHub，可以关闭。GitHub 能看到你的 IP 地址，请求不带账号或设备标识。
-- 网络纯净度只在你点“检测”时联网，结果不保存。软件同时访问 `api.anthropic.com`、`claude.ai`、`platform.claude.com`、`anthropic.auth0.com`、`challenges.cloudflare.com`、`chatgpt.com`，把最常出现的公网 IPv4 或 IPv6 发给 `proxycheck.io`。六站都没有有效出口时跳过查询。两端都已停用 ipify.org。
+- 网络纯净度只在你点“检测”时联网，结果不保存，Windows 的线路对比也只留到退出软件。软件同时访问 `api.anthropic.com`、`claude.ai`、`platform.claude.com`、`anthropic.auth0.com`、`challenges.cloudflare.com`、`chatgpt.com`，把最常出现的公网 IPv4 或 IPv6 发给 `proxycheck.io`。六站都没有有效出口时跳过查询。两端都已停用 ipify.org。
 
 完整说明：[Windows](Windows/Docs/隐私说明.md) · [Mac](Docs/隐私说明.md)
 

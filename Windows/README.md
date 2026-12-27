@@ -55,7 +55,8 @@
 - 结果页依次是等级和分数、扣分原因、线路信息，以及 6 个网站各自的延迟和地区，全部直接显示。网站卡右上角写明几个出口一致、几个无响应。能打分但有网站没响应时，扣分原因前会写明“有 N 个网站没响应，结果可能不完整”，分数不变。内容超出屏幕时可以滚动，也可以用方向键、Page Up／Page Down、Home、End。
 - 系统已断网时不评分。在线但六站都没有有效出口时显示“出口无响应，请检查网络或节点”，固定 20 分、F，不查询 proxycheck，也不显示线路信息卡。
 - proxycheck 查询失败，或机房、VPN、代理、Tor、滥用记录中任一标记缺失时，保留本轮六站结果和原因，显示“无法判断”，不显示分数和等级条。需要密钥、密钥无效或次数用完时，页面上有“去设置填写密钥”按钮。
-- 检测结果不保存。出口地址默认遮挡，点旁边的眼睛图标可临时查看。网络变化、睡眠唤醒或检测失败时，保留的旧数据标为“上次结果”并改用灰字，不再显示大号等级和等级条，也不会自动重查。
+- 结果下方是“本次检测对比”（0.9.9 开发中，Mac 版还没有）。换节点后再检测一次，就会多一条，写明地区、几个网站连得通、大概延迟、分数和等级，分数最好的标“最干净”。点铅笔可以改名（最多 16 个字），回车或点别处保存，Esc 取消。可以单独删掉一条，也可以清空。只留最近 5 条，同一个出口再测一次会更新原来那条。延迟只测了一次，会有波动。对比里不显示出口地址。
+- 检测结果和对比都不保存，退出软件就清除。出口地址默认遮挡，点旁边的眼睛图标可临时查看。网络变化、睡眠唤醒或检测失败时，保留的旧数据标为“上次结果”并改用灰字，不再显示大号等级和等级条，也不会自动重查。
 
 注意：只通过系统代理切换节点的 VPN 不会触发 Windows 的网络地址变化事件，切换代理后请手动点击重新检测。
 
@@ -96,7 +97,7 @@ Windows 与 WSL 的登录／历史目录可能不同，本版默认当前 Window
 - 离屏检查可拆开并行：先编译，再分别加 `--theme light` 或 `--theme dark`，还可以加 `--size small`、`standard`、`large`、`extraLarge` 只跑一档字号。加 `--purity-shots <目录>` 只导出纯净度各状态和设置页的图，再加 `--only purity-city,settings-tools` 可只导出名称以这些开头的场景。加 `--owner .build/owner-preview` 只导出 2 倍清晰度的评审图。
 - 更新界面的模拟状态：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --update available`，不联网、不保存设置。可选状态见 `MeterApp.cs` 里的 `UpdateScenes`。离屏检查加 `--update-shots <目录>` 只导出这些状态的图。
 - Claude 页的模拟状态：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --claude paused`，加 `--estimate 40` 会显示“约 40 分钟后用完”（可填 1 到 300）。全部使用虚构数据，不运行任何命令行程序，不发系统通知。可选状态见 `MeterApp.cs` 里的 `ClaudeScenes`。离屏检查加 `--claude-shots <目录>` 只导出 Claude 页、用完时间和两组设置的图。
-- 直接打开某个窗口：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --open settings`。换成 `weekly`、`weekly-partial`、`weekly-none` 打开周报窗口，分别是完整、不完整和没有数据的虚构记录。
-- 离屏检查加 `--page-shots <目录>` 只导出设置、周报和用量分析按钮的图。加 `--test-clipboard` 用真实的 Windows 剪贴板代码写入并读回图片，全程在单独的窗口站里进行，不碰当前用户的剪贴板。
+- 直接打开某个窗口：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --open settings`。换成 `weekly`、`weekly-partial`、`weekly-none` 打开周报窗口，分别是完整、不完整和没有数据的虚构记录。换成 `compare` 打开网络页，带 5 条虚构线路。
+- 离屏检查加 `--page-shots <目录>` 只导出设置、周报、用量分析按钮和线路对比的图。加 `--test-clipboard` 用真实的 Windows 剪贴板代码写入并读回图片，全程在单独的窗口站里进行，不碰当前用户的剪贴板。
 - 纯净度的模拟结果：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --purity two-exits`，点“检测”后会逐个模拟网站返回，再显示结果，不联网。可选状态见 `MeterApp.cs` 里的 `PurityScenes`。
 - 包检查：`python3 Windows/Scripts/verify-packages.py`（需要 7-Zip）。

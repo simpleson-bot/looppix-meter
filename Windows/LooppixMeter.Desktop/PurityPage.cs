@@ -23,7 +23,7 @@ sealed partial class MeterWindow {
     internal bool AddressVisible=>showAddress;
     internal bool CountdownActive=>countdown?.IsEnabled==true;
     internal void OpenPurity(){purityPage=true;showAddress=false;page=null;Refresh();if(IsVisible){PositionAtTray();FocusById("purity-check");}}
-    internal void ClosePurity(){purityPage=false;showAddress=false;purityCheckButton=null;countdown?.Stop();countdown=null;Refresh();if(IsVisible){PositionAtTray();FocusById("purity-open");}}
+    internal void ClosePurity(){LeaveRenaming();purityPage=false;showAddress=false;purityCheckButton=null;countdown?.Stop();countdown=null;Refresh();if(IsVisible){PositionAtTray();FocusById("purity-open");}}
     // Back from settings: the keyboard returns to the button that led there.
     internal void FocusSettingsEntry()=>FocusById(!purityPage?"settings-open":this.GetVisualDescendants().OfType<Button>().Any(b=>KeyOf(b)=="purity-settings")?"purity-settings":"purity-check");
     internal void ToggleAddress(){showAddress=!showAddress;addressOwner=M.Purity.Result;Refresh();}
@@ -92,8 +92,9 @@ sealed partial class MeterWindow {
         UpdateCheckButton(check);
 
         // While a check runs only its own progress is shown; an older result comes back if the check is stopped.
-        if(state==PurityState.Checking){if(purity.Progress is {} steps&&headline is not null)body.Children.Add(Progress(headline,steps));return body;}
-        if(result is null)return body;
+        if(state==PurityState.Checking){if(purity.Progress is {} steps&&headline is not null)body.Children.Add(Progress(headline,steps));Compare();return body;}
+        void Compare(){if(Comparison() is {} compared)body.Children.Add(compared);}
+        if(result is null){Compare();return body;}
         if(previous){var heading=Ui.Row(Ui.Text(app,"上次结果",12,true),Ui.Text(app,When(result.CheckedAt),10.5,color:secondary));heading.Margin=new Thickness(0,6,0,0);body.Children.Add(heading);}
         // Without any exit there is nothing to say about the line.
         if(previous||result.ExitCount>0)body.Children.Add(Ui.Card(app,Facts(result,previous)));
@@ -101,6 +102,7 @@ sealed partial class MeterWindow {
         var fine=result.Provider is {} provider?"运营商 "+provider:"";
         if(!previous)fine=(fine==""?"":fine+" · ")+"检测于 "+When(result.CheckedAt);
         if(fine!="")body.Children.Add(Ui.Wrapped(app,fine,10,secondary));
+        Compare();
         body.Children.Add(Ui.Wrapped(app,"结果仅供参考，不代表 AI 平台的判断。城市只供参考，不影响打分。检测会访问上面 6 个 AI 相关网站，并把出口地址发给 proxycheck.io 查询。",10,secondary));
         return body;
     }

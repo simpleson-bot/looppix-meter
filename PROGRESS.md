@@ -12,14 +12,16 @@
 | 预计用完时间、额度提醒 | 0.9.9 开发中：已完成，提醒默认关闭，未发布 | 还没有 |
 | 分享周报 | 0.9.9 开发中：统计、预览窗、复制和保存已完成，未发布 | 还没有，共用样例 `weekly-report-cases.json` 已备好 |
 | 网络纯净度 | 六站检测、新评分、新版界面、逐站进度和出口城市已完成，未实测真实网络 | 六站检测、评分、逐站进度和城市显示已用模拟数据检查，未实测真实网络 |
+| 线路对比 | 0.9.9 开发中：网络页下方对比、改名、删除已完成，未发布 | 还没有 |
 | 应用内更新 | 已配置主备公钥，0.9.7 更新清单已签名发布 | 只提醒，不下载安装。已在 Mac 上编译并用模拟数据实测，更新清单未发布 |
 
-- **Windows**：.NET 10 + Avalonia 12。核心检查 1008 项通过（含 Mac 签名工具和清单隔离检查），离屏检查深浅色分跑各 9069 项通过（各 371 个窗口）。以上使用模拟数据。此前 0.9.7 的安装、升级、启动和额度读取在一台 Windows 11（x64）电脑上实测过。
+- **Windows**：.NET 10 + Avalonia 12。核心检查 1145 项通过（含 Mac 签名工具和清单隔离检查），离屏检查深浅色分跑各 9848 项通过（各 399 个窗口）。以上使用模拟数据。此前 0.9.7 的安装、升级、启动和额度读取在一台 Windows 11（x64）电脑上实测过。
 - **Mac**：SwiftUI + AppKit，Apple 芯片、macOS 14 起。0.9.8（构建号 19）在 Apple 芯片 Mac 上通过核心检查（48 个场景、1375 条断言）、591 项应用模型检查、发布版构建、包内城市译名和布局检查。生成 228 张预览图，含 30 张更新提醒图。
   - 0.9.7（构建号 18）在 Apple 芯片 Mac 上通过核心检查（41 个场景、1073 条断言）、557 项应用模型检查、发布版构建和包内城市译名检查。模拟数据生成 198 张预览图，深浅色四档字号的布局检查通过。实机预览中设置窗口与面板右上角对齐，点返回箭头或按 Esc 均可回到面板。关闭窗口动画并在关闭设置前显示面板后，复测未再采样到两个窗口同时消失的空档。
 
 ## 还没验证
 
+- Windows 0.9.9 的线路对比没有用真实节点测过，改名时没有用真实的中文输入法试过。
 - Windows 0.9.9 的周报没有往微信、QQ、浏览器等软件里实际粘贴过，也没有点过系统的保存窗口。
 - Windows 0.9.9 的 Claude 页、用完时间和两组新设置只用虚构数据做过离屏渲染检查。没有在真实窗口里用真实 Claude 额度走完整流程，没有实际点过选择程序和文件夹的系统对话框，没有用读屏软件听过。未登录的真实输出还没有样本。
 - Windows 已安装的 0.9.6 从线上清单真实查到了 0.9.7。在线下载、安装并重新打开的完整过程还没有逐项实测记录。没有实机点过托盘的“有新版本”菜单，没有用读屏软件听过圆点和更新组，没有在真实慢速网络下载过。未测试磁盘写满、断电、系统提交文件事务瞬间中止、杀毒软件干预或升级中的系统重启。
@@ -40,6 +42,8 @@
 - 用 `--preview --claude <状态>` 和 `--estimate <分钟>` 预览，状态名见 `MeterApp.cs` 的 `ClaudeScenes`。`--claude-shots <目录>` 导出深浅色检查图。都不启动命令行程序，不发通知。
 - 周报图片由 `Windows/LooppixMeter.Desktop/WeeklyCard.cs` 画成 1080 × 1350 的位图，预览窗显示的和导出的是同一张。工具名取自周报数据，以后加 Claude 不用改画法。导出时只保留 PNG 必需的数据块。
 - 剪贴板由 `ImageClipboard.cs` 直接写入 PNG 和 CF_DIB。没用 Avalonia 自带的写法，因为它的 [CF_DIB 是自上而下存放的](https://github.com/AvaloniaUI/Avalonia/blob/12.1.4/src/Windows/Avalonia.Win32/OleDataObjectHelper.cs)，有些软件读不了。`--test-clipboard` 在单独的窗口站里写入并读回，不碰用户的剪贴板。
+- 线路对比在 `PurityCompare.cs`。改名时面板暂不重建，免得丢掉正在输入的字和没选完的拼音；检测进度照常在原处更新，改完再补上刷新。
+- 设置窗口没有系统标题栏，和面板共用 `Ui.Frame` 的边框圆角，任务栏按钮保留。
 - 三个工具共用内存采样和提醒。重置时间前后抖动 2 分钟内沿用原周期，较低点回升至少 10 个百分点视为明显恢复。默认不提醒。5 小时窗口在近半小时有至少 3 次读数、跨度至少 15 分钟、净消耗至少 3 个百分点时才预估。
 - 使用 [Shell_NotifyIconW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shell_notifyiconw) 的 NIM_MODIFY 和 [NIIF_NOSOUND](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ns-shellapi-notifyicondataw)，复用现有托盘图标。相比需要处理 [AUMID 和开始菜单快捷方式的传统桌面 Toast](https://learn.microsoft.com/en-us/windows/win32/shell/enable-desktop-toast-with-appusermodelid)，安装版和便携版都无需新增身份注册、快捷方式、依赖或更换目标框架。通过 [SetWindowSubclass](https://learn.microsoft.com/en-us/windows/win32/api/commctrl/nf-commctrl-setwindowsubclass) 接收点击。依赖 [Avalonia 12.1.4 的内部托盘实现](https://github.com/AvaloniaUI/Avalonia/blob/12.1.4/src/Windows/Avalonia.Win32/TrayIconImpl.cs)，升级时须重新验证。获取失败时跳过通知。
 - 独立预览测试进程发出 3 条标有“测试”的通知，系统均返回成功并收到 NIN_BALLOONSHOW。没有确认屏幕显示、听感或真实点击，未改系统设置。通过 `LooppixMeter.VisualChecks --simulate-balloon-click` 注入点击消息后确实打开预览面板，此检查不发送通知。安装版与便携版的实机验收待做。

@@ -109,6 +109,8 @@ static class Icons {
     public const string Check="M2.5,8.5 L6.3,12.3 L13.5,4.2";
     public const string Down="M2,5 L8,11 L14,5";
     public const string Up="M2,11 L8,5 L14,11";
+    public const string Pencil="M3,13 L3.8,9.8 L11,2.6 L13.4,5 L6.2,12.2 Z M9.4,4.2 L11.8,6.6";
+    public const string Cross="M3,3 L13,13 M13,3 L3,13";
     public const string Eye="M1,8 C3,4.6 5.3,3 8,3 C10.7,3 13,4.6 15,8 C13,11.4 10.7,13 8,13 C5.3,13 3,11.4 1,8 Z M8,5.8 A2.2,2.2 0 1 1 7.99,5.8 Z";
     public const string EyeOff=Eye+" M2.5,14 L13.5,2";
 }
