@@ -1,0 +1,143 @@
+{
+  "numberFormats": [
+    { "value": 0, "text": "0", "number": "0", "unit": "" },
+    { "value": 999, "text": "999", "number": "999", "unit": "" },
+    { "value": 9800, "text": "9,800", "number": "9,800", "unit": "" },
+    { "value": 9999, "text": "9,999", "number": "9,999", "unit": "" },
+    { "value": 10000, "text": "1 万", "number": "1", "unit": "万" },
+    { "value": 10499, "text": "1 万", "number": "1", "unit": "万" },
+    { "value": 10500, "text": "1.1 万", "number": "1.1", "unit": "万" },
+    { "value": 99499, "text": "9.9 万", "number": "9.9", "unit": "万" },
+    { "value": 99500, "text": "10 万", "number": "10", "unit": "万" },
+    { "value": 999499, "text": "99.9 万", "number": "99.9", "unit": "万" },
+    { "value": 999500, "text": "100 万", "number": "100", "unit": "万" },
+    { "value": 5600000, "text": "560 万", "number": "560", "unit": "万" },
+    { "value": 18600000, "text": "1860 万", "number": "1860", "unit": "万" },
+    { "value": 99994999, "text": "9999 万", "number": "9999", "unit": "万" },
+    { "value": 99995000, "text": "1 亿", "number": "1", "unit": "亿" },
+    { "value": 100000000, "text": "1 亿", "number": "1", "unit": "亿" },
+    { "value": 120000000, "text": "1.2 亿", "number": "1.2", "unit": "亿" },
+    { "value": 125000000, "text": "1.3 亿", "number": "1.3", "unit": "亿" },
+    { "value": 9994999999, "text": "99.9 亿", "number": "99.9", "unit": "亿" },
+    { "value": 9995000000, "text": "100 亿", "number": "100", "unit": "亿" }
+  ],
+  "cases": [
+    {
+      "name": "empty-no-tasks",
+      "now": "2026-12-27T18:00:00+08:00",
+      "utcOffsetMinutes": 480,
+      "showProjectNames": false,
+      "tasks": [],
+      "expected": { "status": "noData" }
+    },
+    {
+      "name": "zero-token-partial-only-is-no-data",
+      "now": "2026-12-27T18:00:00+08:00",
+      "utcOffsetMinutes": 480,
+      "showProjectNames": false,
+      "tasks": [
+        { "id": "p1", "project": "C:/Work/Alpha", "completed": "2026-12-26T10:00:00+08:00", "input": 0, "cached": 0, "output": 0, "partial": true }
+      ],
+      "expected": { "status": "noData" }
+    },
+    {
+      "name": "future-and-old-tasks-excluded",
+      "now": "2026-12-27T12:00:00+08:00",
+      "utcOffsetMinutes": 480,
+      "showProjectNames": false,
+      "tasks": [
+        { "id": "old", "project": "C:/Work/Alpha", "completed": "2026-12-20T23:59:59+08:00", "input": 50000, "cached": 10000, "output": 5000 },
+        { "id": "future", "project": "C:/Work/Alpha", "completed": "2026-12-27T12:00:01+08:00", "input": 90000, "cached": 0, "output": 10000 }
+      ],
+      "expected": { "status": "noData" }
+    },
+    {
+      "name": "full-week-anonymized-and-week-over-week",
+      "now": "2026-12-27T20:00:00+08:00",
+      "utcOffsetMinutes": 480,
+      "showProjectNames": false,
+      "tasks": [
+        { "id": "anchor", "project": "C:/Work/SecretClient", "completed": "2026-12-13T18:00:00+08:00", "input": 100000, "cached": 50000, "output": 10000 },
+        { "id": "prev1", "project": "C:/Work/SecretClient", "completed": "2026-12-16T10:00:00+08:00", "input": 900000, "cached": 500000, "output": 100000 },
+        { "id": "cur1", "project": "C:/Work/SecretClient", "completed": "2026-12-21T00:00:00+08:00", "input": 360000, "cached": 200000, "output": 40000 },
+        { "id": "cur2", "project": "C:/Work/BrandSite", "completed": "2026-12-24T15:00:00+08:00", "input": 450000, "cached": 300000, "output": 50000 },
+        { "id": "cur3", "project": "D:/Side/Tool", "completed": "2026-12-25T11:00:00+08:00", "input": 180000, "cached": 100000, "output": 20000 },
+        { "id": "cur4", "project": "D:/Side/Notes", "completed": "2026-12-26T09:00:00+08:00", "input": 45000, "cached": 20000, "output": 5000 },
+        { "id": "cur5", "project": "D:/Side/Extra", "completed": "2026-12-27T19:00:00+08:00", "input": 45000, "cached": 20000, "output": 5000 }
+      ],
+      "expected": {
+        "status": "ready",
+        "startDate": "2026-12-21",
+        "endDate": "2026-12-27",
+        "dateRangeText": "12月21日 – 27日",
+        "totalTokens": 1200000,
+        "taskCount": 5,
+        "activeDays": 5,
+        "dailyTokens": [400000, 0, 0, 500000, 200000, 50000, 50000],
+        "peakDate": "2026-12-24",
+        "cachedShareRounded": 53,
+        "projectLabels": ["项目 A", "项目 B", "项目 C", "其他"],
+        "otherCount": 2,
+        "comparisonSummary": "多 20%",
+        "isIncomplete": false,
+        "isSparse": false
+      }
+    },
+    {
+      "name": "same-leaf-different-paths-stay-separate",
+      "now": "2026-12-27T20:00:00+08:00",
+      "utcOffsetMinutes": 480,
+      "showProjectNames": true,
+      "tasks": [
+        { "id": "t1", "project": "C:/Work/App", "completed": "2026-12-25T10:00:00+08:00", "input": 270000, "cached": 150000, "output": 30000 },
+        { "id": "t2", "project": "D:/Personal/App", "completed": "2026-12-26T10:00:00+08:00", "input": 180000, "cached": 100000, "output": 20000 },
+        { "id": "t3", "project": "E:/Archive/Portal", "completed": "2026-12-27T10:00:00+08:00", "input": 90000, "cached": 50000, "output": 10000 }
+      ],
+      "expected": {
+        "status": "ready",
+        "startDate": "2026-12-21",
+        "endDate": "2026-12-27",
+        "dateRangeText": "12月21日 – 27日",
+        "totalTokens": 600000,
+        "taskCount": 3,
+        "activeDays": 3,
+        "dailyTokens": [0, 0, 0, 0, 300000, 200000, 100000],
+        "peakDate": "2026-12-25",
+        "cachedShareRounded": 50,
+        "projectLabels": ["App", "App", "Portal"],
+        "otherCount": 0,
+        "comparisonSummary": null,
+        "isIncomplete": false,
+        "isSparse": false
+      }
+    },
+    {
+      "name": "incomplete-history-hides-comparison-and-sparse-flagged",
+      "now": "2026-12-27T20:00:00+08:00",
+      "utcOffsetMinutes": 480,
+      "showProjectNames": false,
+      "tasks": [
+        { "id": "late-first", "project": "C:/Work/Alpha", "completed": "2026-12-14T00:00:01+08:00", "input": 450000, "cached": 200000, "output": 50000 },
+        { "id": "only1", "project": "C:/Work/Alpha", "completed": "2026-12-27T09:00:00+08:00", "input": 90000, "cached": 40000, "output": 10000, "partial": true },
+        { "id": "only2", "project": "C:/Work/Alpha", "completed": "2026-12-27T14:00:00+08:00", "input": 90000, "cached": 40000, "output": 10000 }
+      ],
+      "expected": {
+        "status": "ready",
+        "startDate": "2026-12-21",
+        "endDate": "2026-12-27",
+        "dateRangeText": "12月21日 – 27日",
+        "totalTokens": 200000,
+        "taskCount": 2,
+        "activeDays": 1,
+        "dailyTokens": [0, 0, 0, 0, 0, 0, 200000],
+        "peakDate": "2026-12-27",
+        "cachedShareRounded": 40,
+        "projectLabels": ["项目 A"],
+        "otherCount": 0,
+        "comparisonSummary": null,
+        "isIncomplete": true,
+        "isSparse": true
+      }
+    }
+  ]
+}

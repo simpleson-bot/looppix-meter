@@ -27,6 +27,7 @@ int count=0;var failed=new List<string>();
 void Check(bool value,string name){lock(failed){count++;if(!value)failed.Add(name);}}
 JsonElement J(string s)=>JsonDocument.Parse(s).RootElement.Clone();
 QuotaMonitorChecks.Run(Check);
+WeeklyReportChecks.Run(Check);
 var now=DateTimeOffset.Now;
 foreach(var (remaining,state) in new[]{(0d,MeterState.Red),(34.9,MeterState.Red),(35d,MeterState.Yellow),(65d,MeterState.Yellow),(65.1,MeterState.Green),(100d,MeterState.Green)})Check(States.FromRemaining(remaining)==state,$"boundary {remaining}");
 using(var fixtures=JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"quota-cases.json"))))foreach(var f in fixtures.RootElement.EnumerateArray())Check(QuotaParser.Parse(f.Get("response")).State.ToString().ToLowerInvariant()==f.Get("state").Str(),"shared Mac fixture "+f.Get("name").Str());
