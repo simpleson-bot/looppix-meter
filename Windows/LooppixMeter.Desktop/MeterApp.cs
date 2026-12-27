@@ -51,20 +51,66 @@ public sealed class MeterApp:Application {
     internal double? TrayNumber=>Controller.Prefs.ShowPercentage?Controller.TrayTool?.Snapshot?.Tightest?.Remaining:null;
     internal MeterWindow? Panel=>panel;
     // Alt+F4 really closes the panel; a closed window can never be shown again, so the next opening needs a new one.
-    public void ShowPanel(){if(panel?.IsVisible==true){panel.Hide();return;}OpenPanel();_ =Controller.RefreshAll(opened:true);}
+    public void ShowPanel(){FinishSwitch();if(panel?.IsVisible==true){panel.Hide();return;}OpenPanel();_ =Controller.RefreshAll(opened:true);}
     MeterWindow OpenPanel(){if(panel is null){panel=new MeterWindow(this);panel.Closed+=(_,_)=>panel=null;}panel.Refresh();panel.Show();panel.PositionAtTray();panel.Activate();return panel;}
     public void ShowAnalysis(string? project=null,string? task=null){panel?.Hide();if(analysis is null){analysis=new AnalysisWindow(this);analysis.Closed+=(_,_)=>analysis=null;}analysis.Select(project,task);analysis.Show();analysis.Activate();}
     internal SettingsWindow? Settings=>settings;
-    // The latest way in decides what Esc does, also when the window is already open.
-    public void ShowSettings(bool focusKey=false,bool fromPanel=false){panel?.Hide();if(settings is null){settings=new SettingsWindow(this);settings.Closed+=(_,_)=>settings=null;}settings.FromPanel=fromPanel;settings.Show();settings.Activate();if(focusKey)settings.FocusKey();}
+    // The latest way in decides what Esc does, also when the window is already open. From the panel, settings take its
+    // place on the screen; afterwards only the user moves them. From the tray they open in the middle.
+    public void ShowSettings(bool focusKey=false,bool fromPanel=false){
+        FinishSwitch();
+        if(settings is null){
+            var created=settings=new SettingsWindow(this);
+            created.Closed+=(_,_)=>{if(settings==created)settings=null;if(switching==created)FinishSwitch();};
+        }
+        var window=settings;var covered=panel?.IsVisible==true;var place=fromPanel?panel:null;
+        window.FromPanel=fromPanel;
+        if(covered){switching=window;panel!.StayOpen=true;}
+        if(place is not null&&!window.IsVisible){
+            window.WindowStartupLocation=WindowStartupLocation.Manual;window.Position=place.Position;
+            if(covered)Placement.Cloak(window,true);
+        }
+        window.Show();if(window.WindowState==WindowState.Minimized)window.WindowState=WindowState.Normal;
+        if(place is not null)Placement.Beside(window,Placement.Visible(place),SettingsWindow.FullSize);
+        window.Activate();if(focusKey)window.FocusKey();
+        if(!covered)return;
+        // Drawn first, then shown below the panel, and only then the panel goes: the desktop never shows through.
+        var turn=++switchTurn;
+        AfterFrames(window,2,()=>{
+            if(turn!=switchTurn)return;
+            Placement.Cloak(window,false);AfterFrames(window,2,()=>{if(turn==switchTurn)FinishSwitch();});
+        });
+    }
+    // The timer is for a screen that draws nothing, for example while it is locked.
+    static void AfterFrames(Window window,int frames,Action action){
+        var done=false;void Once(){if(done)return;done=true;action();}
+        void Next(int left){if(left==0)Once();else window.RequestAnimationFrame(_=>Next(left-1));}
+        Next(frames);DispatcherTimer.RunOnce(Once,TimeSpan.FromMilliseconds(250));
+    }
+    SettingsWindow? switching,leaving;int switchTurn;
+    internal bool ChangingWindows=>switching is not null||leaving?.IsVisible==true;
+    void FinishSwitch(bool hidePanel=true){
+        if(switching is not {} window)return;
+        switching=null;switchTurn++;Placement.Cloak(window,false);
+        if(panel is null)return;
+        if(hidePanel)panel.Hide();panel.StayOpen=false;
+    }
     public void ShowUpdate(bool fromPanel=false){ShowSettings(fromPanel:fromPanel);settings?.FocusUpdate();}
-    // The panel keeps its page and results while hidden. It comes up before settings closes, so that Windows does not hand
-    // the focus to another program in between. Returning to it reads nothing; from the tray it counts as opening the panel.
+    // The panel keeps its page and results while hidden. It is up and drawn before settings closes, so that neither the
+    // desktop shows through nor Windows hands the focus to another program in between. Returning to it reads nothing; from the
+    // tray it counts as opening the panel.
     internal void LeaveSettings(){
         // A colour window belongs to settings and is finished first; Windows blocks the arrow behind it anyway.
         if(exiting||settings is not {OwnedWindows.Count:0} window)return;
+        FinishSwitch(hidePanel:false);
         var opened=OpenPanel();if(window.FromPanel)opened.FocusSettingsEntry();else _ =Controller.RefreshAll(opened:true);
-        window.Close();
+        // From here on this window no longer counts; settings opened again meanwhile are a new one.
+        settings=null;leaving=window;
+        AfterFrames(opened,2,()=>{
+            if(window.IsVisible)window.Close();
+            // Closing a window must not cost the panel its keyboard focus.
+            if(window.FromPanel&&opened.IsVisible&&opened.FocusManager?.GetFocusedElement() is null)opened.FocusSettingsEntry();
+        });
     }
     public async void ShowAbout(){var w=Ui.Dialog(this,"关于 Looppix Meter",new TextBlock{Text=AboutText,TextWrapping=TextWrapping.Wrap,Foreground=Ui.Brush(Ui.Ink(Dark))});w.Show();await Task.CompletedTask;}
     internal static readonly string AboutText=MeterVersion.Name+" Windows 测试版 · LOOPPIX STUDIO\n\n读取 Codex 和 Antigravity 两个工具的剩余额度，平时每五分钟更新一次。Antigravity 可在设置里关闭。\nToken 分布只统计本机 Codex 的输入＋输出（含缓存），不等于会员额度扣减。\n网络纯净度只在你点“检测”时联网，先访问 6 个 AI 相关网站，再把出口地址发给 proxycheck.io 查询，结果不保存。\n不上传对话，不读取登录凭据，不使用重置机会。\n\n非 OpenAI、Google 官方产品。\n当前版本未进行 Windows 代码签名。";

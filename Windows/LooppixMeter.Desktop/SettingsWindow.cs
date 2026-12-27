@@ -11,7 +11,8 @@ using Microsoft.Win32;
 namespace LooppixMeter.Desktop;
 sealed partial class SettingsWindow:Window {
     readonly MeterApp app;Preferences P=>app.Controller.Prefs;Border root=null!;
-    public SettingsWindow(MeterApp app){this.app=app;Title="Looppix Meter · 设置";Width=420;Height=620;CanResize=false;WindowStartupLocation=WindowStartupLocation.CenterScreen;Ui.Fit(this);KeyDown+=(_,e)=>{if(e.Key!=Key.Escape)return;e.Handled=true;if(FromPanel)app.LeaveSettings();else Close();};WatchUpdates();Build();}
+    public SettingsWindow(MeterApp app){this.app=app;Title="Looppix Meter · 设置";Width=FullSize.Width;Height=FullSize.Height;CanResize=false;WindowStartupLocation=WindowStartupLocation.CenterScreen;Ui.Fit(this);KeyDown+=(_,e)=>{if(e.Key!=Key.Escape)return;e.Handled=true;if(FromPanel)app.LeaveSettings();else Close();};WatchUpdates();Build();}
+    internal static readonly Size FullSize=new(420,620);
     // Opened from the panel, Esc and the arrow both lead back to it. Opened from the tray, Esc only closes.
     internal bool FromPanel{get;set{field=value;NameBack();}}
     Button? back;

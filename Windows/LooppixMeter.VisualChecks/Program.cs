@@ -462,6 +462,7 @@ void Interactions(){
  app.PrepareVisualCheck(signedOut);app.Controller.Prefs.SelectedTool="antigravity";w=new MeterWindow(app);w.Refresh();w.Show();Jobs();Check(Texts(w).Contains("请先登录 Antigravity"),"signed-out antigravity page");w.Close();
  SettingsPage();
  SettingsBack();
+ SettingsPlace();
  Updates();
  RunningCheck();
  app.PrepareVisualCheck();
@@ -591,7 +592,7 @@ void Updates(){
 
 // The way back from settings: by arrow, Esc and X, for each way in. Counts every quota read and purity check.
 void SettingsBack(){
- void Jobs(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}
+ void Jobs()=>Scenes.Settle(app);
  var time=DateTimeOffset.Now;var reads=0;var checks=0;
  var agy=new AntigravityService(_=>Task.FromResult<string?>("agy.exe"),(_,_)=>{reads++;return Task.FromResult(new Snapshot([new("g","Gemini Models","Gemini Models",50,300,null)],time,false,null));},clock:()=>time);
  app.PrepareVisualCheck(agy);var c=app.Controller;c.DemoCheck=()=>{checks++;return Task.FromResult(Demo.PurityScene("needs-key"));};
@@ -611,7 +612,7 @@ void SettingsBack(){
   Later();var before=reads;Press(panel,"settings-open");var s=app.Settings!;
   Check(s.IsVisible&&!panel.IsVisible&&Tip()=="返回面板（Esc）","settings replace the panel, "+way);
   if(way=="arrow")Press(s,"settings-back");else if(way=="mouse")Click(s,Find(s,"settings-back")!);else Esc(s);Quiet();
-  Check(app.Settings is null&&!s.IsVisible&&ReferenceEquals(panel,app.Panel)&&panel.IsVisible&&!panel.PurityOpen&&FocusId(panel)=="settings-open",way+" returns to the quota page and its settings button");
+  Check(app.Settings is null&&!s.IsVisible&&ReferenceEquals(panel,app.Panel)&&panel.IsVisible&&!panel.PurityOpen&&FocusId(panel)=="settings-open",$"{way} returns to the quota page and its settings button, focus {FocusId(panel)}, panel {panel.IsVisible} active {panel.IsActive}, settings {s.IsVisible} {app.Settings is null}");
   Check(reads==before&&checks==0,way+" back reads nothing");
  }
  // From the network page, by the key button: same page, same result, no new check.
@@ -664,6 +665,63 @@ void SettingsBack(){
  string Shape(Button x)=>x.Bounds.Size+"|"+x.CornerRadius+"|"+x.Padding+"|"+((Avalonia.Controls.Shapes.Path)x.Content!).Bounds.Size+"|"+((Avalonia.Controls.Shapes.Path)x.Content!).Data!.Bounds+"|"+x.Focusable+x.IsTabStop;
  Check(Shape(a)==Shape(b),"both arrows look the same: "+Shape(a)+" / "+Shape(b));
  app.Settings!.Close();panel.Close();Jobs();Check(app.Panel is null&&app.Settings is null,"everything closed");
+}
+
+// Where settings open: the sums for several screens, then the real windows on the simulated screen.
+void SettingsPlace(){
+ void Sum(string name,PixelRect panel,PixelRect area,double scale,PixelRect expected,bool whole=true){
+  // Title bar 31 and borders 1 at 100 %, with invisible edges of 7 at the left, as Windows reports them.
+  var chrome=new PixelSize((int)Math.Round(2*scale),(int)Math.Round(32*scale));var hidden=new PixelPoint((int)Math.Round(7*scale),0);
+  var (at,content)=Placement.Beside(panel,area,scale,SettingsWindow.FullSize,chrome,hidden);
+  var seen=new PixelRect(new PixelPoint(at.X+hidden.X,at.Y+hidden.Y),new PixelSize((int)Math.Ceiling(content.Width*scale)+chrome.Width,(int)Math.Ceiling(content.Height*scale)+chrome.Height));
+  Check(seen==expected&&area.Contains(seen.TopLeft)&&seen.Right<=area.Right&&seen.Bottom<=area.Bottom&&(content==SettingsWindow.FullSize)==whole,$"settings place {name}: {seen} content {content}");
+ }
+ Sum("normal",new(1568,440,340,578),new(0,0,1920,1032),1,new(1486,366,422,652));
+ Sum("125 %",new(3400,1353,425,722),new(0,0,3840,2090),1.25,new(3298,1260,527,815));
+ Sum("150 %",new(2032,1059,510,867),new(0,0,2560,1944),1.5,new(1909,948,633,978));
+ Sum("150 % on a small screen",new(1392,143,510,867),new(0,0,1920,888),1.5,new(1269,0,633,888),whole:false);
+ Sum("small",new(928,8,340,680),new(0,0,1280,600),1,new(846,0,422,600),whole:false);
+ Sum("narrow",new(8,100,340,480),new(0,0,400,700),1,new(0,0,400,652),whole:false);
+ Sum("second screen on the left",new(-352,400,340,620),new(-1920,0,1920,1040),1,new(-434,368,422,652));
+ Sum("second screen up left, 150 %",new(-538,-900,510,867),new(-2560,-1440,2560,1400),1.5,new(-661,-1018,633,978));
+ Sum("taskbar on the left",new(70,700,340,300),new(60,0,1860,1080),1,new(60,348,422,652));
+
+ void Jobs()=>Scenes.Settle(app);
+ void Click(Window w,string id){w.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetAutomationId(b)==id).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));}
+ app.PrepareVisualCheck();app.ShowPanel();Jobs();var panel=app.Panel!;var home=Placement.Visible(panel);
+ bool Beside(Window w){var box=Placement.Visible(w);return box.Right==home.Right&&box.Bottom==home.Bottom;}
+ Click(panel,"settings-open");var s=app.Settings!;
+ Check(s.IsVisible&&panel is {IsVisible:true,StayOpen:true}&&Beside(s),$"settings are up at their place before the panel goes: {Placement.Visible(s)} / {home}");
+ Jobs();Check(!panel.IsVisible&&!panel.StayOpen&&Beside(s),"then the panel goes");
+ // The user moves it: refreshes, font size and theme leave it there, coming in again from the panel does not.
+ var moved=new PixelPoint(100,40);s.Position=moved;var prefs=app.Controller.Prefs;var (size,theme)=(prefs.FontSize,prefs.Theme);
+ foreach(var change in new Action[]{()=>s.RefreshStatus(),()=>s.RefreshColors(),()=>{prefs.FontSize="extraLarge";app.Controller.Save();s.RefreshColors();},()=>{prefs.Theme=theme=="dark"?"light":"dark";app.ApplyTheme();s.RefreshColors();},()=>app.ShowSettings()}){change();Jobs();Check(s.Position==moved&&s.IsVisible,"settings stay where the user put them, now "+s.Position);}
+ prefs.FontSize=size;prefs.Theme=theme;app.ApplyTheme();
+ app.ShowPanel();Jobs();home=Placement.Visible(panel);Click(panel,"settings-open");Jobs();Check(ReferenceEquals(s,app.Settings)&&Beside(s)&&!panel.IsVisible,"open settings come to the panel's place");
+ // Back: the panel is there before settings go, and at the same place.
+ Click(s,"settings-back");Check(panel.IsVisible&&s.IsVisible&&app.Settings is null,"panel is up before settings go");Jobs();
+ Check(panel.IsVisible&&!s.IsVisible&&Placement.Visible(panel)==home,"panel returns to its place");
+ // Everything that can happen in the few frames of the change.
+ Click(panel,"settings-open");Click(panel,"settings-open");Jobs();Check(app.Settings is {IsVisible:true}&&!panel.IsVisible&&!panel.StayOpen,"double click opens settings once");
+ app.Settings!.Close();Jobs();Check(!panel.IsVisible,"closed settings leave the panel hidden");
+ app.ShowPanel();Jobs();Click(panel,"settings-open");app.Settings!.Close();Jobs();Check(app.Settings is null&&!panel.IsVisible&&!panel.StayOpen,"closed at once: the panel is not left behind");
+ app.ShowPanel();Jobs();Click(panel,"settings-open");app.LeaveSettings();Jobs();Check(app.Settings is null&&panel is {IsVisible:true,StayOpen:false},"back at once: a late step does not hide the panel");
+ Click(panel,"settings-open");app.ShowPanel();Jobs();Check(panel.IsVisible&&app.Settings is {IsVisible:true},"tray click during the change opens the panel");
+ app.LeaveSettings();app.ShowSettings(fromPanel:true);Jobs();Check(app.Settings is {IsVisible:true}&&!panel.IsVisible,"opened again while the old window closes");
+ app.Settings!.Close();Jobs();
+ // Outside the preview the panel hides when it loses the focus: not during the change, but right after it as usual.
+ app.ShowPanel();Jobs();panel.HideOnBlur=true;
+ for(var i=0;i<3;i++){
+  Click(panel,"settings-open");panel.Blurred();Check(panel.IsVisible&&app.ChangingWindows,"losing the focus to settings does not hide the panel early");Jobs();Check(!panel.IsVisible&&app.Settings is {IsVisible:true},"panel gone after the change");
+  Click(app.Settings!,"settings-back");Jobs();Check(panel is {IsVisible:true,StayOpen:false},"closing settings does not hide the returning panel");
+ }
+ panel.Blurred();Check(!panel.IsVisible,"another window still hides the panel");panel.HideOnBlur=false;
+ // A minimised settings window comes back at its place.
+ app.ShowPanel();Jobs();Click(panel,"settings-open");Jobs();s=app.Settings!;s.WindowState=WindowState.Minimized;app.ShowPanel();Jobs();Click(panel,"settings-open");Jobs();
+ Check(s.WindowState==WindowState.Normal&&Beside(s),"minimised settings are restored beside the panel");s.Close();Jobs();
+ // From the tray: the middle of the screen as before.
+ app.ShowSettings();Jobs();s=app.Settings!;Check(s.WindowStartupLocation==WindowStartupLocation.CenterScreen&&!Beside(s),"settings from the tray are centred");
+ s.Close();panel.Close();Jobs();
 }
 
 // Automatic mode (the user never touched the switch): changing the agy path must drop everything from the old one.
@@ -724,6 +782,15 @@ void ToolPath(){
 }
 
 static class Scenes {
+ // Lets the dispatcher really run until settings and panel have changed places: frames and timers follow the clock there.
+ public static void Settle(MeterApp app){
+  void Draw(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}
+  Draw();var stop=DateTime.UtcNow.AddSeconds(5);
+  while(app.ChangingWindows){
+   if(DateTime.UtcNow>stop)throw new Exception("Settings and panel did not change places");
+   var frame=new DispatcherFrame();_=Task.Delay(5).ContinueWith(_=>Dispatcher.UIThread.Post(()=>frame.Continue=false));Dispatcher.UIThread.PushFrame(frame);Draw();
+  }
+ }
  public static void Until(Func<bool> done){var stop=DateTime.UtcNow.AddSeconds(5);while(!done()&&DateTime.UtcNow<stop){Dispatcher.UIThread.RunJobs();Thread.Sleep(2);}if(!done())throw new Exception("Simulated check did not finish");Dispatcher.UIThread.RunJobs();}
  static void Check(MeterApp app,PurityState state,PurityResult? result){var c=app.Controller;c.DemoClock+=TimeSpan.FromMinutes(5);c.DemoCheck=()=>Task.FromResult((state,result));_=c.CheckPurityAsync();Until(()=>!c.Purity.Busy);if(c.Purity.State!=state)throw new Exception("Expected "+state);c.DemoClock+=TimeSpan.FromMinutes(1);}
  static MeterWindow Panel(MeterApp app,bool purity=false,string tool="codex"){app.Controller.Prefs.SelectedTool=tool;var w=new MeterWindow(app);if(purity)w.OpenPurity();else w.Refresh();return w;}
