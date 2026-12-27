@@ -2,6 +2,22 @@ using LooppixMeter.Desktop;
 using LooppixMeter.Core;
 
 static class ClaudeUsageControllerChecks {
+    sealed class SwitchingRows(IReadOnlyList<ClaudeProjectDay> rows,Action switchSource):IReadOnlyList<ClaudeProjectDay>{
+        public int Count=>rows.Count;
+        public ClaudeProjectDay this[int i]=>rows[i];
+        public IEnumerator<ClaudeProjectDay> GetEnumerator(){switchSource();return rows.GetEnumerator();}
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator()=>GetEnumerator();
+    }
+    public static void RefreshDuringSwitch(MeterApp app,Action<bool,string> check){
+        var controller=app.Controller;
+        var result=controller.ClaudeUsage.Result!;
+        controller.DemoClaudeUsage=new(result with{Rows=new SwitchingRows(result.Rows,()=>controller.DemoClaudeUsage=new(Busy:true))});
+        var panel=new MeterWindow(app);
+        panel.Refresh();
+        check(controller.ClaudeUsage.Busy,"Claude switched while rendering previous snapshot");
+        panel.Refresh();
+        panel.Close();
+    }
     public static void Run(Action<bool,string> check){
         if(!OperatingSystem.IsWindows())return;
         var root=Directory.CreateTempSubdirectory("lm-claude-controller-");

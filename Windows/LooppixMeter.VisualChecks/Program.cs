@@ -61,6 +61,9 @@ var current=@"C:\工具 目录\LooppixMeter.exe";
 var errors=new List<string>();
 void Check(bool ok,string name){checks++;if(!ok)errors.Add(name);}
 ClaudeUsageControllerChecks.Run(Check);
+Scenes.Claude(app,"ready");
+ClaudeUsageControllerChecks.RefreshDuringSwitch(app,Check);
+app.PrepareVisualCheck();
 Check(Startup.Matches("\""+current.ToUpperInvariant()+"\"",current),"quoted current startup path");
 Check(!Startup.Matches(@"""D:\Old\LooppixMeter.exe""",current),"stale startup path");
 Check(!Startup.Matches("\""+current+"\" --preview",current),"startup extra arguments");
@@ -677,7 +680,7 @@ void ClaudeTokens(){
  // Entries without a tool page: the tray follows the page last looked at, Codex otherwise.
  app.ShowAnalysis();Jobs();Check(app.Analysis!.Tool==QuotaToolId.Codex,"tray opens Codex while Claude has no page");app.Analysis.Close();c.SetClaudeEnabled(true);c.Prefs.SelectedTool="claude";app.ShowAnalysis();Jobs();Check(app.Analysis!.Tool==QuotaToolId.Claude,"tray opens the tool last looked at");app.Analysis.Close();
  c.Prefs.SelectedTool="codex";app.ShowPanel();Jobs();if(app.Panel?.IsVisible!=true){app.ShowPanel();Jobs();}Click(Named(app.Panel!,"Token 分布"));Check(app.Analysis!.Tool==QuotaToolId.Codex,"Codex page opens Codex");app.Analysis.Close();app.Panel!.Close();Jobs();
- app.PrepareVisualCheck();Check(app.Controller.ClaudeUsageGap(7,DateTimeOffset.Now)=="没有找到 Claude Code","never found is not the same as switched off");
+ app.PrepareVisualCheck();Check(app.Controller.ClaudeUsageGap(app.Controller.ClaudeUsage,7,DateTimeOffset.Now)=="没有找到 Claude Code","never found is not the same as switched off");
 }
 
 // Quota notices and the Claude group in settings, with made-up paths and nothing but real folders of this check on disk.

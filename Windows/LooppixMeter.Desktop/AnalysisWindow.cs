@@ -63,7 +63,7 @@ sealed class AnalysisWindow:Window {
     }
     // Projects on the left as for Codex; on the right the days, newest first, because Claude Code writes down no tasks.
     void Claude(Grid root,Vector offset){
-        var m=app.Controller;var now=DateTimeOffset.Now;var secondary=Ui.Secondary(app.Dark);var usage=m.ClaudeUsage;var gap=m.ClaudeUsageGap(days,now);
+        var m=app.Controller;var now=DateTimeOffset.Now;var secondary=Ui.Secondary(app.Dark);var usage=m.ClaudeUsage;var gap=m.ClaudeUsageGap(usage,days,now);
         var recent=ClaudeUsageSummary.Filter(usage.Result?.Rows??[],days,now).ToList();var all=ClaudeUsageSummary.Sum(recent).Total;
         bool Same(string a)=>project is null||a.Equals(project,StringComparison.OrdinalIgnoreCase);
         var selected=recent.Where(x=>Same(x.Project)).ToList();var total=ClaudeUsageSummary.Sum(selected);
