@@ -56,6 +56,22 @@ public static class ClaudeGroups {
 }
 
 public static class ClaudeQuotaParser {
+    // A complete numeric field is enough even if the process never finishes the JSON object.
+    internal static bool HasCharge(ReadOnlySpan<byte> bytes){
+        if(bytes.StartsWith("\uFEFF"u8))bytes=bytes[3..];
+        var reader=new Utf8JsonReader(bytes);
+        try{
+            while(reader.Read()){
+                if(reader.TokenType!=JsonTokenType.PropertyName||reader.CurrentDepth!=1||
+                    !reader.ValueTextEquals("num_turns"u8)&&!reader.ValueTextEquals("total_cost_usd"u8))continue;
+                // The last number may lack a JSON delimiter because the pipe was closed mid-object.
+                var value=bytes[(int)reader.BytesConsumed..].TrimStart(" \r\n\t"u8);
+                if(System.Buffers.Text.Utf8Parser.TryParse(value,out double n,out var length)&&n!=0&&!double.IsNaN(n)&&
+                   (length==value.Length||" \r\n\t,}"u8.Contains(value[length])))return true;
+            }
+        }catch(JsonException){}
+        return false;
+    }
     static ReaderException Failed()=>new(MeterState.Unavailable);
     // Conservative fallback until a real signed-out sample is available.
     static bool Login(string? text)=>text!=null&&Regex.IsMatch(text,@"^\s*(?:error:\s*)?(?:not logged in\b|please run /login\b|authentication required\b)",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
@@ -67,7 +83,7 @@ public static class ClaudeQuotaParser {
         using var response=doc;
         var root=doc.RootElement;
         var turns=root.Get("num_turns").Num();var cost=root.Get("total_cost_usd").Num();
-        if(turns is not null and not 0||cost>0)throw new ReaderException(MeterState.Paused);
+        if(turns is not null and not 0||cost is not null and not 0)throw new ReaderException(MeterState.Paused);
         var result=root.Get("result").Str();
         if(Login(result)||Login(stderr)||Login(root.Get("error").Str()))throw new ReaderException(MeterState.Login);
         if(turns!=0||cost!=0||exitCode!=0||root.Get("is_error").ValueKind==JsonValueKind.True||result==null)throw Failed();
@@ -116,7 +132,7 @@ public sealed class ClaudeClient {
             var run=await QuotaProcess.RunProcessAsync(path,args,ct,ct,timeout??TimeSpan.FromSeconds(15),maxOutputBytes,start=>{
                 start.WorkingDirectory=dir.FullName;
                 if(!string.IsNullOrWhiteSpace(configDir))start.Environment["CLAUDE_CONFIG_DIR"]=configDir;
-            });
+            },ClaudeQuotaParser.HasCharge);
             return ClaudeQuotaParser.Parse(run.Stdout,exitCode:run.ExitCode,stderr:run.Stderr);
         }finally{try{dir.Delete();}catch{}}
     }

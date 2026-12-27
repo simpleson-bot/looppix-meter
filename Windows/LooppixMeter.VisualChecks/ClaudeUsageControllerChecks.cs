@@ -18,6 +18,42 @@ static class ClaudeUsageControllerChecks {
         panel.Refresh();
         panel.Close();
     }
+    public static void PausePersistence(Action<bool,string> check){
+        var root=Directory.CreateTempSubdirectory("lm-pause-");
+        var settings=Path.Combine(root.FullName,"settings.json");
+        var marker=Path.Combine(root.FullName,"claude-paused");
+        var prefs=new Preferences{ClaudeEnabled=true};
+        prefs.SaveTo(settings);
+        int calls=0;
+        var now=DateTimeOffset.Now;
+        var service=new ClaudeService(_=>Task.FromResult<string?>("mock"),(_,_)=>{
+            calls++;
+            if(calls==1)throw new ReaderException(MeterState.Paused);
+            return Task.FromResult(new Snapshot([new("demo","demo","demo",70,300,null)],now,false,null));
+        },clock:()=>now);
+        var controller=new MeterController(false,simulated:new AntigravityService(demo:null),initialPrefs:prefs,
+            simulatedClaude:service,saveAction:p=>p.SaveTo(settings),purityKeyStore:new MemoryPurityKeyStore(),
+            codexService:new MeterService(Demo.Quota()));
+        try{
+            using(var held=File.Open(settings,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                Directory.CreateDirectory(marker);
+                var read=service.Refresh();Scenes.Until(()=>read.IsCompleted);
+                check(service.Paused&&controller.Tools.Single(t=>t.Id==QuotaToolId.Claude).StatusDetail.Contains("没能保存"),
+                    "Claude page explains unsaved pause");
+                Directory.Delete(marker);
+                var retry=controller.RefreshAll();Scenes.Until(()=>retry.IsCompleted);
+                check(calls==1&&File.Exists(marker)&&Preferences.LoadFrom(settings).ClaudePaused,"Claude retry writes fallback without CLI");
+            }
+            var saved=controller.RefreshAll();Scenes.Until(()=>saved.IsCompleted);
+            check(controller.SaveError==null&&calls==1,"Claude retry repairs settings");
+            now=now.AddMinutes(20);
+            var resume=service.Refresh(manual:true);Scenes.Until(()=>resume.IsCompleted);
+            check(calls==2&&!File.Exists(marker)&&!Preferences.LoadFrom(settings).ClaudePaused,"Claude confirmed resume clears both");
+        }finally{
+            var stop=controller.DisposeAsync().AsTask();Scenes.Until(()=>stop.IsCompleted);stop.GetAwaiter().GetResult();
+            root.Delete(true);
+        }
+    }
     public static void Run(Action<bool,string> check){
         if(!OperatingSystem.IsWindows())return;
         var root=Directory.CreateTempSubdirectory("lm-claude-controller-");

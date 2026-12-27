@@ -61,6 +61,7 @@ var current=@"C:\工具 目录\LooppixMeter.exe";
 var errors=new List<string>();
 void Check(bool ok,string name){checks++;if(!ok)errors.Add(name);}
 ClaudeUsageControllerChecks.Run(Check);
+ClaudeUsageControllerChecks.PausePersistence(Check);
 Scenes.Claude(app,"ready");
 ClaudeUsageControllerChecks.RefreshDuringSwitch(app,Check);
 app.PrepareVisualCheck();
@@ -702,7 +703,7 @@ void QuotaSettings(){
  Toggle(s,"alert-low");Check(p is {LowQuotaAlerts:false,RecoveryAlerts:false}&&By<CheckBox>(s,"alert-recovery") is {IsChecked:false,IsEnabled:false}&&saves==3,"no first notice, no second one");
  // Claude cannot be found: no tab in the panel, but the group with everything needed is here.
  Check(!app.Controller.ClaudeVisible&&By<CheckBox>(s,"claude-on").IsChecked==false&&Says(s,"claude-status")=="当前状态：没有找到 Claude Code。已安装的话，请在“高级”里选择 claude.exe。"&&s.IsOpen("Claude")&&By<Button>(s,"claude-pick").IsEffectivelyVisible&&By<Button>(s,"claude-folder-pick").IsEffectivelyVisible,"claude group is there without Claude");
- Check(AutomationProperties.GetHelpText(By<CheckBox>(s,"claude-on"))=="通过 Claude Code 读取，不读登录信息，不消耗额度。关闭后也不再统计本机 Claude Code 的 Token。"&&Says(s,"claude-path")=="自动查找"&&Says(s,"claude-folder")=="默认位置"&&Spoken(s,"claude-path")=="Claude Code 程序，自动查找"&&Says(s,"claude-path-problem") is null&&Says(s,"claude-folder-problem") is null,"claude group by default");
+ Check(AutomationProperties.GetHelpText(By<CheckBox>(s,"claude-on"))=="通过 Claude Code 读取，不读登录信息。若报告对话轮次或费用，会暂停自动读取。关闭后也不再统计本机 Claude Code 的 Token。"&&Says(s,"claude-path")=="自动查找"&&Says(s,"claude-folder")=="默认位置"&&Spoken(s,"claude-path")=="Claude Code 程序，自动查找"&&Says(s,"claude-path-problem") is null&&Says(s,"claude-folder-problem") is null,"claude group by default");
  Toggle(s,"claude-on");Check(p.ClaudeEnabled==true&&saves==4&&Says(s,"claude-status")!.StartsWith("当前状态：没有找到 Claude Code"),"switched on by hand, still not found");
  // Real files and folders of this check, then ones that cannot be used.
  var dir=Directory.CreateTempSubdirectory("looppix-visual-");

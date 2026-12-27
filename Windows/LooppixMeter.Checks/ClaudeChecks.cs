@@ -73,6 +73,34 @@ static class ClaudeChecks {
         await using var restart=new ClaudeService(_=>Task.FromResult<string?>("mock"),Read,enabled:false,paused:true);
         restart.SetEnabled(true,userAction:false);
         check(calls==3&&restart.Paused,"Claude startup auto detection preserves pause");
+        var guardedCalls=0;
+        await using var failedRetry=new ClaudeService(_=>Task.FromResult<string?>("mock"),(_,_)=>{
+            guardedCalls++;throw new ReaderException(MeterState.Unavailable);
+        },paused:true,clock:()=>now);
+        await failedRetry.Refresh(manual:true);
+        now=now.AddHours(1);await failedRetry.Refresh();
+        check(failedRetry.Paused&&guardedCalls==1,"Claude failed manual retry remains paused");
+        var settings=Path.Combine(home,"settings.json");
+        var marker=Path.Combine(home,"claude-paused");
+        var prefs=new Preferences{ClaudeEnabled=true};
+        prefs.SaveTo(settings);
+        prefs.ClaudePaused=true;
+        using(var held=File.Open(settings,FileMode.Open,FileAccess.Read,FileShare.Read)){
+            try{prefs.SaveTo(settings);}catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+            check(File.Exists(marker),"Claude fallback pause marker on locked settings");
+        }
+        check(Preferences.LoadFrom(settings).ClaudePaused,"Claude restart respects marker");
+        prefs.ClaudePaused=false;
+        prefs.SaveTo(settings);
+        check(!File.Exists(marker)&&!Preferences.LoadFrom(settings).ClaudePaused,"Claude normal recovery clears settings and marker");
+        File.WriteAllText(settings,"{");
+        check(Preferences.LoadFrom(settings).ClaudePaused,"Claude corrupt settings pause");
+        File.WriteAllText(settings,"null");
+        check(Preferences.LoadFrom(settings).ClaudePaused,"Claude null settings pause");
+        File.WriteAllText(settings,"""{"FontSize":"large"}""");
+        check(Preferences.LoadFrom(settings) is {ClaudePaused:false,ClaudeEnabled:null,FontSize:"large"},"Claude old file still auto");
+        File.Delete(settings);
+        check(Preferences.LoadFrom(settings) is {ClaudePaused:false,ClaudeEnabled:null},"Claude absent file still auto");
         var mock=Path.Combine(home,"mock.py");
         File.WriteAllText(mock,"""
 import os, sys, json, time, subprocess
@@ -85,6 +113,17 @@ if mode=='tree':
     child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(90)'])
     with open(os.path.join(folder,'pid'),'w') as f: f.write(str(child.pid))
     time.sleep(90)
+if mode in ('paidTimeout','paidCancel','paidLong','partial','plainTimeout','nested'):
+    text={'paidTimeout':'{"num_turns":1,"total_cost_usd":0.01}',
+          'paidCancel':'{"total_cost_usd":0.01,',
+          'paidLong':'{"num_turns":1,"result":"'+'x'*5000,
+          'partial':'{"num_turns":1',
+          'plainTimeout':'{"num_turns":0,',
+          'nested':'{"other":{"num_turns":1},"result":"total_cost_usd"}'}[mode]
+    print(text,end='',flush=True)
+    if mode=='paidCancel':open(os.path.join(folder,'cancel-ready'),'w').close()
+    if mode.endswith('Timeout') or mode=='paidCancel':time.sleep(90)
+    sys.exit(0)
 if mode=='long': print("x"*5000)
 if mode=='login': sys.exit('Please run /login')
 print(json.dumps(dict(num_turns=1 if mode=='paid' else 0,total_cost_usd=0,result="Current session: 8% used")))
@@ -93,13 +132,24 @@ if mode=='paid':sys.exit(1)
         var client=new ClaudeClient();
         async Task Try(string mode,MeterState expected){
             try{
-                var s=await client.FetchAsync(python,mode=="ok"?home:null,timeout:TimeSpan.FromSeconds(10),
+                var s=await client.FetchAsync(python,mode=="ok"?home:null,timeout:TimeSpan.FromSeconds(mode.EndsWith("Timeout")?2:10),
                     prefixArguments:[mock,mode,home],maxOutputBytes:1024);
                 check(expected==MeterState.Incomplete&&s.State==expected,"Claude argv empty cwd config "+mode);
             }catch(ReaderException e){check(e.State==expected,"Claude process "+mode);}
         }
         await Task.WhenAll(Try("ok",MeterState.Incomplete),Try("long",MeterState.Unavailable),Try("tree",MeterState.Unavailable),
-            Try("login",MeterState.Login),Try("paid",MeterState.Paused));
+            Try("login",MeterState.Login),Try("paid",MeterState.Paused),
+            Try("paidTimeout",MeterState.Paused),Try("plainTimeout",MeterState.Unavailable),
+            Try("paidLong",MeterState.Paused),Try("partial",MeterState.Paused),Try("nested",MeterState.Unavailable),Cancel());
+        async Task Cancel(){
+            using var cancel=new CancellationTokenSource();
+            var waiting=client.FetchAsync(python,null,cancel.Token,prefixArguments:[mock,"paidCancel",home]);
+            for(int i=0;i<500&&!File.Exists(Path.Combine(home,"cancel-ready"));i++)await Task.Delay(10);
+            cancel.Cancel();
+            try{await waiting;check(false,"Claude cancelled after cost");}
+            catch(OperationCanceledException){check(false,"Claude cancellation lost billing signal");}
+            catch(ReaderException e){check(e.State==MeterState.Paused,"Claude cancellation preserves cost");}
+        }
         var pid=Path.Combine(home,"pid");
         check(File.Exists(pid),"Claude timeout reached child");
         if(File.Exists(pid)){

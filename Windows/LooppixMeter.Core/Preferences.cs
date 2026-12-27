@@ -38,8 +38,47 @@ public sealed class Preferences {
         Transparency=double.IsFinite(Transparency)?Math.Clamp(Transparency,0,100):80;
     }
     public void Save()=>SaveTo(FilePath);
-    public void SaveTo(string path){Normalize();var dir=Path.GetDirectoryName(path);if(!string.IsNullOrEmpty(dir))Directory.CreateDirectory(dir);var temp=path+".tmp";try{File.WriteAllText(temp,JsonSerializer.Serialize(this));File.Move(temp,path,true);}catch{try{if(File.Exists(temp))File.Delete(temp);}catch{}throw;}}
-    public static Preferences Load(){try{var p=JsonSerializer.Deserialize<Preferences>(File.ReadAllText(FilePath))??new();p.Normalize();return p;}catch{return new();}}
+    [System.Text.Json.Serialization.JsonIgnore] public bool ClaudePauseBackedUp {get;private set;}
+    [System.Text.Json.Serialization.JsonIgnore] public bool ClaudePauseUncertain {get;private set;}
+    static string Marker(string path)=>Path.Combine(Path.GetDirectoryName(path)??"","claude-paused");
+    public void SaveTo(string path){
+        ClaudePauseBackedUp=false;
+        Normalize();
+        var temp=path+".tmp";
+        try{
+            var dir=Path.GetDirectoryName(path);
+            if(!string.IsNullOrEmpty(dir))Directory.CreateDirectory(dir);
+            File.WriteAllText(temp,JsonSerializer.Serialize(this));
+            File.Move(temp,path,true);
+            if(!ClaudePaused){
+                File.Delete(Marker(path));
+                ClaudePauseUncertain=false;
+            }
+        }catch{
+            try{File.Delete(temp);}catch{}
+            if(ClaudePaused){
+                try{
+                    var marker=Marker(path);
+                    if(!File.Exists(marker))File.Open(marker,FileMode.CreateNew,FileAccess.Write).Dispose();
+                    ClaudePauseBackedUp=true;
+                }catch{}
+            }
+            throw;
+        }
+    }
+    public static Preferences Load()=>LoadFrom(FilePath);
+    public static Preferences LoadFrom(string path){
+        Preferences p;
+        try{
+            p=JsonSerializer.Deserialize<Preferences>(File.ReadAllText(path))??throw new JsonException();
+            p.Normalize();
+        }catch(Exception e) when(e is FileNotFoundException or DirectoryNotFoundException){p=new();}
+        catch{p=new(){ClaudePaused=true,ClaudePauseUncertain=true};}
+        try{File.GetAttributes(Marker(path));p.ClaudePaused=true;}
+        catch(Exception e) when(e is FileNotFoundException or DirectoryNotFoundException){}
+        catch{p.ClaudePaused=p.ClaudePauseUncertain=true;}
+        return p;
+    }
 }
 public static class Palette {
     public static readonly string[] GreenLight=["#17553B","#2C8958","#6DB98B","#B6DCC2"],GreenDark=["#2B8A60","#54B985","#8DD5AA","#CDEBD7"];
