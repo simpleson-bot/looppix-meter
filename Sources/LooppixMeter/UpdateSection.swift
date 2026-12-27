@@ -6,7 +6,7 @@ import MeterCore
 enum MeterVersion {
     static let bundled: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     static let build: Int? = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap { Int($0) }
-    static let name: String = bundled ?? "0.9.8"
+    static let name: String = bundled ?? "0.9.9"
 }
 
 enum UpdateFormat {

@@ -412,7 +412,7 @@ public final class MemoryPurityKeyStore: PurityKeyStore, @unchecked Sendable {
 }
 
 public final class PurityClient: Sendable {
-    public static let userAgent = "LooppixMeter/0.9.8"
+    public static let userAgent = "LooppixMeter/0.9.9"
     public static let maxResponseBytes = 64 * 1024
     public static let targets: [(host: String, name: String)] = [
         ("api.anthropic.com", "Claude 接口"), ("claude.ai", "Claude 网页"), ("platform.claude.com", "Claude 控制台"),
