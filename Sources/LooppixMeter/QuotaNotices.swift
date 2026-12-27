@@ -76,7 +76,7 @@ private enum NoticeCenter {
     }
     static func ask() async -> NoticeAccess {
         await withCheckedContinuation { (continuation: CheckedContinuation<NoticeAccess, Never>) in
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { granted, _ in
                 continuation.resume(returning: granted ? .allowed : .denied)
             }
         }
@@ -86,7 +86,6 @@ private enum NoticeCenter {
             let content = UNMutableNotificationContent()
             content.title = notice.title
             content.body = notice.body
-            content.sound = UNNotificationSound.default
             content.userInfo = ["tool": tool]
             let request = UNNotificationRequest(identifier: "quota-" + UUID().uuidString, content: content, trigger: nil)
             UNUserNotificationCenter.current().add(request) { error in continuation.resume(returning: error == nil) }
@@ -122,7 +121,7 @@ private enum NoticeCenter {
     // The centre calls these from a thread of its own.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.banner, .list, .sound])
+        completionHandler([.banner, .list])
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
