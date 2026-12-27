@@ -11,7 +11,7 @@ public sealed class QuotaMonitor(Func<DateTimeOffset>? clock=null) {
     sealed class History {
         public DateTimeOffset? Reset,Last;
         public double Remaining,Lowest;
-        public bool Low,Critical,Recoverable,Baseline=true,Visible;
+        public bool Low,Critical,Recoverable,PreviouslyNotified,Baseline=true,Visible;
         public readonly List<(DateTimeOffset At,double Remaining)> Samples=[];
         public QuotaEstimate? Estimate;
         public void Pause(){
@@ -29,6 +29,11 @@ public sealed class QuotaMonitor(Func<DateTimeOffset>? clock=null) {
     }
     public void Forget(QuotaToolId tool){
         foreach(var key in histories.Keys.Where(k=>k.Tool==tool).ToArray())histories.Remove(key);
+    }
+    // A rejected first send must not lead to an unsolicited recovery later.
+    public void DeliveryFailed(IReadOnlyList<QuotaAlert> batch){
+        foreach(var a in batch)if(a.Kind!=QuotaAlertKind.Recovered&&histories.TryGetValue((a.Tool,a.Window.Id),out var h))
+            h.Recoverable=h.PreviouslyNotified;
     }
     public QuotaEstimate? Estimate(QuotaToolId tool,string windowId){
         var at=now();
@@ -79,6 +84,7 @@ public sealed class QuotaMonitor(Func<DateTimeOffset>? clock=null) {
         if(baseline)return null;
         if(recovered&&recovery&&value>0)return QuotaAlertKind.Recovered;
         if(!low||newCycle)return null;
+        h.PreviouslyNotified=h.Recoverable;
         if(!h.Critical&&previous>5&&value<=5){
             h.Low=h.Critical=h.Recoverable=true;
             return QuotaAlertKind.Critical;

@@ -14,6 +14,33 @@ using LooppixMeter.Core;
 using LooppixMeter.Desktop;
 using System.Text.Json;
 LooppixMeter.Desktop.Program.VisualTesting=true;
+// Opt-in local smoke test only. Demo services, no single-instance signal, settings, registry or network.
+if(args is ["--test-balloon" or "--simulate-balloon-click"]&&OperatingSystem.IsWindows()){
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern nint SendMessageW(nint window,uint msg,nuint wParam,nint lParam);
+    bool passed=false;
+    AppBuilder.Configure<MeterApp>().UsePlatformDetect().AfterSetup(builder=>{
+        Dispatcher.UIThread.Post(async ()=>{
+            var demo=(MeterApp)builder.Instance!;
+            demo.Panel?.Hide();
+            var target=demo.NotificationTarget();
+            if(target==null){Console.WriteLine("No notification target");demo.Exit();return;}
+            if(args[0]=="--simulate-balloon-click"){
+                Console.WriteLine("Synthetic NIN_BALLOONUSERCLICK, no notification");
+                SendMessageW(target.hwnd,target.message,target.iconId,0x405);
+            }else{
+                var sent=demo.SendNotice(new("测试 · Looppix 额度提醒","测试通知，点一下打开预览面板。"));
+                Console.WriteLine($"Shell accepted={sent}");
+                if(!sent){demo.Exit();return;}
+            }
+            for(int i=0;i<120&&!target.Clicked;i++)await Task.Delay(100);
+            passed=target.Clicked&&demo.Panel?.IsVisible==true;
+            Console.WriteLine($"NIN_BALLOONSHOW={target.Shown} click={target.Clicked} panel={demo.Panel?.IsVisible}");
+            demo.Exit();
+        });
+    }).StartWithClassicDesktopLifetime([],ShutdownMode.OnExplicitShutdown);
+    return passed?0:1;
+}
 AppBuilder.Configure<MeterApp>().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).UseSkia().SetupWithoutStarting();
 var app=(MeterApp)Application.Current!;app.PrepareVisualCheck();
 string? Option(string name){var at=Array.IndexOf(args,name);return at>=0&&at+1<args.Length?args[at+1]:null;}
@@ -57,6 +84,8 @@ app.Controller.Prefs.ShowPercentage=true;Check(app.TrayNumber==46,"tray number f
  Check(QuotaNotice.Format([alert with{Kind=QuotaAlertKind.Recovered}],at)==new QuotaNotice("Claude 5 小时额度已恢复","现在可以继续用了。"),"quota restored notice");
  Check(QuotaNotice.Format([alert,critical],at).Body.Split('\n').Length==2,"quota combined notice");
 }
+Check(TrayNotifications.Limit(new string('a',61)+"🌱ab",63)==new string('a',61)+"…","tray notice limit preserves UTF-16");
+Check(!app.SendNotice(new("测试","测试")),"no tray fails silently");
 Interactions();
 if(errors.Count!=0){Console.Error.WriteLine("FAIL: "+string.Join(", ",errors));return 1;}
 if(!service.Refresh(opened:true).IsCompletedSuccessfully||!service.Refresh(manual:true).IsCompletedSuccessfully)throw new Exception("Preview queued a quota read");

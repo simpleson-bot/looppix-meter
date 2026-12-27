@@ -14,6 +14,7 @@ using Microsoft.Win32;
 namespace LooppixMeter.Desktop;
 public sealed class MeterApp:Application {
     public MeterController Controller {get;private set;}=null!;
+    TrayNotifications? notifications;
     TrayIcon? tray;MeterWindow? panel;AnalysisWindow? analysis;SettingsWindow? settings;EventWaitHandle? showEvent;RegisteredWaitHandle? wait;
     public override void Initialize(){Name="Looppix Meter";Styles.Add(new FluentTheme{Palettes={
         // Ticks, sliders, focus and selection follow the Looppix greens instead of the system blue.
@@ -24,12 +25,25 @@ public sealed class MeterApp:Application {
         tray=new TrayIcon{ToolTipText="Looppix Meter · 正在连接",Icon=Brand.Tray("#999999"),Command=new ActionCommand(ShowPanel)};
         tray.Menu=TrayMenu();TrayIcon.SetIcons(this,[tray]);UpdateTray();
         if(OperatingSystem.IsWindows()&&!Program.Preview){showEvent=new EventWaitHandle(false,EventResetMode.AutoReset,"Local\\LooppixMeterShow-"+Environment.UserName);wait=ThreadPool.RegisterWaitForSingleObject(showEvent,(_,_)=>Dispatcher.UIThread.Post(ShowPanel),null,-1,false);}
+        if(!Program.Preview)Controller.QuotaAlerts+=OnQuotaAlerts;
         desktop.ShutdownRequested+=(_,e)=>{if(!exiting){e.Cancel=true;Exit();}};
         if(Program.Preview||Environment.GetCommandLineArgs().Contains("--show"))ShowPanel();
         if(OperatingSystem.IsWindows()&&!Program.Preview)UpdateInstaller.ConfirmStartup();
         _=Controller.StartAsync();
         if(Program.Preview&&Program.PreviewUpdate is {} scene)Demo.Update(Controller.Updates,scene);
     }base.OnFrameworkInitializationCompleted();}
+    bool OnQuotaAlerts(IReadOnlyList<QuotaAlert> alerts){
+        if(exiting||Program.Preview||alerts.Count==0)return false;
+        try{return SendNotice(QuotaNotice.Format(alerts,DateTimeOffset.Now));}catch{return false;}
+    }
+    internal bool SendNotice(QuotaNotice notice)=>NotificationTarget()?.Send(notice)==true;
+    internal TrayNotifications? NotificationTarget(){
+        if(exiting||tray==null)return null;
+        return notifications??=TrayNotifications.Attach(tray,()=>{
+            if(exiting)return;
+            FinishSwitch();OpenPanel();_=Controller.RefreshAll(opened:true);
+        });
+    }
     internal NativeMenu TrayMenu(){
         var menu=new NativeMenu();void Item(string title,Action action){var item=new NativeMenuItem(title);item.Click+=(_,_)=>action();menu.Add(item);}
         Item("打开面板",ShowPanel);Item("用量分析…",()=>ShowAnalysis());Item("设置…",()=>ShowSettings());if(UpdateNotice is {} notice)Item(notice,()=>ShowUpdate());menu.Add(new NativeMenuItemSeparator());Item("退出",Exit);return menu;
@@ -115,7 +129,7 @@ public sealed class MeterApp:Application {
     public async void ShowAbout(){var w=Ui.Dialog(this,"关于 Looppix Meter",new TextBlock{Text=AboutText,TextWrapping=TextWrapping.Wrap,Foreground=Ui.Brush(Ui.Ink(Dark))});w.Show();await Task.CompletedTask;}
     internal static readonly string AboutText=MeterVersion.Name+" Windows 测试版 · LOOPPIX STUDIO\n\n读取 Codex 和 Antigravity 两个工具的剩余额度，平时每五分钟更新一次。Antigravity 可在设置里关闭。\nToken 分布只统计本机 Codex 的输入＋输出（含缓存），不等于会员额度扣减。\n网络纯净度只在你点“检测”时联网，先访问 6 个 AI 相关网站，再把出口地址发给 proxycheck.io 查询，结果不保存。\n不上传对话，不读取登录凭据，不使用重置机会。\n\n非 OpenAI、Google 官方产品。\n当前版本未进行 Windows 代码签名。";
     bool exiting;internal bool Exiting=>exiting;
-    public async void Exit(){if(exiting)return;exiting=true;wait?.Unregister(null);showEvent?.Dispose();tray?.Dispose();await Controller.DisposeAsync();if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime d)d.Shutdown();}
+    public async void Exit(){if(exiting)return;exiting=true;wait?.Unregister(null);showEvent?.Dispose();Controller.QuotaAlerts-=OnQuotaAlerts;notifications?.Dispose();tray?.Dispose();await Controller.DisposeAsync();if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime d)d.Shutdown();}
 }
 sealed class ActionCommand(Action action):ICommand { public event EventHandler? CanExecuteChanged{add{}remove{}}public bool CanExecute(object? p)=>true;public void Execute(object? p)=>action();}
 public sealed class MeterController: IAsyncDisposable {
@@ -124,7 +138,7 @@ public sealed class MeterController: IAsyncDisposable {
     public MeterService Service {get;}
     public AntigravityService Antigravity {get;}
     readonly QuotaMonitor monitor=new();
-    public event Action<IReadOnlyList<QuotaAlert>>? QuotaAlerts;
+    internal event Func<IReadOnlyList<QuotaAlert>,bool>? QuotaAlerts;
     public QuotaEstimate? Estimate(QuotaToolId tool,string windowId)=>monitor.Estimate(tool,windowId);
     public void SetQuotaAlerts(bool low,bool recovery){
         Prefs.LowQuotaAlerts=low;Prefs.RecoveryAlerts=recovery;
@@ -212,7 +226,7 @@ public sealed class MeterController: IAsyncDisposable {
         if(!preview&&!Program.VisualTesting)Dispatcher.UIThread.Post(()=>{
             if(stopping.IsCancellationRequested||sleeping||Service.Busy||Antigravity.Busy||Claude.Busy)return;
             var alerts=monitor.Observe(Tools);
-            if(alerts.Count>0)QuotaAlerts?.Invoke(alerts);
+            if(alerts.Count>0&&QuotaAlerts?.Invoke(alerts)!=true)monitor.DeliveryFailed(alerts);
         });
         Notify();
     }

@@ -63,6 +63,11 @@ static class QuotaMonitorChecks {
         monitor.Observe(All(90));now=now.AddMinutes(1);
         var batch=monitor.Observe(All(1));
         check(batch.Count==3&&batch.All(a=>a.Kind==QuotaAlertKind.Critical)&&monitor.Observe(All(1)).Count==0,"all tools one batch, duplicate ignored");
+        Start();Read(40);
+        monitor.DeliveryFailed(Read(18));
+        check(Read(100).Count==0,"rejected first send does not enable recovery");
+        Read(18);monitor.DeliveryFailed(Read(4));
+        check(Read(80).Single().Kind==QuotaAlertKind.Recovered,"rejected second send preserves previous notification");
         Start();Read(23);Read(22,minutes:7);Read(20,minutes:7);
         check(Estimate()==null,"14 minutes insufficient");
         Read(20);
