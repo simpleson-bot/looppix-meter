@@ -130,11 +130,12 @@ public enum AntigravityGroups {
 }
 
 public enum AntigravityReaderError: Error, Equatable, Sendable {
-    case missing, updateRequired, login, unavailable, cancelled
+    case missing, updateRequired, login, unavailable, cancelled, paused
 
     public var meterState: MeterState {
         switch self {
         case .missing: return .missing
+        case .paused: return .paused
         case .updateRequired: return .updateRequired
         case .login: return .login
         case .unavailable, .cancelled: return .unavailable
@@ -256,10 +257,6 @@ public final class AntigravityCancelToken: @unchecked Sendable {
 
 public final class AntigravityClient: @unchecked Sendable {
     public static let defaultMaxOutputBytes = 512 * 1024
-    private static let maxErrorBytes = 64 * 1024
-    // Grace window after parent exit so buffered stdout can finish draining even if a grandchild holds the pipe open.
-    private static let postExitDrainGrace: TimeInterval = 0.15
-
     private struct VersionCacheKey: Hashable {
         let path: String
         let size: UInt64
@@ -291,7 +288,7 @@ public final class AntigravityClient: @unchecked Sendable {
             throw AntigravityReaderError.updateRequired
         }
         let args = prefixArguments + ["usage", "--output-format", "json"]
-        let run = try runProcess(path: path, arguments: args, deadline: totalDeadline, maxStdoutBytes: maxOutputBytes, cancelToken: cancelToken)
+        let run = try QuotaProcess.runProcess(path: path, arguments: args, deadline: totalDeadline, maxStdoutBytes: maxOutputBytes, cancelToken: cancelToken)
         if run.exitCode != 0 {
             let combined = run.stderr + "\n" + run.stdout
             throw AntigravityQuotaParser.classifyErrorText(combined) == .login ? AntigravityReaderError.login : AntigravityReaderError.unavailable
@@ -314,7 +311,7 @@ public final class AntigravityClient: @unchecked Sendable {
         cacheLock.unlock()
         if let cached { return cached }
         let args = prefixArguments + ["--version"]
-        let run = try runProcess(path: path, arguments: args, deadline: deadline, maxStdoutBytes: Self.maxErrorBytes, cancelToken: cancelToken)
+        let run = try QuotaProcess.runProcess(path: path, arguments: args, deadline: deadline, maxStdoutBytes: QuotaProcess.maxErrorBytes, cancelToken: cancelToken)
         guard run.exitCode == 0,
               let parsed = AntigravityVersion.parse(run.stdout) ?? AntigravityVersion.parse(run.stderr) else {
             throw AntigravityReaderError.unavailable
@@ -337,12 +334,21 @@ public final class AntigravityClient: @unchecked Sendable {
 
     // Spawns child in its own process group via posix_spawn + POSIX_SPAWN_SETPGROUP so parent and any grandchildren
     // (even ones ignoring SIGTERM or holding inherited pipes open) are cleaned up reliably within bounded time.
-    private func runProcess(
+}
+
+enum QuotaProcess {
+    static let maxErrorBytes = 64 * 1024
+    // Grace window after parent exit so buffered stdout can finish draining even if a grandchild holds the pipe open.
+    private static let postExitDrainGrace: TimeInterval = 0.15
+
+    static func runProcess(
         path: String,
         arguments: [String],
         deadline: Date,
         maxStdoutBytes: Int,
-        cancelToken: AntigravityCancelToken?
+        cancelToken: AntigravityCancelToken?,
+        claudeDirectory: String? = nil,
+        configDirectory: String? = nil
     ) throws -> (exitCode: Int32, stdout: String, stderr: String) {
         if cancelToken?.isCancelled == true { throw AntigravityReaderError.cancelled }
         if Date() >= deadline { throw AntigravityReaderError.unavailable }
@@ -382,6 +388,9 @@ public final class AntigravityClient: @unchecked Sendable {
             }
         }
 
+        if let cwd = claudeDirectory, posix_spawn_file_actions_addchdir_np(&fileActions, cwd) != 0 {
+            throw AntigravityReaderError.unavailable
+        }
         var spawnAttr: posix_spawnattr_t?
         guard posix_spawnattr_init(&spawnAttr) == 0 else { throw AntigravityReaderError.unavailable }
         defer { posix_spawnattr_destroy(&spawnAttr) }
@@ -393,7 +402,8 @@ public final class AntigravityClient: @unchecked Sendable {
 
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         var env = ProcessInfo.processInfo.environment
-        env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+        if claudeDirectory == nil { env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true" }
+        if let configDirectory { env["CLAUDE_CONFIG_DIR"] = configDirectory }
         let exeDir = URL(fileURLWithPath: path).deletingLastPathComponent().path
         env["PATH"] = [exeDir, "\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
 
@@ -437,7 +447,7 @@ public final class AntigravityClient: @unchecked Sendable {
                     if isStdout {
                         if stdoutData.count + n > maxStdoutBytes {
                             overflowed = true
-                            stdoutData.removeAll()
+                            stdoutData.append(readBuffer, count: n)
                             return
                         }
                         stdoutData.append(readBuffer, count: n)
@@ -457,10 +467,9 @@ public final class AntigravityClient: @unchecked Sendable {
             }
         }
 
+        var failed = false
         while true {
-            if cancelToken?.isCancelled == true {
-                throw AntigravityReaderError.cancelled
-            }
+            if cancelToken?.isCancelled == true { break }
             if parentExitedAt == nil {
                 // Keep the group leader's PID reserved until the last group signal.
                 var info = siginfo_t()
@@ -468,12 +477,11 @@ public final class AntigravityClient: @unchecked Sendable {
                     if info.si_pid == childPid { parentExitedAt = Date() }
                 } else if errno != EINTR {
                     if errno == ECHILD { ownsChild = false }
-                    throw AntigravityReaderError.unavailable
+                    failed = true
+                    break
                 }
             }
-            if overflowed {
-                throw AntigravityReaderError.unavailable
-            }
+            if overflowed { break }
             if parentExitedAt != nil && stdoutEOF && stderrEOF {
                 break
             }
@@ -481,7 +489,6 @@ public final class AntigravityClient: @unchecked Sendable {
                 // Drain any remaining buffered bytes before tearing down descendants still holding pipes open.
                 if !stdoutEOF && stdoutFDs[0] >= 0 { drain(stdoutFDs[0], isStdout: true) }
                 if !stderrEOF && stderrFDs[0] >= 0 { drain(stderrFDs[0], isStdout: false) }
-                if overflowed { throw AntigravityReaderError.unavailable }
                 break
             }
             let now = Date()
@@ -513,10 +520,17 @@ public final class AntigravityClient: @unchecked Sendable {
             }
         }
 
-        if cancelToken?.isCancelled == true { throw AntigravityReaderError.cancelled }
-        if overflowed || timedOut { throw AntigravityReaderError.unavailable }
-        let exitCode = Self.finishProcessGroup(childPid)
+        let exitCode = ownsChild ? Self.finishProcessGroup(childPid) : -1
         ownsChild = false
+        if claudeDirectory != nil {
+            // Include pending pipe bytes and the chunk crossing the size limit, even during shutdown.
+            if !stdoutEOF && !overflowed { drain(stdoutFDs[0], isStdout: true) }
+            if !stderrEOF { drain(stderrFDs[0], isStdout: false) }
+            if ClaudeQuotaParser.hasCharge(stdoutData) || ClaudeQuotaParser.hasCharge(stderrData) {
+                throw AntigravityReaderError.paused
+            }
+        }
+        if overflowed || timedOut || failed { throw AntigravityReaderError.unavailable }
         if cancelToken?.isCancelled == true { throw AntigravityReaderError.cancelled }
         let stdout = String(decoding: stdoutData, as: UTF8.self)
         let stderr = String(decoding: stderrData, as: UTF8.self)
@@ -560,7 +574,25 @@ public final class AntigravityClient: @unchecked Sendable {
     }
 }
 
-public final class AntigravityService: @unchecked Sendable {
+public final class AntigravityService: CliQuotaService, @unchecked Sendable {
+    public init(resolver: @escaping Resolver, fetcher: Fetcher? = nil, enabled: Bool = true,
+                clock: @escaping @Sendable () -> Date = { Date() }) {
+        let client = AntigravityClient()
+        super.init(tool: .antigravity, resolver: resolver, fetcher: fetcher ?? { path, token in
+            try client.fetch(path: path, cancelToken: token)
+        }, enabled: enabled, clock: clock)
+    }
+    public init(demo: UsageSnapshot?, enabled: Bool = true) {
+        super.init(tool: .antigravity, demo: demo, enabled: enabled)
+    }
+}
+
+public class CliQuotaService: @unchecked Sendable {
+    private let tool: QuotaToolId
+    private let pauseStore: ClaudePauseStore?
+    private var isPaused = false
+    public var paused: Bool { lock.lock(); defer { lock.unlock() }; return isPaused }
+    public func retryPauseSave() { pauseStore?.retry() }
     public typealias Resolver = @Sendable () -> String?
     public typealias Fetcher = @Sendable (String, AntigravityCancelToken) throws -> UsageSnapshot
 
@@ -601,6 +633,7 @@ public final class AntigravityService: @unchecked Sendable {
     public var state: MeterState {
         lock.lock(); defer { lock.unlock() }
         if !_enabled { return .disabled }
+        if isPaused { return .paused }
         if resolver != nil, (rawState.isQuota || rawState == .incomplete), let snap = _snapshot, !snap.isFresh(at: clock()) {
             return .stale
         }
@@ -615,48 +648,43 @@ public final class AntigravityService: @unchecked Sendable {
         let st: MeterState
         if !en {
             st = .disabled
+        } else if isPaused {
+            st = .paused
         } else if resolver != nil, (rawState.isQuota || rawState == .incomplete), let s = snap, !s.isFresh(at: clock()) {
             st = .stale
         } else {
             st = rawState
         }
         lock.unlock()
-        return QuotaToolStatus(
-            id: .antigravity,
-            name: QuotaToolId.antigravity.displayName,
-            enabled: en,
-            busy: bz,
-            state: st,
-            snapshot: snap,
-            statusTitle: st.title(for: .antigravity),
-            statusDetail: st.detail(for: .antigravity)
-        )
+        let detail = st == .paused ? pauseStore?.detail : nil
+        return QuotaToolStatus(id: tool, name: tool.displayName, enabled: en, busy: bz, state: st, snapshot: snap,
+                               statusTitle: st.title(for: tool), statusDetail: detail ?? st.detail(for: tool))
     }
 
-    public init(
-        resolver: @escaping Resolver,
-        fetcher: Fetcher? = nil,
-        enabled: Bool = true,
-        clock: @escaping @Sendable () -> Date = { Date() }
-    ) {
+    init(tool: QuotaToolId, resolver: @escaping Resolver, fetcher: @escaping Fetcher, enabled: Bool,
+         clock: @escaping @Sendable () -> Date, pauseStore: ClaudePauseStore? = nil) {
+        self.tool = tool
+        self.pauseStore = pauseStore
+        self.isPaused = pauseStore?.paused ?? false
         self.resolver = resolver
-        let defaultClient = fetcher == nil ? AntigravityClient() : nil
-        self.fetcher = fetcher ?? { path, token in
-            try defaultClient!.fetch(path: path, cancelToken: token)
-        }
+        self.fetcher = fetcher
         self._enabled = enabled
         self.clock = clock
         self.rawState = enabled ? .loading : .disabled
     }
 
-    // Preview/testing initializer: never launches agy.
-    public init(demo: UsageSnapshot?, enabled: Bool = true) {
+    private var demoState: MeterState = .missing
+    init(tool: QuotaToolId, demo: UsageSnapshot?, enabled: Bool, demoState: MeterState? = nil) {
+        self.tool = tool
+        self.pauseStore = nil
         self.resolver = nil
         self.fetcher = nil
         self.clock = { Date() }
         self._enabled = enabled
         self._snapshot = demo
-        self.rawState = !enabled ? .disabled : (demo?.state ?? .missing)
+        let shown = demoState ?? demo?.state ?? .missing
+        self.demoState = shown
+        self.rawState = enabled ? shown : .disabled
     }
 
     @discardableResult
@@ -664,7 +692,7 @@ public final class AntigravityService: @unchecked Sendable {
         let now = clock()
         lock.lock()
         guard let resolver, let fetcher,
-              !stopped, _enabled, online, !sleeping, !awaitingPath, !_busy,
+              !stopped, _enabled, online, !sleeping, !awaitingPath, !_busy, !isPaused || manual,
               RefreshPolicy.shouldRefreshWithBackoff(
                 now: now,
                 lastAttempt: lastAttempt,
@@ -683,6 +711,7 @@ public final class AntigravityService: @unchecked Sendable {
         activeCancel = cancelToken
         generation += 1
         let requestID = generation
+        let retryPaused = manual && isPaused
         let previous = running
         pendingRuns.enter()
         let task = Task<Void, Never>.detached(priority: .utility) { [weak self, pendingRuns] in
@@ -690,6 +719,11 @@ public final class AntigravityService: @unchecked Sendable {
             if let previous { await previous.value }
             guard !cancelToken.isCancelled else { return }
             guard let self else { return }
+            // A cancelled predecessor can still report a charge while we wait.
+            if self.paused && !retryPaused {
+                self.finish(requestID: requestID, retryPaused: false, outcome: .failure(AntigravityReaderError.cancelled))
+                return
+            }
             let lookupResult = await Self.resolveWithTimeout(resolver, timeout: 5, cancelToken: cancelToken)
             guard !cancelToken.isCancelled else { return }
             let outcome: Result<UsageSnapshot, Error>
@@ -705,7 +739,7 @@ public final class AntigravityService: @unchecked Sendable {
                     outcome = .failure(AntigravityReaderError.missing)
                 }
             }
-            self.finish(requestID: requestID, outcome: outcome)
+            self.finish(requestID: requestID, retryPaused: retryPaused, outcome: outcome)
         }
         running = task
         let notify = _onChange
@@ -761,10 +795,17 @@ public final class AntigravityService: @unchecked Sendable {
         }
     }
 
-    private func finish(requestID: Int, outcome: Result<UsageSnapshot, Error>) {
+    private func finish(requestID: Int, retryPaused: Bool, outcome: Result<UsageSnapshot, Error>) {
         lock.lock()
+        if case .failure(let error) = outcome, (error as? AntigravityReaderError) == .paused {
+            isPaused = true
+            _snapshot = nil
+            pauseStore?.save(true)
+        }
         guard requestID == generation else {
+            let notify = _onChange
             lock.unlock()
+            notify?()
             return
         }
         _busy = false
@@ -775,6 +816,7 @@ public final class AntigravityService: @unchecked Sendable {
                 _snapshot = snap
                 rawState = snap.state
                 if snap.state.isQuota || snap.state == .incomplete {
+                    if retryPaused { isPaused = false; pauseStore?.save(false) }
                     _consecutiveFailures = 0
                 } else {
                     _consecutiveFailures = min(_consecutiveFailures + 1, 100)
@@ -796,11 +838,12 @@ public final class AntigravityService: @unchecked Sendable {
         notify?()
     }
 
-    public func setEnabled(_ value: Bool) {
+    public func setEnabled(_ value: Bool, userAction: Bool = true) {
         var shouldRefresh = false
         var toCancel: AntigravityCancelToken?
         lock.lock()
         guard !stopped && (_enabled != value || awaitingPath) else { lock.unlock(); return }
+        let retryPaused = !_enabled && value && userAction && isPaused
         _enabled = value
         awaitingPath = false
         toCancel = cancelLocked()
@@ -808,14 +851,14 @@ public final class AntigravityService: @unchecked Sendable {
             rawState = .disabled
         } else {
             _consecutiveFailures = 0
-            rawState = resolver == nil ? (_snapshot?.state ?? .missing) : (online ? .loading : .offline)
+            rawState = resolver == nil ? demoState : (online ? .loading : .offline)
             shouldRefresh = resolver != nil && online && !sleeping
         }
         let notify = _onChange
         lock.unlock()
         toCancel?.cancel()
         notify?()
-        if shouldRefresh { _ = refresh() }
+        if shouldRefresh { _ = refresh(manual: retryPaused) }
     }
 
     public func awaitPath() {
@@ -894,10 +937,11 @@ public final class AntigravityService: @unchecked Sendable {
         toCancel?.cancel()
         // A prior sleep, disconnect or disable may already have cleared the busy flag.
         if timeout > 0 { _ = pendingRuns.wait(timeout: .now() + timeout) }
+        retryPauseSave()
     }
 
     // Bounded async stop: guaranteed to return within ~timeout even if a child task ignores cancellation.
-    public func stopAndWait(timeout: TimeInterval = 3) async {
+    private func stopTask() -> Task<Void, Never>? {
         var toCancel: AntigravityCancelToken?
         var task: Task<Void, Never>?
         lock.lock()
@@ -906,7 +950,11 @@ public final class AntigravityService: @unchecked Sendable {
         task = running
         lock.unlock()
         toCancel?.cancel()
-        guard let task else { return }
+        return task
+    }
+    public func stopAndWait(timeout: TimeInterval = 3) async {
+        defer { retryPauseSave() }
+        guard let task = stopTask() else { return }
         await withCheckedContinuation { continuation in
             let box = StopWaitBox(continuation)
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
