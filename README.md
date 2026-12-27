@@ -4,13 +4,13 @@
 
 Looppix Meter 是一款中文桌面小工具，常驻 Windows 右下角托盘或 Mac 菜单栏。不用打开网页，就能看到 Codex 和 Antigravity 的剩余额度，还能随手检查当前网络的纯净度。
 
-> Windows 0.9.7 测试版，Mac 0.9.7 测试版（尚未在 Mac 上编译） · Looppix Studio 出品 · 非 OpenAI、Google 官方产品
+> Windows 0.9.7 测试版，Mac 0.9.7 测试版 · Looppix Studio 出品 · 非 OpenAI、Google 官方产品
 
 | Codex 额度 | Antigravity 额度 | 网络纯净度 |
 |:---:|:---:|:---:|
-| <img src="Design/readme/codex.png" width="250" alt="Codex 额度页：剩余 72%，列出 5 小时和每周额度、重置机会和 Token 分布"> | <img src="Design/readme/antigravity.png" width="250" alt="Antigravity 额度页：最低剩余 46%，按模型分组列出 5 小时和每周额度"> | <img src="Design/readme/purity.png" width="250" alt="网络纯净度页：A+，96 分，没有发现问题，住宅宽带，出口在日本，6 个 AI 网站出口一致"> |
+| <img src="Design/readme/codex.png" width="250" alt="Codex 额度页：剩余 72%，列出 5 小时和每周额度、重置机会和 Token 分布"> | <img src="Design/readme/antigravity.png" width="250" alt="Antigravity 额度页：最低剩余 46%，按模型分组列出 5 小时和每周额度"> | <img src="Design/readme/purity.png" width="250" alt="网络纯净度页：A+，96 分，没有发现问题，住宅宽带，出口在美国纽约，6 个 AI 网站出口一致"> |
 
-<sub>截图来自 Windows 版，全部是模拟数据。Mac 版的网络纯净度已改成同样的内容和规则，还没有在 Mac 上编译和看过实际效果。</sub>
+<sub>截图来自 Windows 版，全部是模拟数据。Mac 版的网络纯净度使用同样的内容和规则。</sub>
 
 ## 能做什么
 
@@ -26,7 +26,7 @@ Looppix Meter 是一款中文桌面小工具，常驻 Windows 右下角托盘或
 |---|:---:|:---:|
 | Codex 额度与 Token 分布 | ✓ | ✓ |
 | Antigravity 额度 | ✓ | ✓ 未实测真实额度 |
-| 网络纯净度 | ✓ | 新版尚未在 Mac 上编译 |
+| 网络纯净度 | ✓ | ✓ 未实测真实网络 |
 | 可下载的安装包 | ✓ 测试版 | 暂无 |
 
 Windows 版推荐 Windows 11。Windows 10 和 ARM64 还没有实机测试。Mac 版的 Antigravity 额度只用模拟数据检查过，还没有在装了 Antigravity 的 Mac 上试过。
