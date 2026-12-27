@@ -79,6 +79,15 @@ void Score(Window w,string tag){
  if(purity.State==PurityState.Checking){Running(w,texts,names,Expect);return;}
  if(r!.ExitCount==0)Expect(!Says("线路类型")&&!Says("出口地址")&&!Says("WARP"),"no line card without an exit");
  else foreach(var label in new[]{"线路类型","出口地区","VPN / 代理","Tor / 滥用记录","WARP","出口地址"})Expect(Says(label),"row "+label);
+ // The region row: always country and support, at most two lines, the whole text read out and in the tooltip once shortened.
+ if(r.ExitCount>0&&Id("purity-region") is {} region){
+  var full=PurityText.Region(r);var place=PurityText.Place(r);var cut=region.Text!=full;
+  Expect(names.Contains("出口地区，"+full)&&(cut?ToolTip.GetTip(region) as string==full:ToolTip.GetTip(region) is null),"region is read out in full: "+full);
+  Expect(!cut||place is not null&&region.Text!.StartsWith(r.Country+" · "+place[..3])&&region.Text.EndsWith("… · "+(r.Supported==false?"不支持":"支持")),"only the place is shortened: "+region.Text);
+  Expect(place is null||region.TextLayout.TextLines.Count<=2,"region takes two lines at most: "+region.Text);
+  Expect(texts.Count(t=>t.Text!.Contains("城市只供参考"))==1,"city is marked as reference only");
+  if(tag.Contains("purity-city-"))Expect(cut==tag.Contains("-city-long"),"only the long city is shortened");
+ }else Expect(r.ExitCount==0,"region row missing");
  // The site card.
  var summary=Id("purity-summary")!;Expect(r.Sites.Count==6&&r.Sites.All(x=>Says(x.Name))&&summary.Text==PurityText.SiteSummary(r)&&Says(current?"6 个 AI 网站":"6 个 AI 网站 · 上次"),"site card");
  foreach(var site in r.Sites)Expect(names.Contains((current?"":"上次，")+PurityText.SiteSpoken(site)),"site sentence "+site.Name);
@@ -88,7 +97,7 @@ void Score(Window w,string tag){
   Expect(!texts.Any(t=>MeterWindow.GradeSteps.Any(g=>Ink(t)==Grade(g))),"old values carry no verdict colours");return;
  }
  Expect(Ink(summary)==Grade(summary.Text=="出口一致"?PurityGrade.APlus:r.ExitCount==0?PurityGrade.F:PurityGrade.B),"summary colour");
- foreach(var (bad,text,g) in new[]{(r.Supported==false,PurityText.Region(r),PurityGrade.F),(r.VpnOrProxy==true,PurityText.VpnProxy(r),PurityGrade.C),(r.Tor==true||r.Compromised==true,PurityText.TorAbuse(r),PurityGrade.F),(r.Warp==true,"已开启",PurityGrade.B)})
+ foreach(var (bad,text,g) in new[]{(r.Supported==false,Id("purity-region")?.Text??PurityText.Region(r),PurityGrade.F),(r.VpnOrProxy==true,PurityText.VpnProxy(r),PurityGrade.C),(r.Tor==true||r.Compromised==true,PurityText.TorAbuse(r),PurityGrade.F),(r.Warp==true,"已开启",PurityGrade.B)})
   if(bad)Expect(texts.Any(t=>t.Text==text&&Ink(t)==Grade(g)),"problem marked by words and colour: "+text);
  // Missing answers are named first, next to the reasons, on screen and read out.
  if(score is not null&&silent is >0 and <6)Expect(texts.Any(t=>t.Text!.StartsWith($"有 {silent} 个网站没响应，结果可能不完整"))&&!Says("没有发现问题")&&r.Deductions.All(d=>texts.Any(t=>t.Text!.Contains($"（−{d.Points}）"))),"partial result says so");
@@ -284,7 +293,7 @@ void Interactions(){
  c.DemoCheck=()=>Task.FromResult<(PurityState,PurityResult?)>((PurityState.Ready,Demo.Purity(PurityGrade.F)));
  Press(w,"purity-check");Scenes.Until(()=>!c.Purity.Busy);w.Refresh();Jobs();
  Check(Texts(w).Contains("F")&&Texts(w).Contains("Tor（−35），滥用记录（−24），VPN 和代理（−18），机房（−14）")&&Texts(w).Contains("10")&&Texts(w).Contains("纯净度 · 越高越干净")&&!Texts(w).Any(t=>t.Contains("/ 100")||t=="纯净度"||t=="网站风险分"),"every risk flag and the score");
- Check(new[]{"机房托管线路","美国 · 支持","识别为 VPN 和代理","识别为 Tor，有滥用记录"}.All(x=>Texts(w).Contains(x))&&Texts(w).Any(t=>t.StartsWith("运营商 示例主机商 · 检测于 ")),"all facts shown without folding");
+ Check(new[]{"机房托管线路","美国 · 洛杉矶 · 支持","识别为 VPN 和代理","识别为 Tor，有滥用记录"}.All(x=>Texts(w).Contains(x))&&Texts(w).Any(t=>t.StartsWith("运营商 示例主机商 · 检测于 ")),"all facts shown without folding");
  Check(!w.GetVisualDescendants().OfType<Button>().Any(b=>AutomationProperties.GetAutomationId(b)=="purity-details"),"nothing left to unfold");
  Check(Texts(w).Contains("203.0.•••.•••")&&!Texts(w).Any(t=>t.Contains("203.0.113.90")),"address masked by default");
  Check(!Find(w,"purity-check").IsEnabled&&Texts(w).Any(t=>t.EndsWith("秒后可再次检测")),"wait shown on disabled button");
@@ -663,6 +672,9 @@ static class Scenes {
   ("purity-high-address",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.F));return Address(Panel(app,true));}),
   ..Demo.PurityScenes.Where(x=>x!="needs-key").Select(scene=>("purity-"+scene,(Func<Window>)(()=>{Fresh(app);var (state,result)=Demo.PurityScene(scene);Check(app,state,result);return Panel(app,true);}))),
   ("purity-long-names",()=>{var r=Demo.PurityScene("mixed").Result! with{CountryCode="AE",Provider="Example International Telecommunications and Hosting Services Company Limited"};Check(app,PurityState.Ready,r with{Sites=r.Sites.Select(x=>x.SameExit is null?x:x with{LatencyMs=4999,CountryCode="AE",Status=x.SameExit==true?"一致":"出口不同"}).ToArray()});return Panel(app,true);}),
+  ("purity-city-long-wide",()=>{Check(app,PurityState.Ready,Demo.PurityScene("city-long").Result! with{CountryCode="AE",City=new string('W',PlaceNames.MaxLength),Vpn=true});return Panel(app,true);}),
+  ("purity-city-long-words",()=>{Check(app,PurityState.Ready,Demo.PurityScene("city-long").Result! with{CountryCode="CF",City="El Pueblo de Nuestra Señora la Reina de los Ángeles del Río de Porciúncula"});return Panel(app,true);}),
+  ("purity-previous-city",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.PurityScene("city-long").Result);Check(app,PurityState.Failed,null);return Panel(app,true);}),
   ("purity-every-problem",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.F) with{CountryCode="HK",Warp=true,ExitCount=3,Sites=Demo.PurityScene("unsupported").Result!.Sites.Select((x,i)=>x with{SameExit=i<4}).ToArray()});return Panel(app,true);}),
   ("purity-unknown",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.Unknown));return Panel(app,true);}),
   ("purity-previous",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.A));Check(app,PurityState.Failed,null);return Panel(app,true);}),
@@ -720,6 +732,7 @@ static class Pixels {
 }
 
 static class OwnerPreview {
+ static string? Option(string name){var args=Environment.GetCommandLineArgs();var at=Array.IndexOf(args,name);return at>=0&&at+1<args.Length?args[at+1]:null;}
  public static int Export(MeterApp app,string folder){
   Directory.CreateDirectory(folder);app.Controller.Prefs.Background="solid";
   var picks=new[]{("main-codex","主面板 · Codex",""),("main-antigravity","主面板 · Antigravity","antigravity"),("purity-clean","纯净度 · 干净","purity-very-clean"),("purity-exits","纯净度 · 出口不一致","purity-two-exits"),("purity-risk","纯净度 · 地区不支持","purity-unsupported"),("settings-top","打开设置时","settings-tools"),("settings-advanced","展开 Codex 高级","settings-tools"),("settings-full","设置（完整长图）","settings-tools")};
@@ -745,7 +758,7 @@ static class OwnerPreview {
  // The agreed purity states, one picture each per theme.
  public static int ExportPurity(MeterApp app,string folder){
   Directory.CreateDirectory(folder);
-  foreach(var theme in new[]{"dark","light"})foreach(var (file,scene) in new[]{("1-A+","purity-very-clean"),("2-C-VPN和机房","purity-elevated"),("3-B-两个出口","purity-two-exits"),("4-F-不支持地区","purity-unsupported"),("5-无法判断","purity-unmarked"),("6-需要密钥","purity-needs-key"),("7-检测前","purity-idle"),("8-上次结果","purity-reconnected"),("9-部分无响应","purity-partial"),("10-部分无响应且有扣分","purity-partial-deducted"),("11-全部无响应","purity-no-response"),("12-检测中-刚开始","purity-running-start"),("13-检测中-一半","purity-running-half"),("14-检测中-正在查标记","purity-running-query")}){
+  foreach(var theme in new[]{"dark","light"})foreach(var (file,scene) in new[]{("1-A+","purity-very-clean"),("2-C-VPN和机房","purity-elevated"),("3-B-两个出口","purity-two-exits"),("4-F-不支持地区","purity-unsupported"),("5-无法判断","purity-unmarked"),("6-需要密钥","purity-needs-key"),("7-检测前","purity-idle"),("8-上次结果","purity-reconnected"),("9-部分无响应","purity-partial"),("10-部分无响应且有扣分","purity-partial-deducted"),("11-全部无响应","purity-no-response"),("12-检测中-刚开始","purity-running-start"),("13-检测中-一半","purity-running-half"),("14-检测中-正在查标记","purity-running-query"),("15-城市","purity-city"),("16-长城市名","purity-city-long"),("17-国家对不上","purity-city-mismatch"),("18-没有城市","purity-city-none")}.Where(x=>Option("--only") is not {} only||x.Item2.StartsWith(only))){
    var p=app.Controller.Prefs;p.Theme=theme;p.FontSize="standard";p.Background="solid";app.ApplyTheme();Dispatcher.UIThread.RunJobs();
    if(scene=="purity-reconnected")Scenes.All(app).First(x=>x.Name=="purity-offline").Open().Close();
    var window=Scenes.All(app).First(x=>x.Name==scene).Open();window.SetRenderScaling(2);window.Show();Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(20);Dispatcher.UIThread.RunJobs();

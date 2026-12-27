@@ -1,0 +1,423 @@
+{
+  "cities": {
+    "AE": {
+      "Dubai": "迪拜",
+      "Abu Dhabi": "阿布扎比"
+    },
+    "AR": {
+      "Buenos Aires": "布宜诺斯艾利斯"
+    },
+    "AT": {
+      "Vienna": "维也纳"
+    },
+    "AU": {
+      "Sydney": "悉尼",
+      "Melbourne": "墨尔本",
+      "Brisbane": "布里斯班",
+      "Perth": "珀斯",
+      "Adelaide": "阿德莱德",
+      "Canberra": "堪培拉"
+    },
+    "BE": {
+      "Brussels": "布鲁塞尔"
+    },
+    "BG": {
+      "Sofia": "索非亚"
+    },
+    "BR": {
+      "São Paulo": "圣保罗",
+      "Sao Paulo": "圣保罗",
+      "Rio de Janeiro": "里约热内卢"
+    },
+    "CA": {
+      "Toronto": "多伦多",
+      "Montreal": "蒙特利尔",
+      "Montréal": "蒙特利尔",
+      "Vancouver": "温哥华",
+      "Calgary": "卡尔加里",
+      "Ottawa": "渥太华",
+      "Edmonton": "埃德蒙顿",
+      "Winnipeg": "温尼伯"
+    },
+    "CH": {
+      "Zurich": "苏黎世",
+      "Zürich": "苏黎世",
+      "Geneva": "日内瓦",
+      "Bern": "伯尔尼"
+    },
+    "CL": {
+      "Santiago": "圣地亚哥"
+    },
+    "CN": {
+      "Beijing": "北京",
+      "Shanghai": "上海",
+      "Guangzhou": "广州",
+      "Shenzhen": "深圳",
+      "Hangzhou": "杭州",
+      "Nanjing": "南京",
+      "Chengdu": "成都",
+      "Chongqing": "重庆",
+      "Wuhan": "武汉",
+      "Tianjin": "天津",
+      "Xi'an": "西安"
+    },
+    "CO": {
+      "Bogotá": "波哥大",
+      "Bogota": "波哥大"
+    },
+    "CZ": {
+      "Prague": "布拉格"
+    },
+    "DE": {
+      "Frankfurt am Main": "法兰克福",
+      "Frankfurt": "法兰克福",
+      "Berlin": "柏林",
+      "Munich": "慕尼黑",
+      "Hamburg": "汉堡",
+      "Düsseldorf": "杜塞尔多夫",
+      "Dusseldorf": "杜塞尔多夫",
+      "Nuremberg": "纽伦堡",
+      "Cologne": "科隆",
+      "Stuttgart": "斯图加特"
+    },
+    "DK": {
+      "Copenhagen": "哥本哈根"
+    },
+    "EE": {
+      "Tallinn": "塔林"
+    },
+    "EG": {
+      "Cairo": "开罗"
+    },
+    "ES": {
+      "Madrid": "马德里",
+      "Barcelona": "巴塞罗那",
+      "Valencia": "巴伦西亚"
+    },
+    "FI": {
+      "Helsinki": "赫尔辛基"
+    },
+    "FR": {
+      "Paris": "巴黎",
+      "Marseille": "马赛",
+      "Lyon": "里昂",
+      "Strasbourg": "斯特拉斯堡"
+    },
+    "GB": {
+      "London": "伦敦",
+      "Manchester": "曼彻斯特",
+      "Birmingham": "伯明翰",
+      "Edinburgh": "爱丁堡",
+      "Glasgow": "格拉斯哥",
+      "Liverpool": "利物浦",
+      "Leeds": "利兹"
+    },
+    "GR": {
+      "Athens": "雅典"
+    },
+    "HK": {
+      "Hong Kong": "中国香港"
+    },
+    "HR": {
+      "Zagreb": "萨格勒布"
+    },
+    "HU": {
+      "Budapest": "布达佩斯"
+    },
+    "ID": {
+      "Jakarta": "雅加达"
+    },
+    "IE": {
+      "Dublin": "都柏林"
+    },
+    "IL": {
+      "Tel Aviv": "特拉维夫"
+    },
+    "IN": {
+      "Mumbai": "孟买",
+      "New Delhi": "新德里",
+      "Delhi": "德里",
+      "Bengaluru": "班加罗尔",
+      "Bangalore": "班加罗尔",
+      "Chennai": "金奈",
+      "Hyderabad": "海得拉巴",
+      "Kolkata": "加尔各答",
+      "Pune": "浦那"
+    },
+    "IS": {
+      "Reykjavik": "雷克雅未克",
+      "Reykjavík": "雷克雅未克"
+    },
+    "IT": {
+      "Milan": "米兰",
+      "Rome": "罗马",
+      "Turin": "都灵",
+      "Naples": "那不勒斯"
+    },
+    "JP": {
+      "Tokyo": "东京",
+      "Osaka": "大阪",
+      "Yokohama": "横滨",
+      "Nagoya": "名古屋",
+      "Fukuoka": "福冈",
+      "Sapporo": "札幌",
+      "Kyoto": "京都"
+    },
+    "KE": {
+      "Nairobi": "内罗毕"
+    },
+    "KH": {
+      "Phnom Penh": "金边"
+    },
+    "KR": {
+      "Seoul": "首尔",
+      "Busan": "釜山",
+      "Incheon": "仁川"
+    },
+    "KZ": {
+      "Almaty": "阿拉木图"
+    },
+    "LT": {
+      "Vilnius": "维尔纽斯"
+    },
+    "LU": {
+      "Luxembourg": "卢森堡"
+    },
+    "LV": {
+      "Riga": "里加"
+    },
+    "MD": {
+      "Chisinau": "基希讷乌",
+      "Chișinău": "基希讷乌"
+    },
+    "MO": {
+      "Macau": "中国澳门",
+      "Macao": "中国澳门"
+    },
+    "MX": {
+      "Mexico City": "墨西哥城"
+    },
+    "MY": {
+      "Kuala Lumpur": "吉隆坡",
+      "Johor Bahru": "新山"
+    },
+    "NG": {
+      "Lagos": "拉各斯"
+    },
+    "NL": {
+      "Amsterdam": "阿姆斯特丹",
+      "Rotterdam": "鹿特丹",
+      "The Hague": "海牙"
+    },
+    "NO": {
+      "Oslo": "奥斯陆"
+    },
+    "NZ": {
+      "Auckland": "奥克兰",
+      "Wellington": "惠灵顿"
+    },
+    "PE": {
+      "Lima": "利马"
+    },
+    "PH": {
+      "Manila": "马尼拉",
+      "Quezon City": "奎松城"
+    },
+    "PK": {
+      "Karachi": "卡拉奇"
+    },
+    "PL": {
+      "Warsaw": "华沙"
+    },
+    "PT": {
+      "Lisbon": "里斯本",
+      "Porto": "波尔图"
+    },
+    "QA": {
+      "Doha": "多哈"
+    },
+    "RO": {
+      "Bucharest": "布加勒斯特"
+    },
+    "RS": {
+      "Belgrade": "贝尔格莱德"
+    },
+    "RU": {
+      "Moscow": "莫斯科",
+      "Saint Petersburg": "圣彼得堡",
+      "St Petersburg": "圣彼得堡"
+    },
+    "SA": {
+      "Riyadh": "利雅得"
+    },
+    "SE": {
+      "Stockholm": "斯德哥尔摩",
+      "Gothenburg": "哥德堡",
+      "Malmö": "马尔默",
+      "Malmo": "马尔默"
+    },
+    "SG": {
+      "Singapore": "新加坡"
+    },
+    "SK": {
+      "Bratislava": "布拉迪斯拉发"
+    },
+    "TH": {
+      "Bangkok": "曼谷"
+    },
+    "TR": {
+      "Istanbul": "伊斯坦布尔",
+      "Ankara": "安卡拉"
+    },
+    "TW": {
+      "Taipei": "台北",
+      "New Taipei": "新北",
+      "New Taipei City": "新北",
+      "Taichung": "台中",
+      "Tainan": "台南",
+      "Kaohsiung": "高雄",
+      "Hsinchu": "新竹",
+      "Taoyuan": "桃园"
+    },
+    "UA": {
+      "Kyiv": "基辅",
+      "Kiev": "基辅"
+    },
+    "US": {
+      "New York": "纽约",
+      "New York City": "纽约",
+      "Los Angeles": "洛杉矶",
+      "San Francisco": "旧金山",
+      "San Jose": "圣何塞",
+      "Santa Clara": "圣克拉拉",
+      "Palo Alto": "帕洛阿尔托",
+      "Fremont": "弗里蒙特",
+      "San Diego": "圣迭戈",
+      "Sacramento": "萨克拉门托",
+      "Seattle": "西雅图",
+      "Portland": "波特兰",
+      "Las Vegas": "拉斯维加斯",
+      "Phoenix": "菲尼克斯",
+      "Salt Lake City": "盐湖城",
+      "Denver": "丹佛",
+      "Dallas": "达拉斯",
+      "Houston": "休斯敦",
+      "Austin": "奥斯汀",
+      "San Antonio": "圣安东尼奥",
+      "Kansas City": "堪萨斯城",
+      "Chicago": "芝加哥",
+      "Detroit": "底特律",
+      "Minneapolis": "明尼阿波利斯",
+      "Atlanta": "亚特兰大",
+      "Miami": "迈阿密",
+      "Tampa": "坦帕",
+      "Orlando": "奥兰多",
+      "Charlotte": "夏洛特",
+      "Ashburn": "阿什本",
+      "Washington": "华盛顿",
+      "Baltimore": "巴尔的摩",
+      "Philadelphia": "费城",
+      "Pittsburgh": "匹兹堡",
+      "Newark": "纽瓦克",
+      "Boston": "波士顿",
+      "Buffalo": "布法罗",
+      "Honolulu": "檀香山"
+    },
+    "VN": {
+      "Hanoi": "河内",
+      "Ho Chi Minh City": "胡志明市",
+      "Da Nang": "岘港"
+    },
+    "ZA": {
+      "Johannesburg": "约翰内斯堡",
+      "Cape Town": "开普敦"
+    }
+  },
+  "regions": {
+    "AU": {
+      "New South Wales": "新南威尔士州",
+      "Victoria": "维多利亚州",
+      "Queensland": "昆士兰州"
+    },
+    "CA": {
+      "Ontario": "安大略省",
+      "Quebec": "魁北克省",
+      "Québec": "魁北克省",
+      "British Columbia": "不列颠哥伦比亚省",
+      "Alberta": "艾伯塔省"
+    },
+    "GB": {
+      "England": "英格兰",
+      "Scotland": "苏格兰",
+      "Wales": "威尔士",
+      "Northern Ireland": "北爱尔兰"
+    },
+    "HK": {
+      "Hong Kong": "中国香港"
+    },
+    "JP": {
+      "Tokyo": "东京都",
+      "Osaka": "大阪府"
+    },
+    "MO": {
+      "Macau": "中国澳门",
+      "Macao": "中国澳门"
+    },
+    "SG": {
+      "Singapore": "新加坡"
+    },
+    "US": {
+      "Alabama": "亚拉巴马州",
+      "Alaska": "阿拉斯加州",
+      "Arizona": "亚利桑那州",
+      "Arkansas": "阿肯色州",
+      "California": "加利福尼亚州",
+      "Colorado": "科罗拉多州",
+      "Connecticut": "康涅狄格州",
+      "Delaware": "特拉华州",
+      "District of Columbia": "华盛顿哥伦比亚特区",
+      "Florida": "佛罗里达州",
+      "Georgia": "佐治亚州",
+      "Hawaii": "夏威夷州",
+      "Idaho": "爱达荷州",
+      "Illinois": "伊利诺伊州",
+      "Indiana": "印第安纳州",
+      "Iowa": "艾奥瓦州",
+      "Kansas": "堪萨斯州",
+      "Kentucky": "肯塔基州",
+      "Louisiana": "路易斯安那州",
+      "Maine": "缅因州",
+      "Maryland": "马里兰州",
+      "Massachusetts": "马萨诸塞州",
+      "Michigan": "密歇根州",
+      "Minnesota": "明尼苏达州",
+      "Mississippi": "密西西比州",
+      "Missouri": "密苏里州",
+      "Montana": "蒙大拿州",
+      "Nebraska": "内布拉斯加州",
+      "Nevada": "内华达州",
+      "New Hampshire": "新罕布什尔州",
+      "New Jersey": "新泽西州",
+      "New Mexico": "新墨西哥州",
+      "New York": "纽约州",
+      "North Carolina": "北卡罗来纳州",
+      "North Dakota": "北达科他州",
+      "Ohio": "俄亥俄州",
+      "Oklahoma": "俄克拉何马州",
+      "Oregon": "俄勒冈州",
+      "Pennsylvania": "宾夕法尼亚州",
+      "Rhode Island": "罗得岛州",
+      "South Carolina": "南卡罗来纳州",
+      "South Dakota": "南达科他州",
+      "Tennessee": "田纳西州",
+      "Texas": "得克萨斯州",
+      "Utah": "犹他州",
+      "Vermont": "佛蒙特州",
+      "Virginia": "弗吉尼亚州",
+      "Washington": "华盛顿州",
+      "West Virginia": "西弗吉尼亚州",
+      "Wisconsin": "威斯康星州",
+      "Wyoming": "怀俄明州"
+    }
+  }
+}

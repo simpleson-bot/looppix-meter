@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using LooppixMeter.Core;
+using System.Globalization;
 namespace LooppixMeter.Desktop;
 // Network purity lives inside the same 340-point panel. Nothing here sends a request except the check button.
 sealed partial class MeterWindow {
@@ -102,7 +103,7 @@ sealed partial class MeterWindow {
         var fine=result.Provider is {} provider?"运营商 "+provider:"";
         if(!previous)fine=(fine==""?"":fine+" · ")+"检测于 "+When(result.CheckedAt);
         if(fine!="")body.Children.Add(Ui.Wrapped(app,fine,10,secondary));
-        body.Children.Add(Ui.Wrapped(app,"结果仅供参考，不代表 AI 平台的判断。检测会访问上面 6 个 AI 相关网站，并把出口地址发给 proxycheck.io 查询。",10,secondary));
+        body.Children.Add(Ui.Wrapped(app,"结果仅供参考，不代表 AI 平台的判断。城市只供参考，不影响打分。检测会访问上面 6 个 AI 相关网站，并把出口地址发给 proxycheck.io 查询。",10,secondary));
         return body;
     }
 
@@ -148,7 +149,7 @@ sealed partial class MeterWindow {
         if(previous){Add("参考等级",PurityText.GradeTitle(r.Grade));if(r.Score is {} score)Add("纯净度",score.ToString());Add("当时情况",PurityText.ResultDetail(r));}
         if(r.ExitCount==0)return rows;
         Add("线路类型",PurityText.Line(r),r.ExitCount>1||r.Hosting==true,r.ExitCount>1?PurityGrade.B:PurityGrade.C);
-        Add("出口地区",PurityText.Region(r),r.Supported==false,PurityGrade.F);
+        rows.Children.Add(new Spoken("出口地区，"+PurityText.Region(r),RegionFact(r,Mark(r.Supported==false,PurityGrade.F))));
         Add("VPN / 代理",PurityText.VpnProxy(r),r.VpnOrProxy==true);
         Add("Tor / 滥用记录",PurityText.TorAbuse(r),r.Tor==true||r.Compromised==true,PurityGrade.F);
         Add("WARP",PurityText.WarpState(r),r.Warp==true,PurityGrade.B);
@@ -169,10 +170,23 @@ sealed partial class MeterWindow {
         return rows;
     }
 
-    Control Fact(string label,string value,string? color){
+    Grid Fact(string label,string value,string? color){
         var name=Ui.Text(app,label,11,color:Ui.Secondary(app.Dark));name.VerticalAlignment=VerticalAlignment.Top;
         var text=Ui.Wrapped(app,value,11,color??Ui.Ink(app.Dark));text.FontWeight=FontWeight.SemiBold;text.TextAlignment=TextAlignment.Right;
         return Pair(name,text);
+    }
+    // The country and whether it is supported always stay readable. Only a very long place is shortened, to two lines;
+    // the tooltip and the screen reader keep the whole name.
+    Control RegionFact(PurityResult r,string? color){
+        var full=PurityText.Region(r);var pair=Fact("出口地区",full,color);var text=(TextBlock)pair.Children[1];AutomationProperties.SetAutomationId(text,"purity-region");
+        if(PurityText.Place(r) is not {} place)return pair;
+        // Page margins, card padding, the gap in Pair and a little slack.
+        pair.Children[0].Measure(Size.Infinity);var room=new Size(Width-44-20-14-4-pair.Children[0].DesiredSize.Width,double.PositiveInfinity);
+        bool Fits(){text.Measure(room);return text.TextLayout.TextLines.Count<=2;}
+        var ends=StringInfo.ParseCombiningCharacters(place);
+        for(var n=ends.Length-1;n>0&&!Fits();n--)text.Text=PurityText.Region(r,place[..ends[n]].TrimEnd(' ','…')+"…");
+        if(text.Text!=full){text.Background=Brushes.Transparent;ToolTip.SetTip(text,full);}
+        return pair;
     }
     Control AddressRow(PurityResult result,string? color){
         var name=Ui.Text(app,"出口地址",11,color:Ui.Secondary(app.Dark));

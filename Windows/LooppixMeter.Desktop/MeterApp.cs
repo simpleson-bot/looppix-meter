@@ -244,7 +244,7 @@ static class Demo {
         new("3p-weekly","Claude and GPT models","Claude and GPT models",61.5,10080,DateTimeOffset.Now.AddDays(4)),new("3p-5h","Claude and GPT models","Claude and GPT models",46,300,DateTimeOffset.Now.AddHours(2))],DateTimeOffset.Now,false,null);
     // 203.0.113.0/24 is reserved for documentation and never belongs to a real visitor.
     public static PurityResult Purity(PurityGrade grade) {
-        var sample=new PurityResult("203.0.113.24",DateTimeOffset.Now,"JP","Tokyo","Chiyoda","示例宽带","Residential",false,false,false,false,false,false);
+        var sample=new PurityResult("203.0.113.24",DateTimeOffset.Now,"JP","Tokyo","Tokyo","示例宽带","Residential",false,false,false,false,false,false);
         var result=grade switch {
             PurityGrade.A=>sample with {Warp=true},
             PurityGrade.B=>sample with {Vpn=true},
@@ -258,11 +258,11 @@ static class Demo {
         return WithSites(result);
     }
     // Sites listed in other left through a second exit, those in silent never answered.
-    static PurityResult WithSites(PurityResult r,int[]? other=null,int[]? silent=null)=>r with {Sites=PurityClient.Targets.Select((t,i)=>
+    static PurityResult WithSites(PurityResult r,int[]? other=null,int[]? silent=null,string? seen=null)=>PurityEvaluator.CheckPlace(r with {Sites=PurityClient.Targets.Select((t,i)=>
         silent?.Contains(i)==true?new PuritySite(t.Name,null,null,"无响应"):
-        new PuritySite(t.Name,65+i*10,r.CountryCode,r.Supported==false?"不支持地区":other?.Contains(i)==true?"出口不同":"一致",other?.Contains(i)!=true)).ToArray()};
+        new PuritySite(t.Name,65+i*10,seen??r.CountryCode,r.Supported==false?"不支持地区":other?.Contains(i)==true?"出口不同":"一致",other?.Contains(i)!=true)).ToArray()},r.CountryCode);
     internal static PurityStep Step(PuritySite s)=>s.SameExit is null?new(s.Name,PurityStepState.Silent):new(s.Name,PurityStepState.Answered,s.LatencyMs,s.CountryCode);
-    internal static readonly string[] PurityScenes=["two-exits","unsupported","partial","partial-deducted","no-response","unmarked","needs-key","mixed"];
+    internal static readonly string[] PurityScenes=["two-exits","unsupported","partial","partial-deducted","no-response","unmarked","needs-key","mixed","city","city-long","city-mismatch","city-none"];
     internal static (PurityState State,PurityResult? Result) PurityScene(string scene) {
         var clean=Purity(PurityGrade.APlus);
         var unmarked=new PurityResult("203.0.113.61",clean.CheckedAt,"US",Warp:false);
@@ -276,6 +276,12 @@ static class Demo {
             "needs-key"=>(PurityState.NeedsKey,WithSites(unmarked)),
             // An unsupported region, a second exit and a silent site at the same time.
             "mixed"=>(PurityState.Ready,WithSites(clean with {CountryCode="HK",Region=null,City=null,ExitCount=2,Proxy=true},other:[4],silent:[2])),
+            "city"=>(PurityState.Ready,WithSites(clean with {CountryCode="US",Region="New York",City="New York"})),
+            // One of the longest place names there is, in a single word.
+            "city-long"=>(PurityState.Ready,WithSites(clean with {CountryCode="GB",Region="Wales",City="Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch"})),
+            // The sites see another country than proxycheck, so its city is not shown.
+            "city-mismatch"=>(PurityState.Ready,WithSites(clean with {CountryCode="US",Region="New York",City="New York"},seen:"DE")),
+            "city-none"=>(PurityState.Ready,WithSites(clean with {CountryCode="US",Region=null,City=null})),
             _=>throw new ArgumentException("Unknown purity scene "+scene)
         };
     }
