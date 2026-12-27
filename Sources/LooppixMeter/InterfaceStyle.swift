@@ -82,3 +82,40 @@ enum UsageColorScheme: String, CaseIterable {
         switch self { case .green: return "层次绿"; case .colorful: return "彩色对比"; case .custom: return "自定义" }
     }
 }
+
+// Back arrow and page title, the same on every page that has something to go back to.
+struct MeterBackHeader: View {
+    @ObservedObject var model: MeterModel
+    let title: String
+    let help: String
+    let spoken: String
+    var showsPreview = false
+    let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button(action: action) {
+                Image(systemName: "chevron.left").font(.system(size: model.scaled(12), weight: .medium))
+                    .frame(width: 28, height: 28).contentShape(Rectangle())
+            }.buttonStyle(.plain).modifier(MeterHover()).help(help).accessibilityLabel(spoken)
+            Text(title).font(.system(size: model.scaled(14), weight: .semibold)).lineLimit(1).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if showsPreview { Text("设计预览").font(.system(size: model.scaled(9))).foregroundStyle(MeterInk.muted(scheme)) }
+        }.padding(.leading, 14).padding(.trailing, 22).frame(height: MeterLayout.headerHeight)
+    }
+}
+
+// As tall as its content, but never taller than the limit. Meant for one scroll view.
+struct CappedHeight: Layout {
+    let limit: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let ideal = child.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: proposal.width ?? ideal.width, height: min(ideal.height, max(limit, 0)))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+    }
+}

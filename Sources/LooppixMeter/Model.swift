@@ -15,8 +15,11 @@ import ServiceManagement
     @Published var frostControlsVisible = false
     // The purity page replaces the quota page inside the same panel. None of these flags sends a request.
     @Published private(set) var purityPageVisible = false
-    @Published private(set) var purityDetailsVisible = false
     @Published private(set) var purityAddressVisible = false
+    // Room below the menu bar. A purity page that is taller than this scrolls.
+    @Published var panelRoom: CGFloat = .infinity
+    // The latest way into the settings window decides what Esc does there.
+    @Published var settingsFromPanel = false
     @Published var showPercentage: Bool = UserDefaults.standard.bool(forKey: "showPercentage") {
         didSet { if !isPreview { UserDefaults.standard.set(showPercentage, forKey: "showPercentage") }; onChange?() }
     }
@@ -225,6 +228,7 @@ import ServiceManagement
     var onShowColorPicker: (() -> Void)?
     var onShowAnalysis: (() -> Void)?
     var onShowToolSettings: (() -> Void)?
+    var onLeaveToolSettings: ((_ escape: Bool) -> Void)?
     var onShowUsagePart: ((UsageGrouping, UsageDistribution.Part?) -> Void)?
     var isPreview = false
     private var reader = CodexRPC()
@@ -300,6 +304,8 @@ import ServiceManagement
             Task<Void, Never> { @MainActor [weak self] in
                 guard let self, !self.stopped, self.purityBusy else { return }
                 self.objectWillChange.send()
+                // A very long country name can add a line; the panel is measured again.
+                self.onChange?()
             }
         }
         self.purity.onChange = { [weak self] in
@@ -412,26 +418,22 @@ import ServiceManagement
     }
     func openPurityPage() {
         resetDetailsVisible = false; frostControlsVisible = false
-        purityDetailsVisible = false; purityAddressVisible = false
+        purityAddressVisible = false
         purityPageVisible = true
         onChange?()
     }
+    // A running check goes on, so its result is there when the page is opened again.
     func closePurityPage() {
-        purity.cancel()
-        purityDetailsVisible = false; purityAddressVisible = false
+        purityAddressVisible = false
         purityPageVisible = false
         onChange?()
     }
-    // Closing the details also masks the address, so opening them again never shows it by surprise.
-    func togglePurityDetails() {
-        purityAddressVisible = false
-        purityDetailsVisible.toggle()
+    func togglePurityAddress() {
+        purityAddressVisible.toggle()
         onChange?()
     }
-    func togglePurityAddress() { purityAddressVisible.toggle() }
-    // Hiding the panel masks the address again but keeps the page.
+    // Hiding the panel masks the address again but keeps the page and a running check.
     func panelClosed() {
-        purity.cancel()
         resetDetailsVisible = false; frostControlsVisible = false
         purityAddressVisible = false
     }

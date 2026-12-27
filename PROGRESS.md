@@ -1,6 +1,6 @@
 # Looppix Meter 开发进度
 
-更新于 2026-12-27 · 当前 Windows 0.9.7、Mac 0.9.5 测试版
+更新于 2026-12-27 · 当前 Windows 0.9.7、Mac 0.9.7 测试版（Mac 尚未编译）
 
 ## 现在做到哪里
 
@@ -8,24 +8,25 @@
 |---|---|---|
 | Codex 额度、重置机会、Token 分布 | 已完成 | 已完成 |
 | Antigravity 额度 | 已完成 | 已完成，未实测真实额度 |
-| 网络纯净度 | 六站检测、新评分、新版界面、逐站进度和出口城市已完成，未实测真实网络 | 仍用原有五档规则 |
+| 网络纯净度 | 六站检测、新评分、新版界面、逐站进度和出口城市已完成，未实测真实网络 | 代码已改成与 Windows 相同的规则、界面、逐站进度和出口城市，**尚未在 Mac 上编译或运行** |
 | 应用内更新 | 已配置主备公钥，更新清单尚未发布 | 未实现 |
 
 - **Windows**：.NET 10 + Avalonia 12。核心检查 833 项通过，离屏检查深浅色分跑各 8237 项通过（各 287 个窗口）。以上使用模拟数据。安装、升级、启动和额度读取在一台 Windows 11（x64）电脑上实测过。
-- **Mac**：SwiftUI + AppKit，Apple 芯片、macOS 14 起。已在一台 Apple 芯片 Mac 上完成编译、打包和安装试用，核心检查 3630 条断言、界面检查 511 项和预览图尺寸检查通过，这些检查全部使用模拟数据。
+- **Mac**：SwiftUI + AppKit，Apple 芯片、macOS 14 起。0.9.5 在一台 Apple 芯片 Mac 上完成过编译、打包和安装试用，当时核心检查 3630 条断言、界面检查 511 项和预览图尺寸检查通过，全部使用模拟数据。0.9.7（构建号 18）的改动在没有 Swift 的 Windows 电脑上写成，只做过静态核对，上面的检查结果不适用于它。
 
 ## 还没验证
 
 - Windows 更新清单尚未发布，未做真实联网更新测试，界面只用模拟状态检查过。没有实机点过托盘的“有新版本”菜单，没有用读屏软件听过圆点和更新组，没有在真实慢速网络下载过。未测试生产包在线升级、真实私钥签发、磁盘写满、断电、系统提交文件事务瞬间中止、杀毒软件干预或升级中的系统重启。
 - Windows 10、Windows ARM64、高 DPI、读屏软件和卸载的实机测试。
 - Windows 六站检测和 proxycheck 只在一台电脑的一条线路上实测成功过一次，尚未实测各类 VPN 节点、断网恢复和睡眠唤醒。新版界面和检测中的逐站进度只做过离屏渲染检查，没有在真实窗口、小屏幕、高 DPI 和读屏软件下试过。出口城市只用模拟数据检查过，没有核对真实线路的城市准不准。设置页的返回箭头只做过离屏检查，没有在真实窗口里确认返回后面板的位置和焦点。
+- Mac 0.9.7 的编译、核心检查、界面检查、预览图、打包和应用内的城市译名读取全部没有跑过。纯净度新界面、小屏滚动、键盘和读屏、设置窗口的位置与返回也没有看过实际效果。
 - Mac 上的真实 Antigravity 额度。真实网络检测、钥匙串读写、断网恢复和睡眠唤醒还没有逐项实测记录。
-- Mac 发布版构建有 27 处异步代码使用锁的警告，切换到 Swift 6 语言模式前需要处理。
+- Mac 0.9.5 发布版构建有 27 处异步代码使用锁的警告，切换到 Swift 6 语言模式前需要处理。
 - 两个系统的安装包都没有正式代码签名，Mac 版没有公证。
 
 ## Windows 开发
 
-纯净度只在点“检测”后并发访问 `api.anthropic.com`、`claude.ai`、`platform.claude.com`、`anthropic.auth0.com`、`challenges.cloudflare.com`、`chatgpt.com`，再向 `proxycheck.io` 查询主出口。Windows 已停用 ipify.org，改为从 96 分起扣，支持 IPv4 和 IPv6。Mac 仍用 ipify.org 和旧评分。共用样例中的 `windowsScore` 记录 Windows 预期分数，`grade` 保留 Mac 预期等级。Windows 0.9.7 起在“出口地区”显示城市，Mac 还没有。城市和州省的中文名在 `Assets/place-names.json`，按国家代码和英文名查找、忽略大小写，已嵌入 Windows 程序，Mac 以后用同一份。详见 [Windows 说明](Windows/README.md#网络纯净度)。
+纯净度只在点“检测”后并发访问 `api.anthropic.com`、`claude.ai`、`platform.claude.com`、`anthropic.auth0.com`、`challenges.cloudflare.com`、`chatgpt.com`，再向 `proxycheck.io` 查询主出口。两端都已停用 ipify.org，改为从 96 分起扣，支持 IPv4 和 IPv6。0.9.7 起在“出口地区”显示城市。城市和州省的中文名在 `Assets/place-names.json`，按国家代码和英文名查找、忽略大小写，两端共用一份：Windows 嵌入程序，Mac 由 `Scripts/build.sh` 放进应用包。Mac 找不到文件时显示英文原名。详见 [Windows 说明](Windows/README.md#网络纯净度)。
 
 准备 .NET 10 SDK 和 Python 3。在仓库根目录运行，最后一条启动模拟界面，不连接账号：
 
@@ -72,5 +73,7 @@ dotnet run --project Windows/LooppixMeter.Sign -c Release -- sign draft.json pri
 python3 Scripts/run-tests.py
 python3 Scripts/run-app-tests.py
 ./Scripts/build.sh
+"dist/Looppix Meter.app/Contents/MacOS/LooppixMeter" --render-previews "$PWD/.build/previews"
+python3 Scripts/check-preview-layout.py .build/previews
 open "dist/Looppix Meter.app" --args --preview green --show
 ```

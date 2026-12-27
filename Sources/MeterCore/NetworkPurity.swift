@@ -129,8 +129,8 @@ public enum PurityParser {
             ip: requestedIp,
             checkedAt: checkedAt,
             proxyCountryCode: location?["country_code"] as? String,
-            region: nonEmpty(location?["region_name"] as? String),
-            city: nonEmpty(location?["city_name"] as? String),
+            region: PlaceNames.clean(location?["region_name"] as? String),
+            city: PlaceNames.clean(location?["city_name"] as? String),
             provider: provider,
             networkType: nonEmpty(network?["type"] as? String),
             proxy: strictBool(detections?["proxy"]),
@@ -390,7 +390,7 @@ public final class MemoryPurityKeyStore: PurityKeyStore, @unchecked Sendable {
 }
 
 public final class PurityClient: Sendable {
-    public static let userAgent = "LooppixMeter/0.9.5"
+    public static let userAgent = "LooppixMeter/0.9.7"
     public static let maxResponseBytes = 64 * 1024
     public static let targets: [(host: String, name: String)] = [
         ("api.anthropic.com", "Claude 接口"), ("claude.ai", "Claude 网页"), ("platform.claude.com", "Claude 控制台"),
@@ -610,7 +610,7 @@ public final class PurityClient: Sendable {
             result.sites = sites
             result.exitCount = counts.count
             result.warp = warp
-            return (lookup.state, result)
+            return (lookup.state, PurityEvaluator.checkPlace(result))
         } catch {
             // A URLSession error can include the full URL and key. Never return its description.
             try Self.checkCancellation(cancelToken)
@@ -836,13 +836,23 @@ public final class PurityService: @unchecked Sendable {
         self.clock = clock
     }
 
-    // Preview/testing initializer: never makes network requests.
-    public init(demo: PurityResult? = nil, keyStore: PurityKeyStore = MemoryPurityKeyStore()) {
+    // Preview/testing initializer: never makes network requests. With demoProgress it looks like a running check.
+    public init(
+        demo: PurityResult? = nil, keyStore: PurityKeyStore = MemoryPurityKeyStore(),
+        demoState: PurityState? = nil, demoPrevious: Bool = false, demoProgress: [PurityStep]? = nil
+    ) {
         self.checker = nil
         self.keyStore = keyStore
         self.clock = { Date() }
         self._result = demo
-        self._state = demo == nil ? .idle : .ready
+        self._state = demoState ?? (demo == nil ? .idle : .ready)
+        self.outdated = demoPrevious
+        if let demoProgress {
+            self._state = .checking
+            self.outdated = true
+            self._progress = demoProgress
+            self.activeRequestID = 0
+        }
     }
 
     // Settings can request a metadata-only refresh. Startup leaves the state unknown.

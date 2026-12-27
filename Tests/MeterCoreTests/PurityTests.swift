@@ -152,10 +152,85 @@ extension QuotaTests {
         }
         let missing = PuritySite(name: "站", latencyMs: 9, countryCode: nil, status: "一致", sameExit: true)
         XCTAssertEqual(PurityText.siteValue(missing), "没查到")
-        XCTAssertFalse(sample("JP", sites: [missing, site("S")]).mainExitCountryMatchesProxy)
+        XCTAssertTrue(sample("JP", sites: [missing, site("S")]).mainExitCountryMatchesProxy)
+        XCTAssertFalse(sample("JP", sites: [missing]).mainExitCountryMatchesProxy)
+        XCTAssertFalse(sample("JP", sites: [site("S"), site("U")]).mainExitCountryMatchesProxy, "main-exit sites disagree")
         XCTAssertFalse(sample(sites: [site("S")]).mainExitCountryMatchesProxy)
         XCTAssertFalse(sample("JP", sites: [site("D"), site("U")]).mainExitCountryMatchesProxy)
         XCTAssertTrue(sample("hk", sites: [site("D"), site("U")]).mainExitCountryMatchesProxy)
+    }
+}
+
+private func at(_ code: String?, _ region: String?, _ city: String?) -> PurityResult {
+    PurityResult(ip: v4, checkedAt: Date(timeIntervalSince1970: 0), proxyCountryCode: code, region: region, city: city,
+                 proxy: false, vpn: false, tor: false, hosting: false, compromised: false)
+}
+
+extension QuotaTests {
+    // The same table as PlaceTexts in the Windows checks.
+    func testPlaceNames() {
+        XCTAssertTrue(PlaceNames.isLoaded, "Assets/place-names.json is found")
+        let regions: [(PurityResult, String)] = [
+            (at("US", "New York", "New York"), "美国 · 纽约 · 支持"), (at("US", "New York", nil), "美国 · 纽约州 · 支持"),
+            (at("US", nil, nil), "美国 · 支持"), (at("us", "WASHINGTON", "seattle"), "美国 · 西雅图 · 支持"),
+            (at("US", "Washington", nil), "美国 · 华盛顿州 · 支持"), (at("US", "District of Columbia", "Washington"), "美国 · 华盛顿 · 支持"),
+            (at("SG", "Central Singapore", "Singapore"), "新加坡 · 支持"), (at("SG", "Singapore", nil), "新加坡 · 支持"),
+            (at("HK", "Hong Kong", "Hong Kong"), "中国香港 · 不支持"), (at("MO", nil, "Macau"), "中国澳门 · 不支持"),
+            (at("LU", nil, "Luxembourg"), "卢森堡 · 支持"), (at("TW", nil, "Taipei"), "中国台湾 · 台北 · 支持"),
+            // The same name in another country, and names missing from the table, stay as they came.
+            (at("GB", nil, "London"), "英国 · 伦敦 · 支持"), (at("CA", "Ontario", "London"), "加拿大 · London · 支持"),
+            (at("US", nil, "Paris"), "美国 · Paris · 支持"), (at("US", "Nowhere", nil), "美国 · Nowhere · 支持"),
+            (at("BR", nil, "São Paulo"), "巴西 · 圣保罗 · 支持"), (at("RU", nil, "Moscow"), "俄罗斯 · 莫斯科 · 不支持"),
+            (at(nil, "New York", "New York"), "没查到")
+        ]
+        for (r, text) in regions {
+            XCTAssertEqual(PurityText.region(r), text)
+            XCTAssertEqual(r.score, at(r.countryCode, nil, nil).score, "a place never changes the score")
+        }
+        let x79 = String(repeating: "x", count: 79)
+        let raw: [(String?, String?)] = [
+            (nil, nil), ("", nil), (" \r\n\t ", nil), ("-", nil), ("\u{0}\u{1b}", nil), ("  New\r\n\tYork ", "New York"),
+            ("New\u{2028}York\u{85}", "New York"), ("New York\u{202e}\u{200b}\u{2066}", "New York"),
+            ("\u{7}Bell\u{1b}[31m", "Bell [31m"), ("Sa\u{303}o Paulo", "São Paulo"),
+            ("a" + String(repeating: "\u{301}", count: 50) + "b", "a\u{301}\u{301}b"), ("\u{fffd}Rome", "Rome"),
+            (x79, x79), (String(repeating: "x", count: 5000), x79 + "…"), ("東京", "東京")
+        ]
+        for (text, name) in raw { XCTAssertEqual(PlaceNames.clean(text), name) }
+        XCTAssertEqual(PlaceNames.clean("Sa\u{303}o")?.unicodeScalars.count, 3)
+        // A damaged or missing table must only cost the translation.
+        for bad in ["", "[]", "{}", #"{"cities":{"US":{"New York":1}},"regions":{}}"#] {
+            XCTAssertTrue(PlaceNames.parse(Data(bad.utf8)) == nil, bad)
+        }
+        XCTAssertEqual(PlaceNames.city("US", "Nowhere"), "Nowhere")
+    }
+
+    // The place is kept only if proxycheck and the sites behind the main exit agree on the country.
+    private func places(_ client: PurityClient) async throws {
+        func from(_ loc: String?, _ ip: String = v4) -> String { "ip=" + ip + (loc.map { "\nloc=" + $0 } ?? "") }
+        let other = "8.8.8.8"
+        let cases: [(String, String, [String], String)] = [
+            ("match", "us", [from("US")], "美国 · 纽约 · 支持"),
+            ("mismatch", "US", [from("DE")], "美国 · 支持"),
+            ("no lookup country", "", [from("US")], "美国 · 支持"),
+            ("no trace country", "US", [from(nil)], "美国 · 支持"),
+            ("only other exit matches", "US", [from("US", other), from("DE")], "美国 · 支持"),
+            ("only other exit differs", "US", [from("DE", other), from("US")], "美国 · 纽约 · 支持"),
+            ("other exit has the only country", "US", [from("US", other), from(nil)], "美国 · 支持"),
+            ("some main sites without country", "US", [from(nil), from("US")], "美国 · 纽约 · 支持"),
+            ("main sites disagree", "US", [from("DE"), from("US")], "美国 · 支持"),
+            ("unsupported", "RU", [from("RU")], "俄罗斯 · New York · 不支持")
+        ]
+        for (name, code, traces, text) in cases {
+            PurityStub.prepare { host in
+                guard let i = hosts.firstIndex(of: host) else {
+                    return Reply(lookup(code: code).replacingOccurrences(of: "Test region", with: "New York").replacingOccurrences(of: "Test city", with: "New York"))
+                }
+                return Reply(traces[min(i, traces.count - 1)])
+            }
+            let (_, r) = try await client.check(apiKey: nil)
+            XCTAssertEqual(r.map { PurityText.region($0) }, text, name)
+            XCTAssertEqual(r?.city == nil, r?.region == nil, name)
+        }
     }
 }
 
@@ -283,6 +358,7 @@ extension QuotaTests {
         defer { PurityStub.prepare() }
         try await requestFlow(client)
         try await responses(client)
+        try await places(client)
         try await failures(client)
         try await cancellations(client)
         try await deadlines(client)
@@ -385,7 +461,7 @@ extension QuotaTests {
             }
             let (_, majority) = try await client.check(apiKey: nil)
             XCTAssertTrue(majority?.ip == v4 && majority?.exitCount == 3 && majority?.countryCode == "HK" && majority?.supported == false)
-            XCTAssertTrue(majority?.proxyCountryCode == nil && majority?.mainExitCountryCode == "DE" && majority?.mainExitCountryMatchesProxy == false)
+            XCTAssertTrue(majority?.proxyCountryCode == nil && majority?.mainExitCountryMatchesProxy == false)
             XCTAssertEqual(majority?.warp, enabled)
             XCTAssertEqual(majority?.score, enabled == true ? 10 : 16)
         }

@@ -58,8 +58,8 @@ public struct PurityResult: Equatable, Sendable, CustomStringConvertible, Custom
     public let ip: String?
     public let checkedAt: Date
     public let proxyCountryCode: String?
-    public let region: String?
-    public let city: String?
+    public var region: String?
+    public var city: String?
     public let provider: String?
     public var networkType: String?
     public var proxy: Bool?
@@ -76,11 +76,11 @@ public struct PurityResult: Equatable, Sendable, CustomStringConvertible, Custom
     public var debugDescription: String { description }
     public var countryCode: String? { proxyCountryCode ?? sites.lazy.compactMap(\.countryCode).first }
     public var country: String { PurityText.chineseCountry(countryCode) }
-    // Only the first site on the winning exit represents it. Never substitute the score's fallback country.
-    public var mainExitCountryCode: String? { sites.first { $0.sameExit == true }?.countryCode }
+    // Every site reached through the main exit that names a country must name the one proxycheck gave.
     public var mainExitCountryMatchesProxy: Bool {
-        guard let mainExitCountryCode, let proxyCountryCode else { return false }
-        return mainExitCountryCode == proxyCountryCode
+        guard let proxyCountryCode else { return false }
+        let seen = Set(sites.filter { $0.sameExit == true }.compactMap(\.countryCode))
+        return seen == [proxyCountryCode]
     }
     public var supported: Bool? { PurityEvaluator.supported(countryCode) }
     public var vpnOrProxy: Bool? {
@@ -138,6 +138,16 @@ public enum PurityEvaluator {
     }
 
     public static func limit(_ score: Int) -> Int { min(99, max(10, score)) }
+
+    // The place comes from proxycheck alone, so it stays only if the sites reached through the main exit name the same
+    // country. A missing country on either side, or two main-exit sites that disagree, drops it.
+    public static func checkPlace(_ r: PurityResult) -> PurityResult {
+        guard !r.mainExitCountryMatchesProxy else { return r }
+        var bare = r
+        bare.region = nil
+        bare.city = nil
+        return bare
+    }
 
     private static func canScore(_ r: PurityResult) -> Bool {
         r.exitCount > 0 && r.proxy != nil && r.vpn != nil && r.tor != nil && r.hosting != nil && r.compromised != nil
@@ -251,7 +261,7 @@ public enum PurityText {
     }
 
     public static func pageDetail(_ state: PurityState, result: PurityResult?, previous: Bool) -> String {
-        if state == .ready && previous { return "网络有变化，下面是上次结果，可能已不准确。" }
+        if state == .ready && previous { return "下面是上次结果，网络可能已经变化。" }
         guard let result, !previous else { return detail(state) }
         return state == .ready ? resultDetail(result) : title(state) + "。" + detail(state)
     }
@@ -306,8 +316,20 @@ public enum PurityText {
         r.hosting == true && r.lineType != "机房托管线路" ? r.lineType + " · 识别为机房" : r.lineType
     }
 
-    public static func region(_ r: PurityResult) -> String {
-        r.country == "未知" ? notFound : r.country + (r.supported == false ? " · 不支持" : " · 支持")
+    // City, else state or province, for reference only. Nil when unknown or when it only repeats the country.
+    public static func place(_ r: PurityResult) -> String? {
+        guard r.country != "未知" else { return nil }
+        let name = PlaceNames.city(r.countryCode, r.city) ?? PlaceNames.region(r.countryCode, r.region)
+        return name == r.country ? nil : name
+    }
+
+    public static func region(_ r: PurityResult) -> String { region(r, place: place(r)) }
+
+    // The panel passes a shortened place when the full one does not fit.
+    public static func region(_ r: PurityResult, place: String?) -> String {
+        guard r.country != "未知" else { return notFound }
+        let middle = place.map { " · " + $0 } ?? ""
+        return r.country + middle + (r.supported == false ? " · 不支持" : " · 支持")
     }
 
     public static func vpnProxy(_ r: PurityResult) -> String {
