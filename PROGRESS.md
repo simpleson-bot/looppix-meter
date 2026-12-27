@@ -1,6 +1,6 @@
 # Looppix Meter 开发进度
 
-更新于 2026-12-28 · 当前 Windows 0.9.9 开发中、Mac 0.9.8 测试版
+更新于 2026-12-28 · Windows 0.9.9 开发中，Mac 0.9.9 代码已写好、尚未在 Mac 编译和测试，可下载的是 Mac 0.9.8
 
 ## 现在做到哪里
 
@@ -8,16 +8,18 @@
 |---|---|---|
 | Codex 额度、重置机会、Token 分布 | 已完成 | 已完成 |
 | Antigravity 额度 | 已完成 | 已完成，未实测真实额度 |
-| Claude 额度 | 0.9.9 开发中：底层、面板和设置已完成，未发布 | 还没有 |
-| Claude 本机 Token 分布 | 0.9.9 开发中：面板卡片和用量分析已完成，未发布 | 还没有 |
-| 预计用完时间、额度提醒 | 0.9.9 开发中：已完成，提醒默认开启，未发布 | 还没有 |
-| 分享周报 | 0.9.9 开发中：Claude、Codex 或合并统计，预览窗、复制和保存已完成，未发布 | 还没有，共用样例 `weekly-report-cases.json` 已备好，含 Claude 和合并 |
-| 网络纯净度 | 六站检测、新版界面、逐站进度和出口城市已完成，未实测真实网络。0.9.9 起打分用新规则 | 六站检测、评分、逐站进度和城市显示已用模拟数据检查，未实测真实网络 |
-| 线路对比 | 0.9.9 开发中：网络页底部可展开的对比、改名、删除已完成，未发布 | 还没有 |
-| 应用内更新 | 已配置主备公钥，0.9.7 更新清单已签名发布 | 只提醒，不下载安装。已在 Mac 上编译并用模拟数据实测，更新清单未发布 |
+| Claude 额度 | 0.9.9 开发中：底层、面板和设置已完成，未发布 | 0.9.9 代码已写好，未编译测试 |
+| Claude 本机 Token 分布 | 0.9.9 开发中：面板卡片和用量分析已完成，未发布 | 0.9.9 代码已写好，未编译测试 |
+| 预计用完时间、额度提醒 | 0.9.9 开发中：已完成，提醒默认开启，未发布 | 0.9.9 代码已写好，未编译测试 |
+| 分享周报 | 0.9.9 开发中：Claude、Codex 或合并统计，预览窗、复制和保存已完成，未发布 | 0.9.9 代码已写好，未编译测试。和 Windows 共用样例 `weekly-report-cases.json` |
+| 网络纯净度 | 六站检测、新版界面、逐站进度和出口城市已完成，未实测真实网络。0.9.9 起打分用新规则 | 六站检测、评分、逐站进度和城市显示已用模拟数据检查，未实测真实网络。0.9.9 改用和 Windows 相同的新规则，未编译测试 |
+| 线路对比 | 0.9.9 开发中：网络页底部可展开的对比、改名、删除已完成，未发布 | 0.9.9 代码已写好，未编译测试 |
+| 应用内更新 | 已配置主备公钥，0.9.7 更新清单已签名发布 | 只提醒，不下载安装。0.9.8 已由项目主人真实安装，联网检查更新正常 |
 
 - **Windows**：.NET 10 + Avalonia 12。核心检查 2315 项通过（含 Mac 签名工具和清单隔离检查），离屏检查深浅色分跑各 12522 项通过（各 631 个窗口）。以上使用模拟数据。此前 0.9.7 的安装、升级、启动和额度读取在一台 Windows 11（x64）电脑上实测过。
 - **Mac**：SwiftUI + AppKit，Apple 芯片、macOS 14 起。0.9.8（构建号 19）在 Apple 芯片 Mac 上通过核心检查（48 个场景、1375 条断言）、591 项应用模型检查、发布版构建、包内城市译名和布局检查。生成 228 张预览图，含 30 张更新提醒图。
+  - 0.9.8 已由项目主人在 Mac 上真实安装，并确认联网检查更新正常。
+  - **0.9.9（构建号 23）的代码在一台没有 Swift 的 Windows 电脑上写成，没有编译过，核心检查、应用模型检查、预览图和实机都还没跑。** 只做过 Python 语法检查、合并文件的重名和括号核对、密钥扫描和文档链接核对。
   - 0.9.7（构建号 18）在 Apple 芯片 Mac 上通过核心检查（41 个场景、1073 条断言）、557 项应用模型检查、发布版构建和包内城市译名检查。模拟数据生成 198 张预览图，深浅色四档字号的布局检查通过。实机预览中设置窗口与面板右上角对齐，点返回箭头或按 Esc 均可回到面板。关闭窗口动画并在关闭设置前显示面板后，复测未再采样到两个窗口同时消失的空档。
 
 ## 还没验证
@@ -31,7 +33,8 @@
 - Windows 六站检测和 proxycheck 只在一台电脑的一条线路上实测成功过一次，尚未实测各类 VPN 节点、断网恢复和睡眠唤醒。新版界面和检测中的逐站进度只做过离屏渲染检查，没有在真实窗口、小屏幕、高 DPI 和读屏软件下试过。出口城市只用模拟数据检查过，没有核对真实线路的城市准不准。从面板进设置和返回的位置、焦点和切换过程，已在一台 125% 缩放的单屏 Windows 11 上用预览模式实测。150% 缩放、小屏和副屏只核对过位置计算。
 - Mac 网络页已在同一套界面代码的 420 点高测试窗口中验证滚轮上下滚动及标题固定。未在真实小屏、副屏上验证，未完整测试键盘导航和读屏。
 - Mac 上的真实 Antigravity 额度。真实网络检测、钥匙串读写、断网恢复和睡眠唤醒还没有逐项实测记录。
-- Mac 0.9.8 还未验证线上清单、真实系统代理和重定向、读屏播报及完整键盘焦点顺序。未安装或升级到这一版。
+- Mac 0.9.9 的全部新内容：能否编译，三个标签的宽度和切换，真实 Claude 额度和记录，系统通知的权限询问和点击，周报的复制和保存，新设置窗口的外观、返回和旁白，睡眠唤醒，以及退出后有没有遗留进程。
+- Mac 0.9.8 还未逐项验证真实系统代理和重定向、读屏播报及完整键盘焦点顺序。
 - Mac 0.9.8 发布版仍有两处异步代码使用锁的警告（Antigravity.swift），切换到 Swift 6 语言模式前需要处理。
 - 两个系统的安装包都没有正式代码签名，Mac 版没有公证。
 
@@ -59,13 +62,13 @@
 
 纯净度只在点“检测”后并发访问 `api.anthropic.com`、`claude.ai`、`platform.claude.com`、`anthropic.auth0.com`、`challenges.cloudflare.com`、`chatgpt.com`，再向 `proxycheck.io` 查询主出口。两端都已停用 ipify.org，改为从 96 分起扣，支持 IPv4 和 IPv6。0.9.7 起在“出口地区”显示城市。城市和州省的中文名在 `Assets/place-names.json`，按国家代码和英文名查找、忽略大小写，两端共用一份：Windows 嵌入程序，Mac 由 `Scripts/build.sh` 放进应用包。Mac 找不到文件时显示英文原名。详见 [Windows 说明](Windows/README.md#网络纯净度)。
 
-Windows 0.9.9 改用新的打分规则，**Mac 0.9.8 仍是旧规则，两边分数暂时不同**。分数是参考值，不代表 AI 平台的判断。
+0.9.9 改用新的打分规则，两个系统相同。**已发布的 Mac 0.9.8 仍是旧规则，分数可能不同**。分数是参考值，不代表 AI 平台的判断。
 
 - 机房扣 24，VPN 或代理扣 32，新增最近攻击记录扣 8，其余扣分不变。Tor 最高 20，没法确认是家庭宽带最高 88，有网站没响应最高 89。
 - 机房除了看 proxycheck 的标记和类型，还用自带名单 `Windows/Assets/hosting-asns.bin` 补认，例如 proxycheck 没认出的 Hetzner 新加坡（AS215859）。proxycheck 说是家庭或手机网络且没标机房时不用名单。名单有 12538 个编号，约 12 KB，取自 ipverse/as-metadata 的提交 `506aa4a`（2026-12-27，CC0 1.0）。带 SHA-256 校验，读不到就当作没有。用 `Windows/Scripts/update-hosting-asns.py` 更新。
-- `Tests/MeterCoreTests/Fixtures/review-rules.json` 是跨周期提醒、重置时间小幅后移（`drift`）、周报可比性和项目名隐私的共用样例，Windows 检查已读取，Mac 还没接入。
-- Windows 已统一用词：家庭宽带、机房线路、其他线路、已结束、还在进行、额度充足时的颜色。Mac 0.9.8 仍是旧词，`PurityTests.swift` 也断言旧词，Mac 改界面时一起改。
-- 打分样例在 `Tests/MeterCoreTests/Fixtures/purity-score-cases.json`，供 Mac 以后对照，Mac 测试现在不读它。`purity-cases.json` 里的 `windowsScore` 仍是旧规则的分数，Mac 测试在用，Mac 改规则前不要动。
+- `Tests/MeterCoreTests/Fixtures/review-rules.json` 是跨周期提醒、重置时间小幅后移（`drift`）、周报可比性和项目名隐私的共用样例，两边检查都读取，Mac 部分还没运行过。
+- 0.9.9 两边统一用词：家庭宽带、机房线路、其他线路、已结束、还在进行、额度充足时的颜色。
+- 打分样例在 `Tests/MeterCoreTests/Fixtures/purity-score-cases.json`，两边检查都读它。`purity-cases.json` 里的 `windowsScore` 是 0.9.8 及以前旧规则的分数。
 
 准备 .NET 10 SDK 和 Python 3。在仓库根目录运行，最后一条启动模拟界面，不连接账号：
 
@@ -106,6 +109,16 @@ dotnet run --project Windows/LooppixMeter.Sign -c Release -- sign draft.json pri
 
 ## Mac 开发
 
+### 0.9.9 界面（构建号 23，未编译测试）
+
+- 正式启动用 `MeterModel(live: true)`。不写 `live` 时，模型不会启动真实的 Claude Code、不读记录、不发通知，预览和检查都靠这一点。
+- 标签、自动选择和“没找到”的判断在 `ToolChoice.swift`。↻、⌘R 和“我已登录，重新读取”都调用 `refreshTool(_:)`，并带上按钮画出来时的工具。页面已换就不读取，只重画面板。
+- 通知只经过 `QuotaNotices.swift` 的 `QuotaNotifier`，周报的复制和保存只经过 `WeeklyWindow.swift` 的 `WeeklyOutlet`。检查里换成假的。
+- 周报图片由 `WeeklyCard.swift` 用 `ImageRenderer` 画成 1080 × 1350，导出时只保留 PNG 必需的数据块。
+- 退出时先返回 `.terminateLater`，在后台等 Codex、Antigravity、Claude 和记录索引收尾，最多 4 秒。
+- 预览画面在 `DemoSamples.swift`（`PanelScene`、`CompareScene`、`WeeklyScene`）和 `PreviewScenes.swift`（`SettingsScene`、`AnalysisScene`）。对应的检查在 `Tests/PanelChecks.swift`，由 `run-app-tests.py` 和 `AppChecks.swift` 一起编译。这些文件会合并成一个，顶层名字不能重复。
+- 机房名单和它的 CC0 说明由 `build.sh` 从 `Windows/Assets` 复制进应用包，`--check-resources` 核对数量 12538。`build.sh` 在签名前执行 `strip -S`，程序里若还有本机用户文件夹路径就停止。
+
 ### 新版本提醒
 
 Mac 只读取独立的 `update-mac-v1.json`，与 Windows 共用两把公钥。验签通过且构建号更高时提供本仓库发布页，供用户点击后用浏览器打开。没有下载安装包、安装或替换文件的逻辑。发布标签限一段英文字母、数字、点、下划线、连字符或波浪号，排除单点及连续两个点。签名前需再次指定预期版本和构建号。示例中的版本是测试值。
@@ -115,9 +128,9 @@ dotnet run --project Windows/LooppixMeter.Sign -c Release -- draft-mac mac-v1.2.
 dotnet run --project Windows/LooppixMeter.Sign -c Release -- sign-mac draft-mac.json primary $externalPrivateKey 1.2.3 42 update-mac-v1.json
 ```
 
-Windows 上用仓库外的一次性测试密钥及临时公钥配置跑过两条命令。固定样例在 `Tests/MeterCoreTests/Fixtures/update-mac-cases.json`，只含测试公钥和四份信封。Swift 新增的 7 个场景已在 Mac 上通过，包括固定样例验签、重定向规则、模拟请求取消和提醒状态变化。尚未发布 Mac 更新清单。
+Windows 上用仓库外的一次性测试密钥及临时公钥配置跑过两条命令。固定样例在 `Tests/MeterCoreTests/Fixtures/update-mac-cases.json`，只含测试公钥和四份信封。Swift 新增的 7 个场景已在 Mac 上通过，包括固定样例验签、重定向规则、模拟请求取消和提醒状态变化。
 
-实机预览中，圆点出现和消失时面板均为 340 × 572 点。关闭后再次点击“有新版本 1.2.3…”仍定位到“软件更新”。“去下载”用 Safari 打开仓库发布列表。“以后再说”收起说明并保留圆点，“跳过这个版本”清除圆点和菜单项。长说明能单独滚动到第 24 条。从面板进入设置时，箭头和 Esc 均可返回。用 `--show-settings` 直接打开时，箭头打开面板，Esc 只关闭设置。
+实机预览中，圆点出现和消失时面板均为 340 × 572 点。关闭后再次点击“有新版本 1.2.3…”仍定位到“软件更新”。“去下载”用 Safari 打开仓库发布列表。“以后再说”收起说明并保留圆点，“跳过这个版本”清除圆点和菜单项。长说明能单独滚动到第 24 条。以上是 0.9.8 的结果。0.9.9 起箭头和 Esc 都回到面板。
 
 界面在 `Sources/LooppixMeter/UpdateSection.swift`，`MeterModel` 长期持有服务，并把启动、网络变化、睡眠、唤醒和退出转给它，沿用原有的网络监听。圆点和菜单项只看 `updateNotice`。圆点叠在“设置”菜单上，不放进菜单的 label，因为 borderlessButton 样式会丢掉里面的自定义视图。“去下载”只打开服务给出的发布页。预览没有这个地址，改为打开仓库的发布列表。
 

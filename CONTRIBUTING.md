@@ -7,7 +7,7 @@
 3. 安装包还没有代码签名，Windows 可能弹出蓝色安全提示。确认是从本仓库下载的，再点“更多信息”→“仍要运行”。公司电脑直接拦截时，请找 IT 处理，不要关闭安全软件。
 4. 在自己的电脑上登录 Codex 或 Antigravity，软件只显示你自己的额度。
 
-目前只在一台 Windows 11（x64）电脑上装过。Windows 10、ARM64 和卸载还没有实机测试。Mac 版没有可下载的安装包。使用说明见 [Windows/README.md](Windows/README.md)。
+目前只在一台 Windows 11（x64）电脑上装过。Windows 10、ARM64 和卸载还没有实机测试。Mac 版从 0.9.8 起有测试安装包，装法见 [Mac 版说明](README.md#mac-版说明)。使用说明见 [Windows/README.md](Windows/README.md)。
 
 ## 反馈问题
 
