@@ -38,6 +38,7 @@ import MeterCore
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.target = self; item.button?.action = #selector(togglePanel)
         item.button?.setAccessibilityLabel("Looppix Meter，剩余额度")
+        panel.animationBehavior = .none
         panel.isFloatingPanel = true; panel.hidesOnDeactivate = false
         panel.level = .floating; panel.isOpaque = false; panel.backgroundColor = .clear
         panel.hasShadow = true; panel.isReleasedWhenClosed = false
@@ -59,7 +60,8 @@ import MeterCore
         model.onChange = { [weak self] in self?.updateItem() }
         model.onShowColorPicker = { [weak self] in self?.closePanel() }
         model.onShowAnalysis = { [weak self] in self?.showAnalysis() }
-        model.onShowToolSettings = { [weak self] in self?.showToolSettings() }
+        model.onShowToolSettings = { [weak self] in self?.showToolSettings(fromPanel: true) }
+        model.onLeaveToolSettings = { [weak self] escape in self?.leaveToolSettings(escape: escape) }
         model.onShowUsagePart = { [weak self] grouping, part in
             guard let self else { return }
             self.analysis.days = 7; self.analysis.byConversation = false
@@ -80,6 +82,7 @@ import MeterCore
         } else if !args.contains("--render-previews") && !args.contains("--surface-demo") && !args.contains("--analysis-demo") { model.start(); analysis.start() }
         updateItem()
         if args.contains("--show-analysis") { showAnalysis() }
+        if args.contains("--show-settings") { showToolSettings(fromPanel: false) }
         if args.contains("--analysis-demo") { model.applyPreview(.green); showAnalysis(sample: UsageAnalysisModel.sample(empty: args.contains("--empty"))) }
         if args.contains("--surface-demo") { model.applyPreview(.green); demoWindow = makeSurfaceDemo(theme: args.contains("--light") ? "light" : "dark") }
         if args.contains("--show") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.togglePanel() } }
@@ -104,18 +107,47 @@ import MeterCore
         NSApp.activate(ignoringOtherApps: true); analysisWindow?.makeKeyAndOrderFront(nil)
     }
     // Opening this window only asks whether a key exists; the key itself is read when the user presses the check button.
-    private func showToolSettings() {
-        closePanel()
-        if toolSettingsWindow == nil {
-            let window = UsageAnalysisWindow(contentRect: NSRect(origin: .zero, size: ToolSettingsView.size), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-            window.title = "Looppix Meter · Antigravity 与网络检测"; window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: ToolSettingsView(model: model, form: keyForm))
-            window.center(); toolSettingsWindow = window
+    // From the panel it takes the panel's place; from anywhere else it opens in the middle.
+    private func showToolSettings(fromPanel: Bool) {
+        model.settingsFromPanel = fromPanel
+        let window: NSWindow = toolSettingsWindow ?? makeToolSettingsWindow()
+        toolSettingsWindow = window
+        window.appearance = model.preferredAppearance
+        let alreadyOpen = window.isVisible
+        if !alreadyOpen { keyForm.reset() }
+        if fromPanel, let screen = panel.screen ?? NSScreen.main {
+            let size = window.frameRect(forContentRect: NSRect(origin: .zero, size: ToolSettingsView.size)).size
+            window.setFrame(SettingsPlacement.frame(size: size, panel: panel.frame, visible: screen.visibleFrame), display: alreadyOpen)
+        } else if !alreadyOpen {
+            window.center()
         }
-        toolSettingsWindow?.appearance = model.preferredAppearance
-        if toolSettingsWindow?.isVisible != true { keyForm.reset() }
-        NSApp.activate(ignoringOtherApps: true); toolSettingsWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
+        // Only now, so that the desktop does not flash between the two.
+        closePanel()
         Task { @MainActor [weak self] in await self?.model.prepareToolSettings() }
+    }
+    private func makeToolSettingsWindow() -> UsageAnalysisWindow {
+        let window = UsageAnalysisWindow(contentRect: NSRect(origin: .zero, size: ToolSettingsView.size), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        window.animationBehavior = .none
+        window.title = "Looppix Meter · 设置"; window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: ToolSettingsView(model: model, form: keyForm))
+        // The window decides the height; a small screen gets a shorter one and the content scrolls.
+        host.sizingOptions = [.minSize]
+        window.contentView = host
+        window.onEscape = { [weak self] in self?.leaveToolSettings(escape: true) }
+        return window
+    }
+    // The arrow always leads to the panel, Esc only if the panel led here. The panel kept its page and results
+    // while hidden, and coming back reads nothing. The window's own close button never gets here.
+    private func leaveToolSettings(escape: Bool) {
+        guard let window = toolSettingsWindow, window.isVisible else { return }
+        if model.settingsFromPanel || !escape {
+            openPanel(refresh: !model.settingsFromPanel)
+            // Present the panel before dismissing the settings window underneath it.
+            panel.displayIfNeeded()
+            CATransaction.flush()
+        }
+        window.close()
     }
     // The lowest remaining valid tool decides colour and number; purity never does.
     private func updateItem() {
@@ -147,6 +179,12 @@ import MeterCore
         let anchor = barWindow.convertToScreen(button.convert(button.bounds, to: nil))
         let screen = barWindow.screen ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let room = max(240, anchor.minY - 6 - visible.minY - 8)
+        if abs(model.panelRoom - room) > 0.5 {
+            // The new limit reaches the measured size on the next pass.
+            model.panelRoom = room
+            DispatchQueue.main.async { [weak self] in self?.positionPanel() }
+        }
         let x = min(max(anchor.midX - size.width / 2, visible.minX + 8), visible.maxX - size.width - 8)
         let y = max(visible.minY + 8, anchor.minY - 6 - size.height)
         let frame = NSRect(x: x, y: y, width: size.width, height: size.height)
@@ -158,7 +196,10 @@ import MeterCore
     }
     @objc private func togglePanel() {
         if panel.isVisible { closePanel(); return }
-        model.refreshAll(panelOpened: true)
+        openPanel(refresh: true)
+    }
+    private func openPanel(refresh: Bool) {
+        if refresh { model.refreshAll(panelOpened: true) }
         positionPanel()
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
@@ -190,6 +231,7 @@ import MeterCore
                 } else if preview.frostControlsVisible { MeterWindowContent(model: preview) }
                 else { MeterPanel(model: preview) }
             }.environment(\.colorScheme, theme == "dark" ? .dark : .light)
+                .environment(\.controlActiveState, .key)
             let host = NSHostingView(rootView: view)
             host.frame = CGRect(origin: .zero, size: host.fittingSize)
             metrics[theme + "-" + name] = ["width": host.frame.width, "height": host.frame.height]
@@ -236,22 +278,28 @@ import MeterCore
                 return preview
             }
             for size in MeterTextSize.allCases {
-                let preview = demo(PurityResult.sample(.highRisk), size: size)
+                let preview = demo(PurityResult.sample(.f), size: size)
                 render(preview, theme: theme, name: "tools-codex-" + size.rawValue)
                 preview.selectTool(.antigravity)
                 render(preview, theme: theme, name: "tools-antigravity-" + size.rawValue)
                 preview.openPurityPage()
                 render(preview, theme: theme, name: "purity-font-" + size.rawValue)
-                preview.togglePurityDetails()
-                render(preview, theme: theme, name: "purity-details-" + size.rawValue)
+                // A low screen: the page keeps its header and scrolls below it.
+                preview.panelRoom = 420
+                render(preview, theme: theme, name: "purity-low-" + size.rawValue)
+                preview.panelRoom = .infinity
                 render(preview, theme: theme, name: "tool-settings-" + size.rawValue, toolSettings: true)
             }
-            for grade in [PurityGrade.veryClean, .clean, .moderate, .elevated, .highRisk, .unknown] {
+            for grade in [PurityGrade.aPlus, .a, .b, .c, .d, .f, .unknown] {
                 let preview = demo(PurityResult.sample(grade), size: .standard); preview.openPurityPage()
                 render(preview, theme: theme, name: "purity-" + grade.rawValue)
             }
-            let idle = demo(nil, size: .standard); idle.openPurityPage()
-            render(idle, theme: theme, name: "purity-idle")
+            for scene in PurityScene.allCases {
+                let preview = scene.model(); preview.applyPreview(.green); preview.appearance = theme
+                preview.textSizeRaw = "standard"; preview.backgroundRaw = "solid"; preview.accentHex = "#199A61"
+                preview.openPurityPage()
+                render(preview, theme: theme, name: "purity-" + scene.rawValue)
+            }
         }
         for theme in ["light", "dark"] {
             for palette in UsageColorScheme.allCases {
@@ -323,7 +371,14 @@ import MeterCore
     }
 }
 
-if CommandLine.arguments.contains("--check-usage") {
+if CommandLine.arguments.contains("--check-resources") {
+    // Run by build.sh and package.sh on the finished app: the place names must come from inside the bundle.
+    let file = PlaceNames.bundledURL?.standardizedFileURL.path ?? ""
+    let folder = Bundle.main.bundleURL.standardizedFileURL.path + "/Contents/Resources/"
+    let found = file.hasPrefix(folder) && PlaceNames.isLoaded && PlaceNames.city("US", "New York") == "纽约" && PlaceNames.region("US", "New York") == "纽约州"
+    print(found ? "Bundled place names: OK" : "Bundled place names: MISSING")
+    exit(found ? 0 : 1)
+} else if CommandLine.arguments.contains("--check-usage") {
     let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CODEX_HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex").path)
     let cache = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Looppix Meter/usage-index-v2.json")
     let index = UsageIndex(codexHome: home, cacheURL: cache)

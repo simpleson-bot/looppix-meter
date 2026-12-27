@@ -474,7 +474,7 @@ struct MeterPanel: View {
     private func showAbout() {
         let alert = NSAlert(); alert.messageText = "Looppix Meter"
         alert.window.appearance = model.preferredAppearance
-        alert.informativeText = "0.9.5 测试版 · LOOPPIX STUDIO\n\n读取 Codex 和 Antigravity 的剩余额度，每五分钟更新。Antigravity 可在设置里关闭。\nToken 分布只统计本机 Codex。\n网络纯净度只在你点“检测”时联网，会把出口地址发给 ipify.org 和 proxycheck.io，结果不保存。\n\n本软件不是 OpenAI、Google 官方产品。\n统计仅在本机保存任务用量元数据。\n不上传对话，不读取登录凭据。\n此测试版尚未完成 Developer ID 公证。"
+        alert.informativeText = "0.9.7 测试版 · LOOPPIX STUDIO\n\n读取 Codex 和 Antigravity 的剩余额度，每五分钟更新。Antigravity 可在设置里关闭。\nToken 分布只统计本机 Codex。\n网络纯净度只在你点“检测”时联网，会访问 6 个 AI 相关网站，再把出口地址发给 proxycheck.io 查询，结果不保存。\n\n本软件不是 OpenAI、Google 官方产品。\n统计仅在本机保存任务用量元数据。\n不上传对话，不读取登录凭据。\n此测试版尚未完成 Developer ID 公证。"
         alert.addButton(withTitle: "知道了"); alert.runModal()
     }
 }

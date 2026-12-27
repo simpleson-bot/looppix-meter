@@ -45,6 +45,18 @@ import MeterCore
     private func show(_ text: String, error: Bool) { notice = text; noticeIsError = error }
 }
 
+// Window frames in screen coordinates, which may be negative on a display to the left.
+enum SettingsPlacement {
+    // Right and top edges line up with the panel, so going there and back stays in one place.
+    static func frame(size: NSSize, panel: NSRect, visible: NSRect) -> NSRect {
+        let width = min(size.width, visible.width)
+        let height = min(size.height, visible.height)
+        let x = min(max(panel.maxX - width, visible.minX), visible.maxX - width)
+        let y = min(max(panel.maxY - height, visible.minY), visible.maxY - height)
+        return NSRect(x: x, y: y, width: width, height: height)
+    }
+}
+
 struct ToolSettingsView: View {
     @ObservedObject var model: MeterModel
     @ObservedObject var form: PurityKeyForm
@@ -52,14 +64,22 @@ struct ToolSettingsView: View {
     static let size = CGSize(width: 420, height: 560)
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                section("Antigravity") { antigravitySection }
-                section("网络纯净度") { puritySection }
-            }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        VStack(spacing: 0) {
+            // Outside the scrolling part, so the way back is always in view.
+            MeterBackHeader(model: model, title: "Antigravity 与网络检测", help: model.settingsFromPanel ? "返回面板（Esc）" : "返回面板", spoken: "返回面板") {
+                model.onLeaveToolSettings?(false)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    section("Antigravity") { antigravitySection }
+                    section("网络纯净度") { puritySection }
+                }.padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 20).frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
-        .frame(width: Self.size.width, height: Self.size.height)
+        .frame(width: Self.size.width)
+        .frame(minHeight: 240, idealHeight: Self.size.height, maxHeight: .infinity, alignment: .top)
         .background(MeterInk.surface(scheme))
+        .onExitCommand { model.onLeaveToolSettings?(true) }
         .preferredColorScheme(model.appearance == "dark" ? .dark : model.appearance == "light" ? .light : nil)
     }
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

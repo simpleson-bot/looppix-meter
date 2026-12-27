@@ -100,7 +100,7 @@ public final class CodexRPC: @unchecked Sendable {
             guard let result = message["result"] as? [String: Any] else { throw ReaderError.invalidResponse }
             return result
         }
-        try send(["id": 1, "method": "initialize", "params": ["clientInfo": ["name": "looppix_meter", "title": "Looppix Meter", "version": "0.9.5"]]])
+        try send(["id": 1, "method": "initialize", "params": ["clientInfo": ["name": "looppix_meter", "title": "Looppix Meter", "version": "0.9.7"]]])
         _ = try response(1)
         try send(["method": "initialized", "params": [:]])
         try send(["id": 2, "method": "account/rateLimits/read"])

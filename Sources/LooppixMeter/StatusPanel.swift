@@ -8,6 +8,40 @@ final class StatusPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) { onEscape?() }
+    // The purity cards hold little to tab to, so a small screen needs the keys. Controls with their own use for them come first.
+    override func keyDown(with event: NSEvent) {
+        if !scroll(by: event) { super.keyDown(with: event) }
+    }
+    private func scroll(by event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+              let root = contentView, let view = StatusPanel.scrollable(in: root), let document = view.documentView else { return false }
+        let clip = view.contentView
+        let page = clip.bounds.height * 0.85
+        let bottom = document.frame.height - clip.bounds.height
+        // Distance from the top, whichever way the document counts.
+        var offset = document.isFlipped ? clip.bounds.origin.y : bottom - clip.bounds.origin.y
+        switch event.keyCode {
+        case 125: offset += 40
+        case 126: offset -= 40
+        case 121: offset += page
+        case 116: offset -= page
+        case 115: offset = 0
+        case 119: offset = bottom
+        default: return false
+        }
+        offset = min(max(offset, 0), bottom)
+        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: document.isFlipped ? offset : bottom - offset))
+        view.reflectScrolledClipView(clip)
+        return true
+    }
+    private static func scrollable(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView, let document = scroll.documentView,
+           document.frame.height > scroll.contentView.bounds.height + 1 { return scroll }
+        for child in view.subviews {
+            if let found = scrollable(in: child) { return found }
+        }
+        return nil
+    }
 }
 
 final class ClearMeterHost<Content: View>: NSHostingView<Content> {

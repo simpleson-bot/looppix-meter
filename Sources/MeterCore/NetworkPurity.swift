@@ -1,4 +1,5 @@
 import CoreFoundation
+import Darwin
 import Foundation
 #if canImport(Security)
 import Security
@@ -7,262 +8,39 @@ import Security
 import LocalAuthentication
 #endif
 
-public enum PurityState: String, Codable, Equatable, Sendable {
-    case idle, checking, ready, offline, quotaExhausted, rateLimited, needsKey, invalidKey, keyUnreadable, denied, failed
-}
-
-public enum PurityGrade: String, Codable, Equatable, Sendable {
-    case veryClean, clean, moderate, elevated, highRisk, unknown
-}
-
-public enum PurityKeyState: String, Codable, Equatable, Sendable {
-    case unknown, missing, presentUnverified, ready, unreadable
-}
-
-public struct PurityResult: Equatable, Sendable {
-    public let ip: String
-    public let country: String?
-    public let region: String?
-    public let city: String?
-    public let provider: String?
-    public let networkType: String?
-    public let proxy: Bool?
-    public let vpn: Bool?
-    public let tor: Bool?
-    public let hosting: Bool?
-    public let compromised: Bool?
-    public let scraper: Bool?
-    public let anonymous: Bool?
-    public let risk: Double?
-    public let confidence: Double?
-    public let checkedAt: Date
-    public let countryCode: String?
-
-    public var maskedIp: String { IpAddressValidator.maskIPv4(ip) }
-    public var grade: PurityGrade { PurityEvaluator.grade(self) }
-    public var score: Int? { PurityEvaluator.score(self) }
-
-    public init(
-        ip: String,
-        country: String?,
-        region: String?,
-        city: String?,
-        provider: String?,
-        networkType: String?,
-        proxy: Bool?,
-        vpn: Bool?,
-        tor: Bool?,
-        hosting: Bool?,
-        compromised: Bool?,
-        scraper: Bool?,
-        anonymous: Bool?,
-        risk: Double?,
-        confidence: Double?,
-        checkedAt: Date,
-        countryCode: String? = nil
-    ) {
-        self.ip = ip; self.country = country; self.region = region; self.city = city
-        self.provider = provider; self.networkType = networkType
-        self.proxy = proxy; self.vpn = vpn; self.tor = tor; self.hosting = hosting
-        self.compromised = compromised; self.scraper = scraper; self.anonymous = anonymous
-        self.risk = risk; self.confidence = confidence; self.checkedAt = checkedAt
-        self.countryCode = countryCode
-    }
-}
-
-public enum PurityText {
-    public static func title(_ state: PurityState, grade: PurityGrade? = nil) -> String {
-        switch state {
-        case .idle: return "尚未检测"
-        case .checking: return "正在检测"
-        case .ready: return gradeTitle(grade ?? .unknown)
-        case .offline: return "当前没有网络"
-        case .quotaExhausted: return "检测次数已用完"
-        case .rateLimited: return "检测太频繁"
-        case .needsKey: return "需要密钥"
-        case .invalidKey: return "密钥无效"
-        case .keyUnreadable: return "密钥读不出来"
-        case .denied: return "请求被拒绝"
-        case .failed: return "检测失败"
-        }
-    }
-
-    public static func detail(_ state: PurityState, grade: PurityGrade? = nil) -> String {
-        switch state {
-        case .idle: return "点“检测”后，会把当前出口地址发给 ipify.org 和 proxycheck.io 查询。结果不保存，退出软件就清除。"
-        case .checking: return "正在查询出口地址和风险标记，最多等 20 秒。"
-        case .ready: return gradeDetail(grade ?? .unknown)
-        case .offline: return "连上网络后，再点一次“检测”。"
-        case .quotaExhausted: return "该网站的免费次数用完了。请明天再试，或在设置里填入自己的密钥。"
-        case .rateLimited: return "该网站提示请求太快。请稍等一会儿再检测。"
-        case .needsKey: return "该网站拒绝了未登记的 VPN 或代理地址。填入自己的免费密钥后可再试。"
-        case .invalidKey: return "该网站不认已保存的密钥。请到设置里重新填写，或清除后再试。"
-        case .keyUnreadable: return "已保存的密钥读不出来，请到设置里清除后重填。"
-        case .denied: return "该网站没有说明原因。请稍后再试，或换一个网络。"
-        case .failed: return "没能完成查询。请检查网络，稍后再试。"
-        }
-    }
-
-    public static func gradeTitle(_ grade: PurityGrade) -> String {
-        switch grade {
-        case .veryClean: return "很干净"
-        case .clean: return "较干净"
-        case .moderate: return "一般"
-        case .elevated: return "风险偏高"
-        case .highRisk: return "高风险"
-        case .unknown: return "无法判断"
-        }
-    }
-
-    public static func gradeDetail(_ grade: PurityGrade) -> String {
-        switch grade {
-        case .veryClean: return "没有查到风险标记，网站风险分很低。"
-        case .clean: return "没有查到风险标记，网站风险分略高。"
-        case .moderate: return "查到 VPN、机房等标记，或网站风险分偏高。"
-        case .elevated: return "网站风险分较高。"
-        case .highRisk: return "查到代理、Tor、受感染标记，或网站风险分很高。"
-        case .unknown: return "缺少部分信息，给不出可靠等级。"
-        }
-    }
-
-    public static func networkType(_ raw: String?) -> String {
-        switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "residential": return "住宅"
-        case "business": return "商业"
-        case "wireless", "mobile", "cellular": return "移动"
-        case "hosting", "data center", "datacenter": return "机房"
-        default: return "未知"
-        }
-    }
-
-    public static func flag(_ value: Bool?) -> String {
-        guard let value else { return "未知" }
-        return value ? "是" : "否"
-    }
-
-    public static func risk(_ value: Double?) -> String {
-        guard let value else { return "未知" }
-        if value.rounded() == value {
-            return "\(Int(value)) / 100"
-        }
-        return String(format: "%.1f / 100", value)
-    }
-
-    public static func score(_ value: Int?) -> String {
-        guard let value else { return "数值未知" }
-        return "\(value)"
-    }
-
-    public static func scoreSpoken(_ value: Int?) -> String {
-        guard let value else { return "数值未知" }
-        return "纯净度 \(value)，满分 100，越高越干净"
-    }
-
-    // A ready state restored after a network change or wake still describes the old route.
-    public static func pageTitle(_ state: PurityState, result: PurityResult?, previous: Bool) -> String {
-        if state == .ready && previous { return "需要重新检测" }
-        return title(state, grade: result?.grade)
-    }
-
-    public static func pageDetail(_ state: PurityState, result: PurityResult?, previous: Bool) -> String {
-        if state == .ready && previous { return "网络有变化，下面是上次结果，可能已不准确。" }
-        if let result, !previous { return resultDetail(result) }
-        return detail(state, grade: result?.grade)
-    }
-
-    // Every flag that was found, for the part of the page that is always visible.
-    public static func foundFlags(_ result: PurityResult) -> String? {
-        var names: [String] = []
-        if result.vpn == true { names.append("VPN") }
-        if result.proxy == true { names.append("代理") }
-        if result.tor == true { names.append("Tor") }
-        if let other = otherFlags(result) { names.append(other) }
-        return names.isEmpty ? nil : names.joined(separator: "、")
-    }
-
-    // Gives the actual reason: the flags that were found, the website's score, or both when the flags alone would grade higher.
-    public static func resultDetail(_ result: PurityResult) -> String {
-        let grade = result.grade
-        let level: String
-        switch grade {
-        case .moderate: level = "偏高"
-        case .elevated: level = "较高"
-        case .highRisk: level = "很高"
-        case .veryClean, .clean, .unknown: level = ""
-        }
-        if let found = foundFlags(result) {
-            let scoreToo = !PurityEvaluator.hasHighRiskFlag(result) && (grade == .elevated || grade == .highRisk)
-            return "查到这些标记：" + found + (scoreToo ? "；网站风险分也" + level : "")
-        }
-        if level.isEmpty { return gradeDetail(grade) }
-        return "网站风险分" + level + "，" + (PurityEvaluator.allFlagsKnown(result) ? "但没有查到风险标记。" : "部分标记没有结果。")
-    }
-
-    public static func keyStatus(_ state: PurityKeyState) -> String {
-        switch state {
-        case .unknown: return "尚未确认"
-        case .missing: return "未填写"
-        case .presentUnverified: return "已保存，尚未读取"
-        case .ready: return "已保存，可以读取"
-        case .unreadable: return "已保存，但读不出来"
-        }
-    }
-
-    public static func keyDetail(_ state: PurityKeyState) -> String {
-        switch state {
-        case .unknown: return "尚未确认钥匙串里是否保存了密钥。可以重新查询；直接保存会覆盖可能已有的密钥。"
-        case .missing: return "不填也能检测，但该网站可能拒绝 VPN 或代理地址。"
-        case .presentUnverified: return "钥匙串里有密钥。点“检测”时才会读取，系统可能会请你允许。"
-        case .ready: return "最近一次检测已读到密钥。该网站是否认可，以检测结果为准。"
-        case .unreadable: return "如果刚才拒绝了系统提示，可以再检测一次；否则请清除后重填。"
-        }
-    }
-
-    public static func keySaveTitle(_ state: PurityKeyState) -> String {
-        switch state {
-        case .unknown, .missing: return "保存"
-        case .presentUnverified, .ready, .unreadable: return "替换"
-        }
-    }
-
-    // Never includes the underlying error, which could describe the stored item.
-    public static func keyFailure(_ error: Error, clearing: Bool) -> String {
-        if let known = error as? PurityKeyStoreError, known == .busy {
-            return "上一次保存或清除还没结束，这次没有生效。请稍后再试。"
-        }
-        return clearing ? "没能清除，密钥可能还在。请重试。" : "没能保存，新密钥没有生效。请重试。"
-    }
-
-    // macOS already knows country names in Chinese; provinces, cities and unknown codes keep the original text.
-    public static func chineseCountry(code: String?, name: String) -> String {
-        guard let code, code.count == 2, code.allSatisfy({ $0.isASCII && $0.isLetter }) else { return name }
-        let upper = code.uppercased()
-        guard upper != "ZZ", let shown = Locale(identifier: "zh_CN").localizedString(forRegionCode: upper),
-              shown.unicodeScalars.contains(where: { $0.value >= 0x4E00 && $0.value <= 0x9FFF }) else { return name }
-        return shown
-    }
-
-    public static func place(_ result: PurityResult) -> String {
-        var unique: [String] = []
-        for part in [result.country, result.region, result.city].compactMap({ $0 }) where !unique.contains(part) {
-            unique.append(part)
-        }
-        if let country = result.country { unique[0] = chineseCountry(code: result.countryCode, name: country) }
-        return unique.isEmpty ? "未知" : unique.joined(separator: " · ")
-    }
-
-    public static func otherFlags(_ result: PurityResult) -> String? {
-        let names = [
-            (result.hosting, "机房"),
-            (result.compromised, "受感染"),
-            (result.scraper, "爬虫"),
-            (result.anonymous, "匿名")
-        ].compactMap { $0.0 == true ? $0.1 : nil }
-        return names.isEmpty ? nil : names.joined(separator: "、")
-    }
-}
-
 public enum IpAddressValidator {
+    public static func parsePublic(_ raw: String?) -> String? {
+        guard let ip = raw?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        guard ip.contains(":") else { return parsePublicIPv4(ip) }
+        guard var address = ipv6(ip) else { return nil }
+        let b = withUnsafeBytes(of: address) { Array($0) }
+        // Global unicast, excluding IETF assignments, documentation, 6to4 and 6bone.
+        guard b[0] & 0xe0 == 0x20,
+              !(b[0] == 0x20 && b[1] == 1 && (b[2] <= 1 || (b[2] == 0x0d && b[3] == 0xb8))),
+              !(b[0] == 0x20 && b[1] == 2),
+              !(b[0] == 0x3f && (b[1] == 0xfe || (b[1] == 0xff && b[2] < 0x10))) else { return nil }
+        var text = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+        guard inet_ntop(AF_INET6, &address, &text, socklen_t(INET6_ADDRSTRLEN)) != nil else { return nil }
+        return String(cString: text)
+    }
+
+    private static func ipv6(_ ip: String) -> in6_addr? {
+        guard ip.allSatisfy({ $0 == ":" || $0 == "." || ($0.isASCII && $0.isHexDigit) }) else { return nil }
+        var address = in6_addr()
+        guard ip.withCString({ inet_pton(AF_INET6, $0, &address) }) == 1 else { return nil }
+        return address
+    }
+
+    public static func mask(_ ip: String?) -> String {
+        guard let ip else { return "未知" }
+        guard ip.contains(":") else { return maskIPv4(ip) }
+        guard let address = ipv6(ip) else { return "*:*:*" }
+        let b = withUnsafeBytes(of: address) { Array($0) }
+        let first = Int(b[0]) * 256 + Int(b[1])
+        let second = Int(b[2]) * 256 + Int(b[3])
+        return "\(String(first, radix: 16)):\(String(second, radix: 16)):*"
+    }
+
     public static func parsePublicIPv4(_ raw: String?) -> String? {
         guard let octets = parseCanonicalOctets(raw) else { return nil }
         if isNonPublicIPv4(octets.0, octets.1, octets.2, octets.3) { return nil }
@@ -311,67 +89,14 @@ public enum IpAddressValidator {
     }
 }
 
-public enum PurityEvaluator {
-    // The whole-number score is the only thing that decides the grade, so the two can never disagree.
-    // Clean grades also need every flag to be known; without a score only a flag that was found can give a grade.
-    public static func grade(_ result: PurityResult) -> PurityGrade {
-        guard let value = number(result) else {
-            if hasHighRiskFlag(result) { return .highRisk }
-            return hasMediumFlag(result) ? .moderate : .unknown
-        }
-        if value < 25 { return .highRisk }
-        if value < 50 { return .elevated }
-        if value < 75 { return .moderate }
-        guard allFlagsKnown(result) else { return .unknown }
-        return value < 90 ? .clean : .veryClean
-    }
-
-    public static func grade(
-        proxy: Bool?,
-        vpn: Bool?,
-        tor: Bool?,
-        hosting: Bool?,
-        compromised: Bool?,
-        scraper: Bool?,
-        anonymous: Bool?,
-        risk: Double?
-    ) -> PurityGrade {
-        grade(PurityResult(
-            ip: "", country: nil, region: nil, city: nil, provider: nil, networkType: nil,
-            proxy: proxy, vpn: vpn, tor: tor, hosting: hosting, compromised: compromised,
-            scraper: scraper, anonymous: anonymous, risk: risk, confidence: nil, checkedAt: Date(timeIntervalSince1970: 0)
-        ))
-    }
-
-    public static func hasHighRiskFlag(_ result: PurityResult) -> Bool {
-        result.proxy == true || result.tor == true || result.compromised == true
-    }
-
-    private static func hasMediumFlag(_ result: PurityResult) -> Bool {
-        result.vpn == true || result.hosting == true || result.scraper == true || result.anonymous == true
-    }
-
-    public static func allFlagsKnown(_ result: PurityResult) -> Bool {
-        let flags: [Bool?] = [result.proxy, result.vpn, result.tor, result.hosting, result.compromised, result.scraper, result.anonymous]
-        return flags.allSatisfy { $0 != nil }
-    }
-
-    // The displayed number, higher is cleaner. No risk score or no reliable grade means no number; never fall back to 0 or 100.
-    public static func score(_ result: PurityResult) -> Int? {
-        grade(result) == .unknown ? nil : number(result)
-    }
-
-    // 100 minus the website's risk score, rounded, then capped by what was found: proxy, Tor or compromised allow
-    // at most 24; VPN, hosting, scraper or anonymous at most 74.
-    private static func number(_ result: PurityResult) -> Int? {
-        guard let risk = result.risk, risk.isFinite else { return nil }
-        let cap: Double = hasHighRiskFlag(result) ? 24 : (hasMediumFlag(result) ? 74 : 100)
-        let rounded = (100 - risk).rounded(.toNearestOrAwayFromZero)
-        return Int(min(cap, max(0, rounded)))
-    }
-}
-
 public enum PurityParser {
+    static func countryCode(_ raw: String?) -> String? {
+        guard let code = raw?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
+              code.count == 2, code != "XX", code != "ZZ",
+              code.allSatisfy({ $0.isASCII && $0.isLetter }) else { return nil }
+        return code
+    }
+
     public static func parseProxyCheck(
         requestedIp: String,
         statusCode: Int,
@@ -390,32 +115,29 @@ public enum PurityParser {
         if status == "error" || statusCode == 400 {
             return (.failed, nil)
         }
-        guard statusCode == 200, status == "ok" || status == "warning",
-              let entry = root[requestedIp] as? [String: Any] else {
-            return (.failed, nil)
+        guard statusCode == 200, status == "ok" || status == "warning" else { return (.failed, nil) }
+        var item = root[requestedIp]
+        if item == nil, requestedIp.contains(":"), let canonical = IpAddressValidator.parsePublic(requestedIp) {
+            item = root.first { IpAddressValidator.parsePublic($0.key) == canonical }?.value
         }
+        guard let entry = item as? [String: Any] else { return (.failed, nil) }
         let network = entry["network"] as? [String: Any]
         let location = entry["location"] as? [String: Any]
         let detections = entry["detections"] as? [String: Any]
         let provider = nonEmpty(network?["provider"] as? String) ?? nonEmpty(network?["organisation"] as? String)
         let result = PurityResult(
             ip: requestedIp,
-            country: nonEmpty(location?["country_name"] as? String),
-            region: nonEmpty(location?["region_name"] as? String),
-            city: nonEmpty(location?["city_name"] as? String),
+            checkedAt: checkedAt,
+            proxyCountryCode: location?["country_code"] as? String,
+            region: PlaceNames.clean(location?["region_name"] as? String),
+            city: PlaceNames.clean(location?["city_name"] as? String),
             provider: provider,
             networkType: nonEmpty(network?["type"] as? String),
             proxy: strictBool(detections?["proxy"]),
             vpn: strictBool(detections?["vpn"]),
             tor: strictBool(detections?["tor"]),
             hosting: strictBool(detections?["hosting"]),
-            compromised: strictBool(detections?["compromised"]),
-            scraper: strictBool(detections?["scraper"]),
-            anonymous: strictBool(detections?["anonymous"]),
-            risk: boundedScore(detections?["risk"]),
-            confidence: boundedScore(detections?["confidence"]),
-            checkedAt: checkedAt,
-            countryCode: nonEmpty(location?["country_code"] as? String)
+            compromised: strictBool(detections?["compromised"])
         )
         return (.ready, result)
     }
@@ -446,12 +168,6 @@ public enum PurityParser {
     private static func strictBool(_ value: Any?) -> Bool? {
         guard let num = value as? NSNumber, CFGetTypeID(num) == CFBooleanGetTypeID() else { return nil }
         return num.boolValue
-    }
-
-    private static func boundedScore(_ value: Any?) -> Double? {
-        guard let num = value as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID() else { return nil }
-        let n = num.doubleValue
-        return n.isFinite && n >= 0 && n <= 100 ? n : nil
     }
 }
 
@@ -673,15 +389,16 @@ public final class MemoryPurityKeyStore: PurityKeyStore, @unchecked Sendable {
     }
 }
 
-public final class PurityClient: @unchecked Sendable {
-    public static let userAgent = "LooppixMeter/0.9.5"
+public final class PurityClient: Sendable {
+    public static let userAgent = "LooppixMeter/0.9.7"
     public static let maxResponseBytes = 64 * 1024
-    private static let ipifyURL = URL(string: "https://api.ipify.org?format=json")!
-    private static let proxyCheckQueryAllowed: CharacterSet = {
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~")
-        return allowed
-    }()
+    public static let targets: [(host: String, name: String)] = [
+        ("api.anthropic.com", "Claude 接口"), ("claude.ai", "Claude 网页"), ("platform.claude.com", "Claude 控制台"),
+        ("anthropic.auth0.com", "Claude 登录"), ("challenges.cloudflare.com", "人机验证"), ("chatgpt.com", "ChatGPT")
+    ]
+    private static let proxyCheckQueryAllowed = CharacterSet(
+        charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
+    )
 
     private enum FetchError: Error {
         case cancelled
@@ -798,7 +515,9 @@ public final class PurityClient: @unchecked Sendable {
 
     public static func makeSessionConfiguration(timeout: TimeInterval, protocolClasses: [AnyClass]? = nil) -> URLSessionConfiguration {
         let config = URLSessionConfiguration.ephemeral
+        // A fresh ephemeral session per request leaves the system proxy settings intact.
         config.urlCache = nil
+        config.urlCredentialStorage = nil
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
@@ -808,64 +527,132 @@ public final class PurityClient: @unchecked Sendable {
             "User-Agent": userAgent,
             "Accept-Encoding": "identity"
         ]
-        config.timeoutIntervalForRequest = max(0.1, timeout)
-        config.timeoutIntervalForResource = max(0.1, timeout)
+        config.timeoutIntervalForRequest = timeout
+        config.timeoutIntervalForResource = timeout
         if let protocolClasses {
             config.protocolClasses = protocolClasses
         }
         return config
     }
 
+    private struct Trace: Sendable, CustomStringConvertible {
+        let index: Int
+        var ip: String?
+        var latencyMs: Int?
+        var countryCode: String?
+        var warp: Bool?
+
+        var description: String { PurityClient.targets[index].name }
+        var step: PurityStep {
+            PurityStep(name: description, state: ip == nil ? .silent : .answered, latencyMs: latencyMs, countryCode: countryCode)
+        }
+        func site(main: String?) -> PuritySite {
+            let same = ip.map { $0 == main }
+            let status: String
+            if same == nil { status = "无响应" }
+            else if PurityEvaluator.supported(countryCode) == false { status = "不支持地区" }
+            else { status = same == true ? "一致" : "出口不同" }
+            return PuritySite(name: description, latencyMs: latencyMs, countryCode: countryCode, status: status, sameExit: same)
+        }
+    }
+
     public func check(
         apiKey: String?,
         timeout: TimeInterval = 20,
         now: Date = Date(),
-        cancelToken: AntigravityCancelToken? = nil
+        cancelToken: AntigravityCancelToken? = nil,
+        progress: (@Sendable (PurityStep) -> Void)? = nil
     ) async throws -> (state: PurityState, result: PurityResult?) {
-        if cancelToken?.isCancelled == true || Task.isCancelled { throw CancellationError() }
-        let deadline = Date().addingTimeInterval(timeout)
+        try Self.checkCancellation(cancelToken)
+        let deadline = DispatchTime.now() + timeout
+        let traces = try await withThrowingTaskGroup(of: Trace.self) { group in
+            for index in Self.targets.indices {
+                group.addTask { await self.trace(index: index, deadline: deadline, cancelToken: cancelToken) }
+            }
+            var ordered = Self.targets.indices.map { Trace(index: $0) }
+            for try await trace in group {
+                try Self.checkCancellation(cancelToken)
+                ordered[trace.index] = trace
+                progress?(trace.step)
+            }
+            return ordered
+        }
+        try Self.checkCancellation(cancelToken)
+        // Pick the first configured site in a tie, regardless of completion order.
+        let ips = traces.compactMap(\.ip)
+        let counts = Dictionary(grouping: ips, by: { $0 }).mapValues { $0.count }
+        let most = counts.values.max()
+        let main = ips.first { counts[$0] == most }
+        let sites = traces.map { $0.site(main: main) }
+        let warp = traces.lazy.compactMap(\.warp).first
+        let partial = PurityResult(ip: main, checkedAt: now, warp: warp, exitCount: counts.count, sites: sites)
+        guard let ip = main else {
+            if DispatchTime.now() >= deadline { return (.failed, nil) }
+            return (.ready, partial)
+        }
+
+        let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var address = "https://proxycheck.io/v3/\(ip)?ver=24-June-2026&tag=0"
+        if !key.isEmpty {
+            guard let encoded = key.addingPercentEncoding(withAllowedCharacters: Self.proxyCheckQueryAllowed) else {
+                return (.failed, partial)
+            }
+            address += "&key=" + encoded
+        }
+        guard let url = URL(string: address) else { return (.failed, partial) }
         do {
-            let step1 = try await getBounded(url: Self.ipifyURL, deadline: deadline, cancelToken: cancelToken)
-            guard step1.statusCode == 200,
-                  let ipObj = (try? JSONSerialization.jsonObject(with: step1.body)) as? [String: Any],
-                  let publicIp = IpAddressValidator.parsePublicIPv4(ipObj["ip"] as? String) else {
-                return (.failed, nil)
-            }
-            if cancelToken?.isCancelled == true || Task.isCancelled { throw CancellationError() }
-            let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let hasKey = trimmedKey?.isEmpty == false
-            var urlString = "https://proxycheck.io/v3/\(publicIp)?ver=24-June-2026&tag=0"
-            if let key = trimmedKey, !key.isEmpty {
-                guard let encodedKey = key.addingPercentEncoding(withAllowedCharacters: Self.proxyCheckQueryAllowed) else {
-                    return (.failed, nil)
-                }
-                urlString += "&key=" + encodedKey
-            }
-            guard let step2URL = URL(string: urlString) else { return (.failed, nil) }
-            let step2 = try await getBounded(url: step2URL, deadline: deadline, cancelToken: cancelToken)
-            return PurityParser.parseProxyCheck(
-                requestedIp: publicIp,
-                statusCode: step2.statusCode,
-                body: step2.body,
-                checkedAt: now,
-                hasKey: hasKey
+            let response = try await getBounded(url: url, deadline: deadline, cancelToken: cancelToken)
+            try Self.checkCancellation(cancelToken)
+            let lookup = PurityParser.parseProxyCheck(
+                requestedIp: ip, statusCode: response.statusCode, body: response.body, checkedAt: now, hasKey: !key.isEmpty
             )
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch FetchError.cancelled {
-            if cancelToken?.isCancelled == true || Task.isCancelled { throw CancellationError() }
-            return (.failed, nil)
+            guard var result = lookup.result else { return (lookup.state, partial) }
+            result.sites = sites
+            result.exitCount = counts.count
+            result.warp = warp
+            return (lookup.state, PurityEvaluator.checkPlace(result))
         } catch {
-            // Never propagate error details because they may include the request URL and API key.
-            if cancelToken?.isCancelled == true || Task.isCancelled { throw CancellationError() }
-            return (.failed, nil)
+            // A URLSession error can include the full URL and key. Never return its description.
+            try Self.checkCancellation(cancelToken)
+            return (.failed, partial)
         }
     }
 
-    private func getBounded(url: URL, deadline: Date, cancelToken: AntigravityCancelToken?) async throws -> HTTPResponse {
-        if cancelToken?.isCancelled == true || Task.isCancelled { throw CancellationError() }
-        let remaining = deadline.timeIntervalSinceNow
-        guard remaining > 0 else { throw FetchError.failed }
+    private static func checkCancellation(_ token: AntigravityCancelToken?) throws {
+        if token?.isCancelled == true || Task.isCancelled { throw CancellationError() }
+    }
+
+    private func trace(index: Int, deadline: DispatchTime, cancelToken: AntigravityCancelToken?) async -> Trace {
+        let start = DispatchTime.now()
+        let end = min(start + .seconds(5), deadline)
+        let silent = Trace(index: index)
+        let url = URL(string: "https://\(Self.targets[index].host)/cdn-cgi/trace")!
+        guard let response = try? await getBounded(url: url, deadline: end, cancelToken: cancelToken),
+              (200..<300).contains(response.statusCode) else { return silent }
+        let elapsed = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
+        var rawIp: String?
+        var code: String?
+        var warp: Bool?
+        for line in String(decoding: response.body, as: UTF8.self).split(whereSeparator: \.isNewline) {
+            guard let split = line.firstIndex(of: "=") else { continue }
+            let value = line[line.index(after: split)...].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty else { continue }
+            switch line[..<split] {
+            case "ip": rawIp = value
+            case "loc": code = PurityParser.countryCode(value)
+            case "warp": warp = value.lowercased() != "off"
+            default: break
+            }
+        }
+        guard let ip = IpAddressValidator.parsePublic(rawIp) else { return silent }
+        return Trace(index: index, ip: ip, latencyMs: elapsed, countryCode: code, warp: warp)
+    }
+
+    private func getBounded(url: URL, deadline: DispatchTime, cancelToken: AntigravityCancelToken?) async throws -> HTTPResponse {
+        try Self.checkCancellation(cancelToken)
+        let start = DispatchTime.now()
+        guard start < deadline else { throw FetchError.failed }
+        let remaining = Double(deadline.uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000_000
 
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: remaining)
         request.httpMethod = "GET"
@@ -876,9 +663,17 @@ public final class PurityClient: @unchecked Sendable {
 
         let config = Self.makeSessionConfiguration(timeout: remaining, protocolClasses: protocolClasses)
         let sessionHolder = SessionHolder()
-        defer { sessionHolder.invalidate() }
+        // Enforce the absolute deadline even if a protocol never calls back.
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        timer.schedule(deadline: deadline)
+        timer.setEventHandler { sessionHolder.cancel() }
+        timer.resume()
+        defer {
+            timer.cancel()
+            sessionHolder.invalidate()
+        }
 
-        return try await withTaskCancellationHandler {
+        let response: HTTPResponse = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 if cancelToken?.isCancelled == true || Task.isCancelled {
                     continuation.resume(throwing: FetchError.cancelled)
@@ -888,7 +683,7 @@ public final class PurityClient: @unchecked Sendable {
                 let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
                 let task = session.dataTask(with: request)
                 sessionHolder.set(session: session, task: task, delegate: delegate)
-                cancelToken?.onCancel { sessionHolder.cancel() }
+                cancelToken?.onCancel { [weak sessionHolder] in sessionHolder?.cancel() }
                 if cancelToken?.isCancelled == true || Task.isCancelled {
                     sessionHolder.cancel()
                     return
@@ -898,6 +693,8 @@ public final class PurityClient: @unchecked Sendable {
         } onCancel: {
             sessionHolder.cancel()
         }
+        guard DispatchTime.now() < deadline else { throw FetchError.failed }
+        return response
     }
 
     private final class SessionHolder: @unchecked Sendable {
@@ -947,12 +744,14 @@ public final class PurityClient: @unchecked Sendable {
 
 public final class PurityService: @unchecked Sendable {
     public typealias Checker = @Sendable (String?, AntigravityCancelToken, Date) async throws -> (state: PurityState, result: PurityResult?)
+    public typealias ProgressHandler = @Sendable (PurityStep) -> Void
+    public typealias ProgressChecker = @Sendable (String?, AntigravityCancelToken, Date, @escaping ProgressHandler) async throws -> (state: PurityState, result: PurityResult?)
     private static let minimumInterval: TimeInterval = 15
 
     private let lock = NSLock()
     // Dedicated serial background queue for all Keychain I/O; UI threads never touch Keychain synchronously.
     private let keyQueue = DispatchQueue(label: "studio.looppix.meter.keychain", qos: .utility)
-    private let checker: Checker?
+    private let checker: ProgressChecker?
     private let keyStore: PurityKeyStore?
     private let clock: @Sendable () -> Date
     private var requestCounter: UInt64 = 0
@@ -968,7 +767,8 @@ public final class PurityService: @unchecked Sendable {
     private var _cachedKeyState: PurityKeyState = .unknown
     private var _state: PurityState = .idle
     private var _result: PurityResult?
-    private var _busy = false
+    private var _progress: [PurityStep]?
+    private var _onProgress: (@Sendable () -> Void)?
     private var beforeCheck: (state: PurityState, outdated: Bool) = (.idle, false)
     private var _onChange: (@Sendable () -> Void)?
 
@@ -979,10 +779,13 @@ public final class PurityService: @unchecked Sendable {
 
     public var state: PurityState { lock.lock(); defer { lock.unlock() }; return _state }
     public var result: PurityResult? { lock.lock(); defer { lock.unlock() }; return _result }
-    public var busy: Bool { lock.lock(); defer { lock.unlock() }; return _busy }
-    public var resultIsPrevious: Bool {
-        lock.lock(); defer { lock.unlock() }
-        return _result != nil && (outdated || _state != .ready)
+    public var busy: Bool { lock.withLock { activeRequestID != nil } }
+    public var resultIsPrevious: Bool { lock.withLock { _result != nil && outdated } }
+    public var progress: [PurityStep]? { lock.withLock { _progress } }
+    // Invalidation only. UI observers re-read the current snapshot on the main actor.
+    public var onProgress: (@Sendable () -> Void)? {
+        get { lock.withLock { _onProgress } }
+        set { lock.withLock { _onProgress = newValue } }
     }
     public var retryAfter: TimeInterval {
         lock.lock(); defer { lock.unlock() }
@@ -1002,209 +805,204 @@ public final class PurityService: @unchecked Sendable {
         case .presentUnverified, .ready, .unreadable: return true
         }
     }
-    public var statusTitle: String { PurityText.title(state, grade: result?.grade) }
-    public var statusDetail: String { PurityText.detail(state, grade: result?.grade) }
-
-    public convenience init(client: PurityClient, keyStore: PurityKeyStore, clock: @escaping @Sendable () -> Date = { Date() }) {
-        self.init(
-            checker: { key, token, at in
-                try await client.check(apiKey: key, now: at, cancelToken: token)
-            },
-            keyStore: keyStore,
-            clock: clock
-        )
+    public var statusTitle: String {
+        lock.withLock {
+            if let result = _result, !outdated { return PurityText.gradeTitle(result.grade) }
+            return PurityText.title(_state, grade: _result?.grade)
+        }
+    }
+    public var statusDetail: String {
+        lock.withLock {
+            if let result = _result, _state == .ready { return PurityText.resultDetail(result) }
+            return PurityText.pageDetail(_state, result: _result, previous: outdated)
+        }
     }
 
-    public init(checker: @escaping Checker, keyStore: PurityKeyStore, clock: @escaping @Sendable () -> Date = { Date() }) {
+    public convenience init(client: PurityClient, keyStore: PurityKeyStore, clock: @escaping @Sendable () -> Date = { Date() }) {
+        self.init(progressChecker: { key, token, at, report in
+            try await client.check(apiKey: key, now: at, cancelToken: token, progress: report)
+        }, keyStore: keyStore, clock: clock)
+    }
+
+    public convenience init(checker: @escaping Checker, keyStore: PurityKeyStore, clock: @escaping @Sendable () -> Date = { Date() }) {
+        self.init(progressChecker: { key, token, at, _ in
+            try await checker(key, token, at)
+        }, keyStore: keyStore, clock: clock)
+    }
+
+    public init(progressChecker checker: @escaping ProgressChecker, keyStore: PurityKeyStore, clock: @escaping @Sendable () -> Date = { Date() }) {
         self.checker = checker
         self.keyStore = keyStore
         self.clock = clock
     }
 
-    // Preview/testing initializer: never makes network requests.
-    public init(demo: PurityResult? = nil, keyStore: PurityKeyStore = MemoryPurityKeyStore()) {
+    // Preview/testing initializer: never makes network requests. With demoProgress it looks like a running check.
+    public init(
+        demo: PurityResult? = nil, keyStore: PurityKeyStore = MemoryPurityKeyStore(),
+        demoState: PurityState? = nil, demoPrevious: Bool = false, demoProgress: [PurityStep]? = nil
+    ) {
         self.checker = nil
         self.keyStore = keyStore
         self.clock = { Date() }
         self._result = demo
-        self._state = demo == nil ? .idle : .ready
+        self._state = demoState ?? (demo == nil ? .idle : .ready)
+        self.outdated = demoPrevious
+        if let demoProgress {
+            self._state = .checking
+            self.outdated = true
+            self._progress = demoProgress
+            self.activeRequestID = 0
+        }
     }
 
     // Settings can request a metadata-only refresh. Startup leaves the state unknown.
     public func refreshKeyState() async {
-        guard let store = keyStore else { return }
-        lock.lock()
-        guard !disposed else { lock.unlock(); return }
-        let startVersion = keyStateVersion
-        lock.unlock()
-        let probed: PurityKeyState = await runOnKeyQueue { store.probeState() }
-        var changed = false
-        var notify: (@Sendable () -> Void)?
-        lock.lock()
-        if !disposed && !keyMutationInProgress && keyStateVersion == startVersion {
-            changed = _cachedKeyState != probed
+        guard let store = keyStore, let version = lock.withLock({ disposed ? nil : keyStateVersion }) else { return }
+        let probed = await runOnKeyQueue { store.probeState() }
+        let notify = lock.withLock { () -> (@Sendable () -> Void)? in
+            guard !disposed, !keyMutationInProgress, keyStateVersion == version, _cachedKeyState != probed else { return nil }
             _cachedKeyState = probed
-            notify = _onChange
+            return _onChange
         }
-        lock.unlock()
-        if changed { notify?() }
+        notify?()
     }
 
     public func check() async {
-        let token: AntigravityCancelToken
-        let startedAt: Date
-        let checkerFn: Checker
-        let myRequestID: UInt64
-        let notify: (@Sendable () -> Void)?
-        let runTask: Task<Void, Never>
-
-        // Reserve busy state and request ID inside the lock BEFORE touching Keychain,
-        // so double-clicks only read Keychain once and key changes/disconnects invalidate immediately.
-        lock.lock()
-        guard let c = checker, !disposed, !_busy, !keyMutationInProgress else {
-            lock.unlock()
-            return
+        guard !Task.isCancelled, let run = beginCheck() else { return }
+        await withTaskCancellationHandler {
+            await run.task.value
+        } onCancel: {
+            self.cancel(requestID: run.id)
         }
-        if !online {
-            _state = .offline
-            let cb = _onChange
+    }
+
+    // Reserve the request before touching Keychain. A second click cannot start a second read.
+    private func beginCheck() -> (id: UInt64, task: Task<Void, Never>)? {
+        lock.lock()
+        guard let checker, !disposed, online, activeRequestID == nil, !keyMutationInProgress else {
             lock.unlock()
-            cb?()
-            return
+            return nil
         }
         let now = clock()
-        if let prev = lastAttempt {
-            let elapsed = now.timeIntervalSince(prev)
-            if elapsed >= 0 && elapsed < Self.minimumInterval {
-                lock.unlock()
-                return
-            }
+        if let prev = lastAttempt, (0..<Self.minimumInterval).contains(now.timeIntervalSince(prev)) {
+            lock.unlock()
+            return nil
         }
-        checkerFn = c
-        startedAt = now
-        _busy = true
         requestCounter += 1
-        myRequestID = requestCounter
-        activeRequestID = myRequestID
+        let id = requestCounter
+        activeRequestID = id
         beforeCheck = (_state, outdated)
         _state = .checking
         outdated = true
-        token = AntigravityCancelToken()
+        _progress = PurityClient.targets.map { PurityStep(name: $0.name) }
+        let token = AntigravityCancelToken()
         activeCancel = token
-        notify = _onChange
-        runTask = Task<Void, Never> { [weak self] in
+        let notify = _onChange
+        let task = Task<Void, Never> { [weak self] in
             guard let self else { return }
-            await self.runCheck(requestID: myRequestID, checker: checkerFn, token: token, startedAt: startedAt)
+            await self.runCheck(requestID: id, checker: checker, token: token, startedAt: now)
         }
-        activeTask = runTask
+        activeTask = task
         lock.unlock()
         notify?()
-        await runTask.value
+        return (id, task)
     }
 
-    private func runCheck(requestID: UInt64, checker: Checker, token: AntigravityCancelToken, startedAt: Date) async {
+    private func runCheck(requestID: UInt64, checker: ProgressChecker, token: AntigravityCancelToken, startedAt: Date) async {
         await Task.yield()
-        let keyRead: (state: PurityKeyState, key: String?)
-        if let store = keyStore {
-            let queuedRead: (state: PurityKeyState, key: String?)? = await runOnKeyQueue {
-                self.lock.lock()
-                let current = !self.disposed && self.activeRequestID == requestID && !token.isCancelled
-                self.lock.unlock()
-                guard current else { return nil }
-                return store.read(allowInteraction: true)
-            }
-            guard let queuedRead else { return }
-            keyRead = queuedRead
-        } else {
-            keyRead = (.missing, nil)
+        guard let store = keyStore else { return }
+        let read: (state: PurityKeyState, key: String?)? = await runOnKeyQueue {
+            let current = self.lock.withLock { !self.disposed && self.activeRequestID == requestID }
+            guard current, !token.isCancelled else { return nil }
+            return store.read(allowInteraction: true)
         }
-
-        // Re-verify request ID after Keychain read: any key change, offline, network change, or stop invalidates it.
-        lock.lock()
-        guard !disposed, activeRequestID == requestID, !token.isCancelled else {
-            lock.unlock()
+        guard let read else { return }
+        // Re-check ownership after a possible Keychain prompt.
+        let usable = read.state == .ready || read.state == .missing
+        let current = lock.withLock {
+            guard !disposed, activeRequestID == requestID else { return false }
+            _cachedKeyState = read.state
+            keyStateVersion += 1
+            if usable { lastAttempt = startedAt }
+            return true
+        }
+        guard current else { return }
+        guard usable else {
+            finish(requestID: requestID, state: .keyUnreadable, result: nil)
             return
         }
-        _cachedKeyState = keyRead.state
-        keyStateVersion += 1
-        if keyRead.state != .ready && keyRead.state != .missing {
-            _state = .keyUnreadable
-            _busy = false
-            activeRequestID = nil
-            activeCancel = nil
-            activeTask = nil
-            let notify = _onChange
-            lock.unlock()
-            notify?()
-            return
-        }
-        lastAttempt = startedAt
-        lock.unlock()
-
-        var nextState: PurityState?
-        var nextResult: PurityResult?
         do {
-            if token.isCancelled {
-                clearCancelledRun(requestID: requestID)
-                return
+            try Task.checkCancellation()
+            let outcome = try await checker(read.key, token, startedAt) { [weak self] step in
+                self?.report(step, requestID: requestID)
             }
-            let outcome = try await checker(keyRead.key, token, startedAt)
-            nextState = outcome.state
-            nextResult = outcome.result
+            finish(requestID: requestID, state: outcome.state, result: outcome.result)
         } catch is CancellationError {
-            clearCancelledRun(requestID: requestID)
-            return
+            cancel(requestID: requestID)
         } catch {
-            nextState = .failed
+            finish(requestID: requestID, state: .failed, result: nil)
         }
+    }
 
-        lock.lock()
-        guard !disposed, activeRequestID == requestID else {
-            lock.unlock()
-            return
+    private func report(_ step: PurityStep, requestID: UInt64) {
+        let notify = lock.withLock { () -> (@Sendable () -> Void)? in
+            guard activeRequestID == requestID,
+                  let index = _progress?.firstIndex(where: { $0.name == step.name && $0.state == .waiting }) else { return nil }
+            _progress?[index] = step
+            return _onProgress
         }
-        if let nextState {
-            _state = nextState
-            if nextState == .ready, let nextResult {
-                _result = nextResult
+        notify?()
+    }
+
+    private func finish(requestID: UInt64, state: PurityState, result: PurityResult?) {
+        let notify = lock.withLock { () -> (@Sendable () -> Void)? in
+            guard activeRequestID == requestID else { return nil }
+            _state = state
+            // A failed lookup still carries this check's traces. Only earlier results are previous.
+            if let result {
+                _result = result
                 outdated = false
             }
+            detachLocked()
+            return _onChange
         }
-        _busy = false
-        activeRequestID = nil
-        activeCancel = nil
-        activeTask = nil
-        let notify = _onChange
-        lock.unlock()
         notify?()
     }
 
-    private func clearCancelledRun(requestID: UInt64) {
-        lock.lock()
-        guard activeRequestID == requestID else { lock.unlock(); return }
-        _busy = false
+    // Drop ownership and progress together. Invoke cancellation callbacks only outside the lock.
+    @discardableResult
+    private func detachLocked() -> () -> Void {
+        let token = activeCancel
+        let task = activeTask
         activeRequestID = nil
         activeCancel = nil
         activeTask = nil
+        _progress = nil
+        return {
+            token?.cancel()
+            task?.cancel()
+        }
+    }
+
+    public func cancel() { cancel(requestID: nil) }
+
+    private func cancel(requestID: UInt64?) {
+        lock.lock()
+        guard let id = activeRequestID, requestID == nil || requestID == id else { lock.unlock(); return }
+        let stop = detachLocked()
+        _state = _result == nil ? .idle : .ready
         let notify = _onChange
         lock.unlock()
+        stop()
         notify?()
     }
 
     public func network(_ available: Bool) {
-        var toCancel: AntigravityCancelToken?
-        var taskToCancel: Task<Void, Never>?
         lock.lock()
         guard !disposed else { lock.unlock(); return }
         online = available
+        let stop = available ? nil : detachLocked()
         if !available {
-            requestCounter += 1
-            activeRequestID = nil
-            toCancel = activeCancel
-            taskToCancel = activeTask
-            activeCancel = nil
-            activeTask = nil
-            _busy = false
             _state = .offline
             outdated = true
         } else if _state == .offline {
@@ -1212,34 +1010,20 @@ public final class PurityService: @unchecked Sendable {
         }
         let notify = _onChange
         lock.unlock()
-        toCancel?.cancel()
-        taskToCancel?.cancel()
+        stop?()
         notify?()
-        // Never auto-trigger check() on network recovery.
     }
 
     public func networkChanged() {
-        var toCancel: AntigravityCancelToken?
-        var taskToCancel: Task<Void, Never>?
         lock.lock()
         guard !disposed else { lock.unlock(); return }
-        if activeRequestID != nil || activeCancel != nil {
-            requestCounter += 1
-            activeRequestID = nil
-            toCancel = activeCancel
-            taskToCancel = activeTask
-            activeCancel = nil
-            activeTask = nil
-            _busy = false
-            _state = !online ? .offline : (_result != nil ? .ready : .idle)
-        }
+        if activeRequestID != nil { _state = _result == nil ? .idle : .ready }
+        let stop = detachLocked()
         if _result != nil { outdated = true }
         let notify = _onChange
         lock.unlock()
-        toCancel?.cancel()
-        taskToCancel?.cancel()
+        stop()
         notify?()
-        // Never auto-trigger check() on network change or wake.
     }
 
     public func saveKey(_ key: String?) async throws {
@@ -1260,30 +1044,19 @@ public final class PurityService: @unchecked Sendable {
     // and only clears the old error + 15s cooldown once the Keychain mutation succeeds.
     private func changeKey(targetState: PurityKeyState, _ change: @escaping @Sendable (PurityKeyStore) throws -> Void) async throws {
         guard let store = keyStore else { throw PurityKeyStoreError.unavailable }
-        var toCancel: AntigravityCancelToken?
-        var taskToCancel: Task<Void, Never>?
-        lock.lock()
-        guard !disposed else { lock.unlock(); throw PurityKeyStoreError.unavailable }
-        guard !keyMutationInProgress else { lock.unlock(); throw PurityKeyStoreError.busy }
-        keyMutationInProgress = true
-        keyStateVersion += 1
-        let hadActive = activeRequestID != nil || activeCancel != nil
-        requestCounter += 1
-        activeRequestID = nil
-        toCancel = activeCancel
-        taskToCancel = activeTask
-        activeCancel = nil
-        activeTask = nil
-        _busy = false
-        if hadActive {
-            _state = beforeCheck.state
-            outdated = beforeCheck.outdated
+        let stop = try lock.withLock { () throws -> () -> Void in
+            guard !disposed else { throw PurityKeyStoreError.unavailable }
+            guard !keyMutationInProgress else { throw PurityKeyStoreError.busy }
+            keyMutationInProgress = true
+            keyStateVersion += 1
+            if activeRequestID != nil {
+                _state = beforeCheck.state
+                outdated = beforeCheck.outdated
+            }
+            return detachLocked()
         }
-        let preNotify = _onChange
-        lock.unlock()
-        toCancel?.cancel()
-        taskToCancel?.cancel()
-        preNotify?()
+        stop()
+        onChange?()
 
         let result: Result<PurityKeyState, Error> = await runOnKeyQueue {
             do {
@@ -1296,31 +1069,27 @@ public final class PurityService: @unchecked Sendable {
 
         switch result {
         case .success(let updatedKeyState):
-            lock.lock()
-            keyMutationInProgress = false
-            if !disposed {
+            lock.withLock {
+                keyMutationInProgress = false
+                guard !disposed else { return }
                 _cachedKeyState = updatedKeyState
                 keyStateVersion += 1
                 lastAttempt = nil
                 _state = !online ? .offline : (_result != nil ? .ready : .idle)
             }
-            let notify = _onChange
-            lock.unlock()
-            notify?()
+            onChange?()
         case .failure(let error):
             let probed = await runOnKeyQueue { store.probeState() }
-            lock.lock()
-            keyMutationInProgress = false
-            if !disposed {
+            lock.withLock {
+                keyMutationInProgress = false
+                guard !disposed else { return }
                 // A failed write does not undo a previous manual read of the same item.
                 if probed != .presentUnverified || (_cachedKeyState != .ready && _cachedKeyState != .unreadable) {
                     _cachedKeyState = probed
                 }
                 keyStateVersion += 1
             }
-            let notify = _onChange
-            lock.unlock()
-            notify?()
+            onChange?()
             throw error
         }
     }
@@ -1334,20 +1103,12 @@ public final class PurityService: @unchecked Sendable {
     }
 
     public func stop() {
-        var toCancel: AntigravityCancelToken?
-        var taskToCancel: Task<Void, Never>?
         lock.lock()
         guard !disposed else { lock.unlock(); return }
         disposed = true
-        requestCounter += 1
-        activeRequestID = nil
-        toCancel = activeCancel
-        taskToCancel = activeTask
-        activeCancel = nil
-        activeTask = nil
-        _busy = false
+        let stop = detachLocked()
+        if _state == .checking { _state = _result == nil ? .idle : .ready }
         lock.unlock()
-        toCancel?.cancel()
-        taskToCancel?.cancel()
+        stop()
     }
 }

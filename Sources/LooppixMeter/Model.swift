@@ -15,8 +15,11 @@ import ServiceManagement
     @Published var frostControlsVisible = false
     // The purity page replaces the quota page inside the same panel. None of these flags sends a request.
     @Published private(set) var purityPageVisible = false
-    @Published private(set) var purityDetailsVisible = false
     @Published private(set) var purityAddressVisible = false
+    // Room below the menu bar. A purity page that is taller than this scrolls.
+    @Published var panelRoom: CGFloat = .infinity
+    // The latest way into the settings window decides what Esc does there.
+    @Published var settingsFromPanel = false
     @Published var showPercentage: Bool = UserDefaults.standard.bool(forKey: "showPercentage") {
         didSet { if !isPreview { UserDefaults.standard.set(showPercentage, forKey: "showPercentage") }; onChange?() }
     }
@@ -214,6 +217,7 @@ import ServiceManagement
     var trayTooltip: String { "Looppix Meter\n" + QuotaSummary.trayText(tools) }
     var purityState: PurityState { purity.state }
     var purityResult: PurityResult? { purity.result }
+    var purityProgress: [PurityStep]? { purity.progress }
     var purityBusy: Bool { purity.busy }
     var purityResultIsPrevious: Bool { purity.resultIsPrevious }
     var purityRetryAfter: TimeInterval { purity.retryAfter }
@@ -224,6 +228,7 @@ import ServiceManagement
     var onShowColorPicker: (() -> Void)?
     var onShowAnalysis: (() -> Void)?
     var onShowToolSettings: (() -> Void)?
+    var onLeaveToolSettings: ((_ escape: Bool) -> Void)?
     var onShowUsagePart: ((UsageGrouping, UsageDistribution.Part?) -> Void)?
     var isPreview = false
     private var reader = CodexRPC()
@@ -292,6 +297,14 @@ import ServiceManagement
             Task<Void, Never> { @MainActor [weak self] in
                 guard let self, !self.stopped else { return }
                 self.objectWillChange.send()
+                self.onChange?()
+            }
+        }
+        self.purity.onProgress = { [weak self] in
+            Task<Void, Never> { @MainActor [weak self] in
+                guard let self, !self.stopped, self.purityBusy else { return }
+                self.objectWillChange.send()
+                // A very long country name can add a line; the panel is measured again.
                 self.onChange?()
             }
         }
@@ -380,7 +393,8 @@ import ServiceManagement
         _ = antigravity.refresh(manual: manual, panelOpened: panelOpened)
     }
     func checkPurity() async {
-        guard !isPreview, !stopped else { return }
+        guard !isPreview, !stopped, !sleeping else { return }
+        purityAddressVisible = false
         await purity.check()
     }
     func refreshPurityKeyState() async {
@@ -404,23 +418,21 @@ import ServiceManagement
     }
     func openPurityPage() {
         resetDetailsVisible = false; frostControlsVisible = false
-        purityDetailsVisible = false; purityAddressVisible = false
+        purityAddressVisible = false
         purityPageVisible = true
         onChange?()
     }
+    // A running check goes on, so its result is there when the page is opened again.
     func closePurityPage() {
-        purityDetailsVisible = false; purityAddressVisible = false
+        purityAddressVisible = false
         purityPageVisible = false
         onChange?()
     }
-    // Closing the details also masks the address, so opening them again never shows it by surprise.
-    func togglePurityDetails() {
-        purityAddressVisible = false
-        purityDetailsVisible.toggle()
+    func togglePurityAddress() {
+        purityAddressVisible.toggle()
         onChange?()
     }
-    func togglePurityAddress() { purityAddressVisible.toggle() }
-    // Hiding the panel masks the address again but keeps the page.
+    // Hiding the panel masks the address again but keeps the page and a running check.
     func panelClosed() {
         resetDetailsVisible = false; frostControlsVisible = false
         purityAddressVisible = false
@@ -578,7 +590,10 @@ import ServiceManagement
     func sleep() {
         guard !stopped else { return }
         sleeping = true; interrupt(); state = .stale
-        if !isPreview { antigravity.sleep() }
+        if !isPreview {
+            antigravity.sleep()
+            purity.networkChanged()
+        }
         onChange?()
     }
     func wake() {

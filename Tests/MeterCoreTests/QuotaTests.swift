@@ -751,104 +751,6 @@ if mode == 'grandchild_cancel':
         _ = now
     }
 
-    private func purity(_ risk: Double?, proxy: Bool? = false, vpn: Bool? = false, tor: Bool? = false, hosting: Bool? = false, compromised: Bool? = false, scraper: Bool? = false, anonymous: Bool? = false, country: String? = nil, code: String? = nil) -> PurityResult {
-        PurityResult(ip: "93.184.216.34", country: country, region: nil, city: nil, provider: nil, networkType: nil, proxy: proxy, vpn: vpn, tor: tor, hosting: hosting, compromised: compromised, scraper: scraper, anonymous: anonymous, risk: risk, confidence: nil, checkedAt: Date(timeIntervalSince1970: 0), countryCode: code)
-    }
-
-    func testPurityFiveGradesFollowTheDisplayedNumber() {
-        // Both ends of every band, plus rounding with .5 away from zero.
-        let bands: [(Double, Int, PurityGrade)] = [
-            (0, 100, .veryClean), (8, 92, .veryClean), (10, 90, .veryClean), (10.5, 90, .veryClean),
-            (10.6, 89, .clean), (11, 89, .clean), (24.5, 76, .clean), (25, 75, .clean), (25.4, 75, .clean), (25.5, 75, .clean),
-            (25.6, 74, .moderate), (26, 74, .moderate), (42.5, 58, .moderate), (50, 50, .moderate), (50.5, 50, .moderate),
-            (50.6, 49, .elevated), (51, 49, .elevated), (75, 25, .elevated), (75.4, 25, .elevated), (75.5, 25, .elevated),
-            (75.6, 24, .highRisk), (76, 24, .highRisk), (92, 8, .highRisk), (100, 0, .highRisk)
-        ]
-        for (risk, score, grade) in bands {
-            XCTAssertEqual(purity(risk).score, score, "risk \(risk)")
-            XCTAssertEqual(purity(risk).grade, grade, "risk \(risk)")
-        }
-        // Each flag on its own: the cap, and the conservative grade that stays when the score is missing.
-        let high: [(Double?) -> PurityResult] = [{ self.purity($0, proxy: true) }, { self.purity($0, tor: true) }, { self.purity($0, compromised: true) }]
-        let medium: [(Double?) -> PurityResult] = [{ self.purity($0, vpn: true) }, { self.purity($0, hosting: true) }, { self.purity($0, scraper: true) }, { self.purity($0, anonymous: true) }]
-        for make in high {
-            XCTAssertEqual(make(0).score, 24); XCTAssertEqual(make(0).grade, .highRisk)
-            XCTAssertNil(make(nil).score); XCTAssertEqual(make(nil).grade, .highRisk)
-            XCTAssertEqual(make(90).score, 10)
-        }
-        for make in medium {
-            XCTAssertEqual(make(0).score, 74); XCTAssertEqual(make(0).grade, .moderate)
-            XCTAssertNil(make(nil).score); XCTAssertEqual(make(nil).grade, .moderate)
-            XCTAssertEqual(make(60).score, 40); XCTAssertEqual(make(60).grade, .elevated)
-            XCTAssertEqual(make(80).score, 20); XCTAssertEqual(make(80).grade, .highRisk)
-        }
-        // Any single missing flag keeps a result out of both clean grades, but not out of the lower ones.
-        let missing: [(Double?) -> PurityResult] = [
-            { self.purity($0, proxy: nil) }, { self.purity($0, vpn: nil) }, { self.purity($0, tor: nil) }, { self.purity($0, hosting: nil) },
-            { self.purity($0, compromised: nil) }, { self.purity($0, scraper: nil) }, { self.purity($0, anonymous: nil) }
-        ]
-        for make in missing {
-            for risk in [0.0, 20, 25.4] {
-                XCTAssertNil(make(risk).score); XCTAssertEqual(make(risk).grade, .unknown)
-            }
-            XCTAssertEqual(make(26).score, 74); XCTAssertEqual(make(26).grade, .moderate)
-            XCTAssertEqual(make(60).grade, .elevated); XCTAssertEqual(make(90).grade, .highRisk)
-        }
-        XCTAssertNil(purity(nil).score); XCTAssertEqual(purity(nil).grade, .unknown)
-        XCTAssertNil(purity(Double.nan).score); XCTAssertEqual(purity(Double.nan).grade, .unknown)
-        // Every possible number stays inside the band of its grade.
-        for step in 0...1000 {
-            let risk = Double(step) / 10
-            for result in [purity(risk), purity(risk, vpn: true), purity(risk, proxy: true)] {
-                let band: ClosedRange<Int>
-                switch result.grade {
-                case .veryClean: band = 90...100
-                case .clean: band = 75...89
-                case .moderate: band = 50...74
-                case .elevated: band = 25...49
-                case .highRisk: band = 0...24
-                case .unknown: band = -1...(-1)
-                }
-                XCTAssertTrue(result.score.map { band.contains($0) } ?? false, "risk \(risk)")
-            }
-        }
-    }
-
-    func testPurityWordingGivesTheActualReason() {
-        let grades: [PurityGrade] = [.veryClean, .clean, .moderate, .elevated, .highRisk, .unknown]
-        XCTAssertEqual(grades.map { PurityText.gradeTitle($0) }, ["很干净", "较干净", "一般", "风险偏高", "高风险", "无法判断"])
-        let reasons: [(PurityResult, String)] = [
-            (purity(0), "没有查到风险标记，网站风险分很低。"),
-            (purity(20), "没有查到风险标记，网站风险分略高。"),
-            (purity(40), "网站风险分偏高，但没有查到风险标记。"),
-            (purity(60), "网站风险分较高，但没有查到风险标记。"),
-            (purity(90), "网站风险分很高，但没有查到风险标记。"),
-            (purity(60, vpn: nil), "网站风险分较高，部分标记没有结果。"),
-            (purity(0, vpn: true), "查到这些标记：VPN"),
-            (purity(60, vpn: true), "查到这些标记：VPN；网站风险分也较高"),
-            (purity(90, vpn: true), "查到这些标记：VPN；网站风险分也很高"),
-            (purity(90, proxy: true), "查到这些标记：代理"),
-            (purity(nil, vpn: true), "查到这些标记：VPN"),
-            (purity(0, proxy: true, vpn: true, tor: true, hosting: true), "查到这些标记：VPN、代理、Tor、机房"),
-            (purity(nil), "缺少部分信息，给不出可靠等级。")
-        ]
-        for (result, text) in reasons { XCTAssertEqual(PurityText.resultDetail(result), text) }
-        XCTAssertEqual(PurityText.score(92), "92")
-        XCTAssertEqual(PurityText.score(nil), "数值未知")
-        XCTAssertEqual(PurityText.scoreSpoken(92), "纯净度 92，满分 100，越高越干净")
-        XCTAssertEqual(PurityText.flag(nil), "未知")
-        XCTAssertEqual(PurityText.flag(true), "是")
-        XCTAssertEqual(PurityText.flag(false), "否")
-        XCTAssertEqual(PurityText.pageTitle(.ready, result: purity(0), previous: true), "需要重新检测")
-        XCTAssertEqual(PurityText.pageTitle(.ready, result: purity(0), previous: false), "很干净")
-        XCTAssertEqual(PurityText.pageDetail(.failed, result: purity(0), previous: true), PurityText.detail(.failed))
-        // Country names: known code in Chinese, unknown or missing code unchanged.
-        XCTAssertEqual(PurityText.place(purity(0, country: "Germany", code: "DE")), "德国")
-        XCTAssertEqual(PurityText.place(purity(0, country: "Exampleland")), "Exampleland")
-        XCTAssertEqual(PurityText.place(purity(0, country: "Exampleland", code: "Z9!")), "Exampleland")
-        XCTAssertEqual(PurityText.place(purity(0, code: "DE")), "未知")
-    }
-
     func testPurityKeyWordingForEveryState() {
         let states: [PurityKeyState] = [.unknown, .missing, .presentUnverified, .ready, .unreadable]
         XCTAssertEqual(states.map { PurityText.keyStatus($0) }, ["尚未确认", "未填写", "已保存，尚未读取", "已保存，可以读取", "已保存，但读不出来"])
@@ -876,6 +778,7 @@ if mode == 'grandchild_cancel':
             let parsed = PurityParser.parseProxyCheck(requestedIp: ip, statusCode: code, body: body, checkedAt: now, hasKey: hasKey)
             XCTAssertEqual(parsed.state.rawValue.lowercased(), expectedState, name)
             if let expectedGrade = c["grade"] as? String {
+                XCTAssertEqual(parsed.result?.score, c["windowsScore"] as? Int, name)
                 XCTAssertEqual(parsed.result?.grade.rawValue.lowercased(), expectedGrade.lowercased(), name)
             }
             if name == "missing-flag-is-unknown" {
@@ -890,16 +793,11 @@ if mode == 'grandchild_cancel':
         XCTAssertEqual(IpAddressValidator.maskIPv4("198.51.100.42"), "198.51.*.*")
         XCTAssertEqual(IpAddressValidator.maskIPv4("invalid"), "*.*.*.*")
 
-        // Grade boundaries 25, 26, 75, 76
-        XCTAssertEqual(PurityEvaluator.grade(proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 25), .clean)
-        XCTAssertEqual(PurityEvaluator.grade(proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 26), .moderate)
-        XCTAssertEqual(PurityEvaluator.grade(proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 75), .elevated)
-        XCTAssertEqual(PurityEvaluator.grade(proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 76), .highRisk)
-        XCTAssertEqual(PurityEvaluator.grade(proxy: false, vpn: false, tor: nil, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 0), .unknown)
-
         // Session configuration checks: ephemeral, no cache, no cookies, no connection reuse header
         let config = PurityClient.makeSessionConfiguration(timeout: 20)
         XCTAssertNil(config.urlCache)
+        XCTAssertNil(config.urlCredentialStorage)
+        XCTAssertEqual(config.httpAdditionalHeaders?["Connection"] as? String, "close")
         XCTAssertNil(config.httpCookieStorage)
         XCTAssertFalse(config.httpShouldSetCookies)
         XCTAssertEqual(config.requestCachePolicy, .reloadIgnoringLocalAndRemoteCacheData)

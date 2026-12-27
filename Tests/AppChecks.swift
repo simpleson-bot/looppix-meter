@@ -417,7 +417,7 @@ import Foundation
             let puritySvc = PurityService(
                 checker: { _, _, at in
                     _ = purityCalls.increment()
-                    return (.ready, PurityResult(ip: "203.0.113.10", country: "Exampleland", region: nil, city: nil, provider: "Example ISP", networkType: "Residential", proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 10, confidence: 100, checkedAt: at))
+                    return (.ready, PurityResult(ip: "203.0.113.10", checkedAt: at, proxy: false, vpn: false, tor: false, hosting: false, compromised: false))
                 },
                 keyStore: memKey,
                 clock: { clock.now }
@@ -530,7 +530,7 @@ import Foundation
                 antigravityProbe: { _ in _ = autoProbes.increment(); return "/mock/agy" },
                 purityService: PurityService(checker: { _, _, at in
                     _ = autoPurityCalls.increment()
-                    return (.ready, PurityResult.sample(.clean, now: at))
+                    return (.ready, PurityResult.sample(.a, now: at))
                 }, keyStore: autoStore),
                 defaults: autoDefaults,
                 preview: false
@@ -546,7 +546,7 @@ import Foundation
             check(autoFetches.value >= 1 && autoModel.antigravity.state == .yellow && autoModel.toolTabsVisible, "enabled startup reads the quota and shows the tabs")
             autoModel.wake()
             autoModel.refreshAll(panelOpened: true)
-            autoModel.openPurityPage(); autoModel.togglePurityDetails(); autoModel.togglePurityAddress(); autoModel.closePurityPage()
+            autoModel.openPurityPage(); autoModel.togglePurityAddress(); autoModel.closePurityPage()
             try? await Task.sleep(nanoseconds: 50_000_000)
             check(autoPurityCalls.value == 0 && autoModel.purityState == .idle, "startup, wake, opening the panel and the purity page must not run a purity check")
             check(autoStore.probeCount == 0 && autoStore.readCount == 0 && autoModel.purityKeyState == .unknown, "none of these may touch the Keychain")
@@ -573,29 +573,77 @@ import Foundation
             offModel.stop()
 
             // Page and tool switching
-            let pages = MeterModel.demo(purity: PurityResult.sample(.highRisk)); pages.applyPreview(.green)
+            let pages = MeterModel.demo(purity: PurityResult.sample(.f)); pages.applyPreview(.green)
             check(pages.toolTabsVisible && pages.visibleTool == .codex, "Codex is shown first")
             pages.resetDetailsVisible = true
             pages.selectTool(.antigravity)
             check(pages.visibleTool == .antigravity && !pages.resetDetailsVisible, "switching the tool closes the Codex popover")
             pages.openPurityPage()
-            check(pages.purityPageVisible && !pages.purityDetailsVisible && !pages.purityAddressVisible, "purity page opens folded and masked")
-            pages.togglePurityDetails(); pages.togglePurityAddress()
-            check(pages.purityDetailsVisible && pages.purityAddressVisible, "details and address open on request")
-            pages.togglePurityDetails()
-            check(!pages.purityDetailsVisible && !pages.purityAddressVisible, "folding the details masks the address")
-            pages.togglePurityDetails(); pages.togglePurityAddress(); pages.panelClosed()
+            check(pages.purityPageVisible && !pages.purityAddressVisible, "purity page opens masked")
+            pages.togglePurityAddress()
+            check(pages.purityAddressVisible, "the address opens on request")
+            pages.panelClosed()
             check(pages.purityPageVisible && !pages.purityAddressVisible, "hiding the panel masks the address")
-            pages.closePurityPage()
-            check(!pages.purityPageVisible && !pages.purityDetailsVisible && pages.visibleTool == .antigravity, "leaving the page returns to the same tool")
-            check(pages.purityResult?.score == 8 && !pages.trayTooltip.contains("纯净度"), "the purity number stays off the menu bar")
+            pages.togglePurityAddress(); pages.closePurityPage()
+            check(!pages.purityPageVisible && !pages.purityAddressVisible && pages.visibleTool == .antigravity, "leaving the page returns to the same tool")
+            check(pages.purityResult?.score == 29 && !pages.trayTooltip.contains("纯净度"), "the purity number stays off the menu bar")
             for dark in [false, true] {
-                let before = [PurityGrade.veryClean, .clean].map { pages.purityColor($0, dark: dark) }
+                let before = [PurityGrade.aPlus, .a].map { pages.purityColor($0, dark: dark) }
                 pages.accentHex = "#9B69E8"
-                check(before == [PurityGrade.veryClean, .clean].map { pages.purityColor($0, dark: dark) }, "clean grades stay green whatever quota colour is chosen")
+                check(before == [PurityGrade.aPlus, .a].map { pages.purityColor($0, dark: dark) }, "clean grades stay green whatever quota colour is chosen")
                 pages.accentHex = "#199A61"
-                let shades = [PurityGrade.veryClean, .clean, .moderate, .elevated, .highRisk].map { pages.purityColor($0, dark: dark) }
-                check(Set(shades).count == 5, "five grades keep five colours")
+                let shades = [PurityGrade.aPlus, .a, .b, .c, .d, .f].map { pages.purityColor($0, dark: dark) }
+                check(Set(shades).count == 6, "six grades keep six colours")
+            }
+
+            // City names: the table beside this program is really read, and the panel text follows it.
+            check(PlaceNames.bundledURL != nil && PlaceNames.isLoaded, "the bundled place names are found and read")
+            @MainActor func scene(_ kind: PurityScene) -> MeterModel { kind.model() }
+            @MainActor func region(_ kind: PurityScene) -> String { scene(kind).purityResult.map { PurityText.region($0) } ?? "" }
+            check(region(.city) == "美国 · 纽约 · 支持", "Chinese city name")
+            check(region(.mismatch) == "美国 · 支持", "no city when the sites see another country")
+            check(region(.unsupported) == "中国香港 · 不支持", "unsupported region")
+            check(region(.silent) == "没查到", "no region without an exit")
+            let long = scene(.longCity).purityResult!
+            let whole = PurityText.region(long)
+            for size in MeterTextSize.allCases {
+                let points = 11 * CGFloat(size.scale)
+                let room: CGFloat = 258 - PurityFormat.width("出口地区", size: points)
+                let fitted = PurityFormat.region(long, size: points, width: room)
+                let limit = PurityFormat.height("国A", size: points, width: room) * 2 + 2
+                check(fitted.hasPrefix("英国 · Llan") && fitted.hasSuffix("… · 支持") && fitted.count < whole.count, "a long place is shortened, the country and support stay: \(fitted)")
+                check(PurityFormat.height(fitted, size: points, width: room) <= limit, "a long place takes two lines at most")
+                let short = scene(.city).purityResult!
+                check(PurityFormat.region(short, size: points, width: room) == "美国 · 纽约 · 支持", "a short place is left alone")
+            }
+
+            // What the page says in each state.
+            @MainActor func title(_ kind: PurityScene) -> String {
+                let shown = scene(kind)
+                return PurityText.pageTitle(shown.purityState, result: shown.purityResult, previous: shown.purityResultIsPrevious)
+            }
+            check(title(.needsKey) == "无法判断" && scene(.needsKey).purityNeedsSettings, "a missing key leads to settings")
+            check(title(.previous) == "需要重新检测" && title(.offline) == "当前没有网络" && title(.idle) == "还没检测", "headlines without a fresh result")
+            check(scene(.silent).purityResult?.score == 20 && scene(.partial).puritySpokenStatus.contains("有 2 个网站没响应"), "silent sites are named")
+            let half = scene(.checking)
+            check(half.purityBusy && !half.purityCheckEnabled && half.purityState == .checking && half.purityProgress?.filter { $0.state != .waiting }.count == 3, "a running check shows three of six sites")
+            check(half.puritySpokenStatus == "正在检测。", "a running check does not read out an older result")
+            check(scene(.city).puritySpokenStatus == "纯净等级 A+。纯净度 96，越高越干净。没有发现问题。", "the verdict is read as whole sentences")
+            let masked = PurityResult.sample(.aPlus)
+            check(PurityFormat.address(masked, shown: false) == "203.0.•••.•••" && PurityFormat.address(masked, shown: true) == "203.0.113.24", "address masked and shown")
+            check(PurityFormat.addressSpoken(masked, shown: false) == "出口地址，已隐藏，开头是 203.0。", "the masked address is read without its hidden part")
+
+            // Settings take the place of the panel, on its display and inside the visible area.
+            let window = NSSize(width: 420, height: 588)
+            let screens: [(NSRect, NSRect, NSRect)] = [
+                (NSRect(x: 1000, y: 200, width: 340, height: 600), NSRect(x: 0, y: 0, width: 1440, height: 875), NSRect(x: 920, y: 212, width: 420, height: 588)),
+                (NSRect(x: 8, y: 300, width: 340, height: 400), NSRect(x: 0, y: 0, width: 1024, height: 740), NSRect(x: 0, y: 112, width: 420, height: 588)),
+                (NSRect(x: -700, y: 100, width: 340, height: 500), NSRect(x: -1280, y: 60, width: 1280, height: 700), NSRect(x: -780, y: 60, width: 420, height: 588)),
+                (NSRect(x: 400, y: 60, width: 340, height: 440), NSRect(x: 0, y: 40, width: 800, height: 480), NSRect(x: 320, y: 40, width: 420, height: 480))
+            ]
+            for (panel, visible, expected) in screens {
+                let placed = SettingsPlacement.frame(size: window, panel: panel, visible: visible)
+                check(placed == expected && visible.contains(placed), "settings stay beside the panel: \(placed)")
             }
 
             // Key form: failures and busy are never shown as success, and a saved key is never shown again.
@@ -638,9 +686,9 @@ import Foundation
 
             // A state learned from a real read survives reopening settings.
             let readStore = MemoryPurityKeyStore(initialKey: "stored")
-            let readModel = MeterModel(executableResolver: { nil }, antigravityService: AntigravityService(demo: nil, enabled: false), purityService: PurityService(checker: { _, _, at in (.ready, PurityResult.sample(.clean, now: at)) }, keyStore: readStore), defaults: autoDefaults)
+            let readModel = MeterModel(executableResolver: { nil }, antigravityService: AntigravityService(demo: nil, enabled: false), purityService: PurityService(checker: { _, _, at in (.ready, PurityResult.sample(.a, now: at)) }, keyStore: readStore), defaults: autoDefaults)
             await readModel.checkPurity()
-            check(readModel.purityKeyState == .ready && readModel.purityResult?.grade == .clean, "manual check reads the key")
+            check(readModel.purityKeyState == .ready && readModel.purityResult?.grade == .a, "manual check reads the key")
             check(!readModel.purityCheckEnabled && readModel.purityCheckTitle.contains("秒后可再次检测"), "the wait is shown on the disabled button")
             await readModel.prepareToolSettings()
             check(readStore.probeCount == 0 && readModel.purityKeyState == .ready, "reopening settings keeps the verified state")
@@ -656,7 +704,7 @@ import Foundation
             let dblPurity = PurityService(
                 checker: { _, _, at in
                     _ = dblCheckerCalls.increment()
-                    return (.ready, PurityResult(ip: "203.0.113.10", country: nil, region: nil, city: nil, provider: nil, networkType: nil, proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 0, confidence: 100, checkedAt: at))
+                    return (.ready, PurityResult(ip: "203.0.113.10", checkedAt: at, proxy: false, vpn: false, tor: false, hosting: false, compromised: false))
                 },
                 keyStore: dblStore
             )
@@ -679,7 +727,7 @@ import Foundation
             let racePurity = PurityService(
                 checker: { _, _, at in
                     _ = raceCheckerCalls.increment()
-                    return (.ready, PurityResult(ip: "203.0.113.10", country: nil, region: nil, city: nil, provider: nil, networkType: nil, proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 0, confidence: 100, checkedAt: at))
+                    return (.ready, PurityResult(ip: "203.0.113.10", checkedAt: at, proxy: false, vpn: false, tor: false, hosting: false, compromised: false))
                 },
                 keyStore: raceStore
             )
@@ -703,7 +751,7 @@ import Foundation
             let netPurity = PurityService(
                 checker: { _, _, at in
                     _ = netCheckerCalls.increment()
-                    return (.ready, PurityResult(ip: "203.0.113.10", country: nil, region: nil, city: nil, provider: nil, networkType: nil, proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 0, confidence: 100, checkedAt: at))
+                    return (.ready, PurityResult(ip: "203.0.113.10", checkedAt: at, proxy: false, vpn: false, tor: false, hosting: false, compromised: false))
                 },
                 keyStore: netStore
             )
@@ -731,7 +779,7 @@ import Foundation
             let mutPurity = PurityService(
                 checker: { _, _, at in
                     _ = mutCheckerCalls.increment()
-                    return (.ready, PurityResult(ip: "203.0.113.10", country: nil, region: nil, city: nil, provider: nil, networkType: nil, proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 0, confidence: 100, checkedAt: at))
+                    return (.ready, PurityResult(ip: "203.0.113.10", checkedAt: at, proxy: false, vpn: false, tor: false, hosting: false, compromised: false))
                 },
                 keyStore: mutStore
             )
@@ -760,7 +808,7 @@ import Foundation
                     await inFlightRelease.wait()
                     if token.isCancelled { throw CancellationError() }
                     _ = leakedAfterCancel.increment()
-                    return (.ready, PurityResult(ip: "203.0.113.10", country: nil, region: nil, city: nil, provider: nil, networkType: nil, proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 0, confidence: 100, checkedAt: at))
+                    return (.ready, PurityResult(ip: "203.0.113.10", checkedAt: at, proxy: false, vpn: false, tor: false, hosting: false, compromised: false))
                 },
                 keyStore: keyChangeStore
             )
@@ -776,6 +824,51 @@ import Foundation
             await inFlightTask.value
             check(leakedAfterCancel.value == 0 && !cancellingPurity.busy && cancellingPurity.state != .checking && cancellingPurity.retryAfter == 0, "saveKey cancels in-flight check and restores checkable state")
             cancellingPurity.stop()
+
+            // Sleep and quit stop a check. Leaving the page or hiding the panel does not.
+            for event in ["sleep", "panel", "page", "quit"] {
+                let stops = event == "sleep" || event == "quit"
+                let gate = AsyncGate()
+                let started = FlagBox()
+                let cancelled = FlagBox()
+                let service = PurityService(progressChecker: { _, token, at, report in
+                    report(PurityStep(name: PurityClient.targets[0].name, state: .answered, latencyMs: 7, countryCode: "JP"))
+                    started.set()
+                    await gate.wait()
+                    if token.isCancelled { cancelled.set() }
+                    report(PurityStep(name: PurityClient.targets[1].name, state: .silent))
+                    return (.ready, PurityResult.sample(.aPlus, now: at))
+                }, keyStore: MemoryPurityKeyStore())
+                let lifecycle = MeterModel(executableResolver: { nil }, antigravityService: AntigravityService(demo: nil, enabled: false),
+                                           purityService: service, defaults: autoDefaults)
+                lifecycle.openPurityPage()
+                let running = Task { await lifecycle.checkPurity() }
+                for _ in 0..<200 { if started.value { break }; try? await Task.sleep(nanoseconds: 10_000_000) }
+                check(lifecycle.purityProgress?.first?.latencyMs == 7 && lifecycle.purityResult == nil, "progress before \(event)")
+                switch event {
+                case "sleep": lifecycle.sleep()
+                case "panel": lifecycle.panelClosed()
+                case "page": lifecycle.closePurityPage()
+                default: lifecycle.stop()
+                }
+                if stops {
+                    check(!lifecycle.purityBusy && lifecycle.purityProgress == nil, "\(event) drops progress immediately")
+                } else {
+                    check(lifecycle.purityBusy && lifecycle.purityProgress?.first?.latencyMs == 7, "\(event) keeps the check running")
+                }
+                gate.open()
+                await running.value
+                check(cancelled.value == stops && lifecycle.purityProgress == nil && !lifecycle.purityBusy, "\(event) ends without progress")
+                check((lifecycle.purityResult == nil) == stops, "\(event) keeps a finished result only if the check went on")
+                if !stops {
+                    // The full address was open when the user left; it is masked again on the way out.
+                    lifecycle.openPurityPage()
+                    lifecycle.togglePurityAddress()
+                    if event == "panel" { lifecycle.panelClosed() } else { lifecycle.closePurityPage() }
+                    check(!lifecycle.purityAddressVisible && lifecycle.purityResult?.grade == .aPlus && !lifecycle.purityResultIsPrevious, "\(event) masks the address and keeps the result")
+                }
+                if event != "quit" { lifecycle.stop() }
+            }
 
             // Item 8: stopAndWait returns within bounded timeout even when a child fetcher ignores cancellation
             let stuckEntered = FlagBox()

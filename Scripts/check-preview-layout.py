@@ -14,6 +14,22 @@ for theme in ['light', 'dark']:
         controls = [metrics[name] for name in controlNames]
         assert all(bound == controls[0] for bound in controls), (theme, controls)
         print(theme, 'all control font sizes:', controls[0])
+purity = ['aPlus', 'a', 'b', 'c', 'd', 'f', 'unknown', 'idle', 'city', 'long-city', 'mismatch', 'unsupported',
+          'needs-key', 'checking', 'partial', 'silent', 'previous', 'offline']
+sizes = ['small', 'standard', 'large', 'extraLarge']
+for theme in ['light', 'dark']:
+    pages = [theme+'-purity-'+name for name in purity + ['font-'+size for size in sizes]]
+    low = [theme+'-purity-low-'+size for size in sizes]
+    settings = [theme+'-tool-settings-'+size for size in sizes]
+    for name in pages + low + settings:
+        assert name in metrics and (root / (name+'.png')).stat().st_size > 0, 'missing preview: '+name
+    for name in pages + low:
+        assert metrics[name]['width'] == 340, (name, metrics[name])
+    # The low screen really limits the page, and the same page is taller without the limit.
+    for size in sizes:
+        assert metrics[theme+'-purity-low-'+size]['height'] <= 420.5 < metrics[theme+'-purity-font-'+size]['height'], (theme, size)
+    assert all(metrics[name] == {'width': 420, 'height': 560} for name in settings), (theme, [metrics[name] for name in settings])
+    print(theme, 'purity pages:', len(pages), 'low-screen pages:', len(low), 'settings pages:', len(settings))
 if len(sys.argv) > 2:
     previous = json.loads((pathlib.Path(sys.argv[2]) / 'render-metrics.json').read_text())
     for theme in ['light', 'dark']:
