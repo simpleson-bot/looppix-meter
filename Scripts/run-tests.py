@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run the same core assertions without XCTest, for Command Line Tools-only Macs."""
-import json,pathlib,re,shutil,subprocess,tempfile
+import json,pathlib,platform,re,shutil,subprocess,tempfile
 root=pathlib.Path(__file__).resolve().parents[1]
 tests=root/'Tests/MeterCoreTests'
 s='\n'.join(file.read_text(encoding='utf-8') for file in sorted(tests.glob('*Tests.swift')))
@@ -30,5 +30,6 @@ with tempfile.TemporaryDirectory(prefix='looppix-check-') as folder:
  # A plain program finds its resources in its own folder.
  shutil.copy(root/'Assets/place-names.json',folder)
  shutil.copy(root/'Windows/Assets/hosting-asns.bin',folder)
- subprocess.run(['swiftc','-parse-as-library',*map(str,(root/'Sources/MeterCore').glob('*.swift')),str(p),'-o',str(binary)],check=True)
+ # The same minimum system as in Package.swift, which a plain swiftc does not read.
+ subprocess.run(['swiftc','-target',f'{platform.machine()}-apple-macosx14.0','-parse-as-library',*map(str,(root/'Sources/MeterCore').glob('*.swift')),str(p),'-o',str(binary)],check=True)
  subprocess.run([str(binary)],check=True)

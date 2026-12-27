@@ -2,9 +2,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 project_root="$PWD"
+source Scripts/release-guards.sh
+commit="$(git rev-parse HEAD)"
+changes="$(uncommitted_files)"
+if [[ -n "$changes" ]]; then commit='uncommitted files'; fi
 swift build -c release
 binary_dir="$(swift build -c release --show-bin-path)"
-app="$project_root/dist/Looppix Meter.app"
+# Put together in a new folder, so that nothing of an older app gets signed along.
+stage="$(mktemp -d "$project_root/.build/app-stage.XXXXXX")"
+trap 'rm -rf "$stage"' EXIT
+app="$stage/Looppix Meter.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary_dir/LooppixMeter" "$app/Contents/MacOS/LooppixMeter"
 cp Assets/place-names.json "$app/Contents/Resources/place-names.json"
@@ -35,13 +42,16 @@ PLIST
 binary="$app/Contents/MacOS/LooppixMeter"
 strip -S "$binary"
 for private_path in "$HOME/" "$project_root/"; do
-  if LC_ALL=C grep -aqF -- "$private_path" "$binary"; then
-    echo 'The program still contains a folder name of this Mac.' >&2
-    exit 1
-  fi
+  refuse_text "$private_path" "$binary"
 done
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --strict "$app"
 # Ask the finished app itself whether it can read the bundled tables.
 "$binary" --check-resources
-printf 'Built: %s\n' "$app"
+# Only a finished app takes the place of the one before.
+finished="$project_root/dist/Looppix Meter.app"
+mkdir -p "$project_root/dist"
+rm -rf "$finished" "$project_root/dist/build-commit.txt"
+mv "$app" "$finished"
+printf '%s\n' "$commit" > "$project_root/dist/build-commit.txt"
+printf 'Built: %s\n' "$finished"
