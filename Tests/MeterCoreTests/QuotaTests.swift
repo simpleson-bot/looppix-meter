@@ -773,6 +773,7 @@ if mode == 'grandchild_cancel':
         let url = Bundle.module.url(forResource: "purity-cases", withExtension: "json", subdirectory: "Fixtures")!
         let cases = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [[String: Any]]
         let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let scores = try purityScoreFixture()["responseScores"] as! [String: Any]
         for c in cases {
             let name = c["name"] as? String ?? "unnamed"
             let ip = c["ip"] as! String
@@ -782,9 +783,11 @@ if mode == 'grandchild_cancel':
             let hasKey = c["hasKey"] as? Bool ?? false
             let parsed = PurityParser.parseProxyCheck(requestedIp: ip, statusCode: code, body: body, checkedAt: now, hasKey: hasKey)
             XCTAssertEqual(parsed.state.rawValue.lowercased(), expectedState, name)
-            if let expectedGrade = c["grade"] as? String {
-                XCTAssertEqual(parsed.result?.score, c["windowsScore"] as? Int, name)
-                XCTAssertEqual(parsed.result?.grade.rawValue.lowercased(), expectedGrade.lowercased(), name)
+            if c["grade"] != nil {
+                XCTAssertTrue(scores.keys.contains(name), name)
+                let score = scores[name] as? Int
+                XCTAssertEqual(parsed.result?.score, score, name)
+                XCTAssertEqual(parsed.result?.grade, PurityEvaluator.grade(score), name)
             }
             if name == "missing-flag-is-unknown" {
                 XCTAssertNil(parsed.result?.tor)

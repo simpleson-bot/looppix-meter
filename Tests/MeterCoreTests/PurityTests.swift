@@ -28,15 +28,16 @@ private func site(_ kind: Character) -> PuritySite {
 extension QuotaTests {
     func testPurityScoresAndAddresses() {
         let scores: [(PurityResult, Int)] = [
-            (sample(), 96), (sample(hosting: true), 82), (sample(vpn: true), 78), (sample(proxy: true), 78),
-            (sample(proxy: true, vpn: true), 78), (sample(tor: true), 61), (sample(abuse: true), 72),
-            (sample(warp: true), 88), (sample(warp: false), 96), (sample(exits: 2), 74),
-            (sample(exits: 3), 66), (sample(exits: 6), 66), (sample(vpn: true, hosting: true), 64),
-            (sample("HK", vpn: true, hosting: true), 14)
+            (sample(), 88), (sample(hosting: true), 72), (sample(vpn: true), 64), (sample(proxy: true), 64),
+            (sample(proxy: true, vpn: true), 64), (sample(tor: true), 20), (sample(abuse: true), 72),
+            (sample(warp: true), 88), (sample(warp: false), 88), (sample(exits: 2), 74),
+            (sample(exits: 3), 66), (sample(exits: 6), 66), (sample(vpn: true, hosting: true), 40),
+            (sample("HK", vpn: true, hosting: true), 10)
         ]
         for (r, score) in scores {
             XCTAssertEqual(r.score, score)
-            XCTAssertEqual(r.deductions.reduce(0) { $0 + $1.points }, 96 - score)
+            let raw = 96 - r.deductions.reduce(0) { $0 + $1.points }
+            XCTAssertEqual(max(10, min(raw, r.cap?.max ?? 96)), score)
         }
         for code in "CN HK MO RU BY KP IR SY CU VE AF CF SD SS".components(separatedBy: " ") {
             let r = sample(code)
@@ -49,7 +50,7 @@ extension QuotaTests {
         let worst = sample("CN", proxy: true, vpn: true, tor: true, hosting: true, abuse: true, warp: true, exits: 4)
         XCTAssertEqual(worst.score, 10)
         XCTAssertEqual(worst.grade, .f)
-        XCTAssertEqual(worst.deductions.map(\.points), [50, 35, 30, 24, 18, 14, 8])
+        XCTAssertEqual(worst.deductions.map(\.points), [50, 32, 30, 24, 24, 8])
         XCTAssertEqual([101, 99, 10, 9].map(PurityEvaluator.limit), [99, 99, 10, 10])
         for (n, text) in [(99, "A+"), (90, "A+"), (89, "A"), (80, "A"), (79, "B"), (68, "B"),
                           (67, "C"), (52, "C"), (51, "D"), (35, "D"), (34, "F"), (10, "F")] {
@@ -60,11 +61,11 @@ extension QuotaTests {
         XCTAssertEqual(sample(proxy: nil, vpn: true).vpnOrProxy, true)
         XCTAssertEqual(sample().vpnOrProxy, false)
         let lines: [(PurityResult, String)] = [
-            (sample(), "没查到"), (sample(network: "Residential", hosting: true), "住宅宽带"),
-            (sample(network: "Wireless"), "住宅宽带"), (sample(network: "Business"), "商业宽带"),
-            (sample(network: "Business", hosting: nil), "没查到"), (sample(network: "Business", hosting: true), "机房托管线路"),
-            (sample(network: "Hosting"), "机房托管线路"), (sample(hosting: true), "机房托管线路"),
-            (sample(network: "Other"), "普通海外线路"), (sample(network: "Residential", exits: 2), "多个出口轮换")
+            (sample(), "没查到"), (sample(network: "Residential", hosting: true), "家庭宽带"),
+            (sample(network: "Wireless"), "家庭宽带"), (sample(network: "Business"), "商业宽带"),
+            (sample(network: "Business", hosting: nil), "没查到"), (sample(network: "Business", hosting: true), "机房线路"),
+            (sample(network: "Hosting"), "机房线路"), (sample(hosting: true), "机房线路"),
+            (sample(network: "Other"), "其他线路"), (sample(network: "Residential", exits: 2), "多个出口轮换")
         ]
         for (r, text) in lines { XCTAssertEqual(r.lineType, text) }
         for bad in ["::", "::1", "::ffff:8.8.8.8", "2001:db8::1", "2001:2::1", "2002::1", "3fff::1", "3ffe::1",
@@ -90,14 +91,15 @@ extension QuotaTests {
         XCTAssertEqual(PurityText.region(sample("JP")), "日本 · 支持")
         XCTAssertEqual(PurityText.score(92), "92")
         XCTAssertEqual(PurityText.score(nil), "数值未知")
-        XCTAssertEqual(PurityText.scoreSpoken(92), "纯净度 92，越高越干净")
+        XCTAssertEqual(PurityText.scoreSpoken(92), "纯净度 92，满分 96，越高越干净")
         XCTAssertEqual(PurityText.pageTitle(.ready, result: sample(), previous: true), "需要重新检测")
-        XCTAssertEqual(PurityText.pageTitle(.ready, result: sample(), previous: false), "A+")
+        XCTAssertEqual(PurityText.pageTitle(.ready, result: sample(), previous: false), "A")
         XCTAssertEqual(PurityText.pageDetail(.failed, result: sample(), previous: true), PurityText.detail(.failed))
         let reasons: [(PurityResult, String)] = [
-            (sample(), "没有发现问题"), (sample(vpn: true, hosting: true), "识别为 VPN（−18），机房线路（−14）"),
-            (sample("HK", vpn: true, hosting: true), "地区不支持（−50），VPN（−18），机房（−14）"),
-            (sample(exits: 2), "有 2 个不同出口（−22）"), (sample(proxy: true, exits: 4), "有 4 个不同出口（−30），识别为代理（−18）"),
+            (sample(network: "Residential"), "没有发现问题"),
+            (sample(), "没法确认是家庭宽带（最高 88），这不代表线路有问题"), (sample(vpn: true, hosting: true), "识别为 VPN（−32），机房线路（−24）"),
+            (sample("HK", vpn: true, hosting: true), "地区不支持（−50），VPN（−32），机房（−24）"),
+            (sample(exits: 2), "有 2 个不同出口（−22）"), (sample(proxy: true, exits: 4), "识别为代理（−32），有 4 个不同出口（−30）"),
             (sample(exits: 0), "出口无响应，请检查网络或节点"),
             (sample(vpn: nil, hosting: nil), "出口一致，但没查到是不是 VPN 或机房，所以不打分。"),
             (sample(tor: nil, abuse: nil, exits: 2), "有 2 个不同出口，也没查到这些标记：Tor、滥用记录，所以不打分。"),
@@ -106,14 +108,14 @@ extension QuotaTests {
         ]
         for (r, text) in reasons { XCTAssertEqual(PurityText.resultDetail(r), text) }
         let gaps = "S--".map(site)
-        let partial = sample(sites: gaps)
+        let partial = sample(network: "Wireless", sites: gaps)
         let both = sample(vpn: true, hosting: true, sites: gaps)
-        XCTAssertTrue(partial.score == 96 && partial.grade == .aPlus && partial.deductions.isEmpty)
-        XCTAssertEqual(PurityText.resultDetail(partial), "有 2 个网站没响应，结果可能不完整")
-        XCTAssertEqual(PurityText.resultSpoken(partial), PurityText.resultDetail(partial))
-        XCTAssertTrue(both.score == 64 && both.grade == .c)
-        XCTAssertEqual(PurityText.resultDetail(both), "有 2 个网站没响应，结果可能不完整。识别为 VPN（−18），机房线路（−14）")
-        XCTAssertEqual(PurityText.resultSpoken(both), "有 2 个网站没响应，结果可能不完整。识别为 VPN，扣 18 分；机房线路，扣 14 分")
+        XCTAssertTrue(partial.score == 89 && partial.grade == .a && partial.deductions.isEmpty)
+        XCTAssertEqual(PurityText.resultDetail(partial), "有 2 个网站没响应，结果可能不完整（最高 89）")
+        XCTAssertEqual(PurityText.resultSpoken(partial), "有 2 个网站没响应，结果可能不完整，最高 89 分")
+        XCTAssertTrue(both.score == 40 && both.grade == .d)
+        XCTAssertEqual(PurityText.resultDetail(both), "有 2 个网站没响应，结果可能不完整。识别为 VPN（−32），机房线路（−24）")
+        XCTAssertEqual(PurityText.resultSpoken(both), "有 2 个网站没响应，结果可能不完整。识别为 VPN，扣 32 分；机房线路，扣 24 分")
         let waiting = PurityStep(name: "站"), silent = PurityStep(name: "站", state: .silent)
         let answered = PurityStep(name: "站", state: .answered, latencyMs: 9, countryCode: "HK")
         XCTAssertEqual([waiting, silent, answered].map(PurityText.stepSpoken), ["站，等待中。", "站，无响应。", "站，延迟 9 毫秒，地区中国香港。"])
@@ -134,8 +136,8 @@ extension QuotaTests {
         ]
         for (tor, a, text) in abuse { XCTAssertEqual(PurityText.torAbuse(sample(tor: tor, abuse: a)), text) }
         XCTAssertEqual([sample(), sample(warp: true), sample(warp: false)].map(PurityText.warpState), ["没查到", "已开启", "未开启"])
-        XCTAssertEqual(PurityText.line(sample(network: "Residential", hosting: true)), "住宅宽带 · 识别为机房")
-        XCTAssertEqual(PurityText.line(sample(network: "Hosting", hosting: true)), "机房托管线路")
+        XCTAssertEqual(PurityText.line(sample(network: "Residential", hosting: true)), "家庭宽带 · 识别为机房线路")
+        XCTAssertEqual(PurityText.line(sample(network: "Hosting", hosting: true)), "机房线路")
         for (kinds, exits, text) in [("SSSSSS", 1, "出口一致"), ("UUUUUU", 1, "出口一致"), ("SSSSSD", 2, "5 个一致"),
                                     ("UUUUUX", 2, "5 个一致"), ("SSSUXD", 3, "4 个一致"), ("SSSSS-", 1, "5 个一致，1 个无响应"),
                                     ("SSSD--", 2, "3 个一致，2 个无响应"), ("S-----", 1, "1 个有响应，5 个无响应"),
@@ -421,7 +423,7 @@ extension QuotaTests {
         await service.check()
         XCTAssertEqual(PurityStub.plan.snapshot.requests.count, 7)
         let r = service.result
-        XCTAssertTrue(r?.score == 96 && r?.grade == .aPlus && r?.maskedIp == "93.184.*.*")
+        XCTAssertTrue(r?.score == 88 && r?.grade == .a && r?.maskedIp == "93.184.*.*")
         XCTAssertTrue(r?.country == "日本" && r?.supported == true && r?.warp == false && r?.lineType == "商业宽带")
         XCTAssertEqual(r?.sites.map(\.name), names)
         XCTAssertTrue(r?.sites.allSatisfy { $0.status == "一致" && ($0.latencyMs ?? -1) >= 0 && $0.country == "日本" } == true)
@@ -467,7 +469,7 @@ extension QuotaTests {
         }
         PurityStub.prepare { Reply($0 == lookupHost ? lookup(code: "ZZ") : "ip=\(v4)\nloc=XX") }
         let (_, unknown) = try await client.check(apiKey: nil)
-        XCTAssertTrue(unknown?.score == 96 && unknown?.country == "未知" && unknown?.supported == nil && unknown?.warp == nil)
+        XCTAssertTrue(unknown?.score == 88 && unknown?.country == "未知" && unknown?.supported == nil && unknown?.warp == nil)
         PurityStub.prepare { host in
             let errors = [Reply(trace(), 302), Reply(trace(), 500), Reply(trace().padding(toLength: 65537, withPad: " ", startingAt: 0)),
                           Reply(trace("fe80::1")), Reply(trace("192.168.1.1")), Reply("", 0)]
@@ -580,7 +582,7 @@ extension QuotaTests {
         let start = Date()
         let (_, partial) = try await client.check(apiKey: nil)
         XCTAssertTrue((4.8..<8).contains(Date().timeIntervalSince(start)), "five-second site timeout")
-        XCTAssertTrue(partial?.score == 96 && partial?.sites.first?.status == "无响应")
+        XCTAssertTrue(partial?.score == 88 && partial?.sites.first?.status == "无响应")
         XCTAssertTrue(partial?.sites.dropFirst().allSatisfy { $0.status == "一致" } == true)
         PurityStub.prepare()
         let began = Date()
@@ -666,8 +668,70 @@ extension QuotaTests {
             await run.value
             if end == "change" || end == "cancel" {
                 XCTAssertTrue(service.state == .ready && service.progress == nil && !service.resultIsPrevious)
-                XCTAssertTrue(service.result?.ip == v6 && service.result?.score == 96)
+                XCTAssertTrue(service.result?.ip == v6 && service.result?.score == 88)
             }
         }
+    }
+}
+
+extension QuotaTests {
+    func purityScoreFixture() throws -> [String: Any] {
+        let url = Bundle.module.url(forResource: "purity-score-cases", withExtension: "json", subdirectory: "Fixtures")!
+        return try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+    }
+    func testPurityScoreCases() throws {
+        let cases = try purityScoreFixture()["cases"] as! [[String: Any]]
+        XCTAssertTrue(HostingNetworks.contains(24940))
+        XCTAssertFalse(HostingNetworks.contains(7922))
+        XCTAssertTrue(HostingNetworks.read(Data(repeating: 0, count: 50)).isEmpty)
+        for c in cases {
+            let name = c["name"] as! String
+            let entry: [String: Any] = ["status": "ok", v4: c["entry"]!]
+            let body = try JSONSerialization.data(withJSONObject: entry)
+            let parsed = PurityParser.parseProxyCheck(requestedIp: v4, statusCode: 200, body: body, checkedAt: Date())
+            XCTAssertEqual(parsed.state, .ready, name)
+            var r = parsed.result!
+            r.exitCount = c["exitCount"] as! Int
+            r.warp = c["warp"] as? Bool
+            r.sites = Array(repeating: site("-"), count: c["silentSites"] as! Int)
+            let e = c["expected"] as! [String: Any]
+            XCTAssertEqual(r.score, e["score"] as? Int, name)
+            XCTAssertEqual(r.score == nil ? nil : PurityText.gradeTitle(r.grade), e["grade"] as? String, name)
+            XCTAssertEqual(r.datacenter, e["datacenter"] as! Bool, name)
+            XCTAssertEqual(r.deductions.map(\.points), e["deductions"] as! [Int], name)
+            XCTAssertEqual(r.cap?.max, e["cap"] as? Int, name)
+        }
+    }
+    func testPurityComparisonAndRedaction() {
+        let list = PurityComparison()
+        let epoch = list.epoch
+        func result(_ ip: String, _ vpn: Bool = false) -> PurityResult {
+            PurityResult(ip: ip, checkedAt: Date(), proxyCountryCode: "JP", region: "区 \(ip)", city: "城 [\(ip)]:80",
+                         provider: "线路：\(ip)", networkType: "Residential", proxy: false, vpn: vpn, tor: false,
+                         hosting: false, compromised: false, sites: [site("S"), site("-")])
+        }
+        let r = result(v6)
+        XCTAssertFalse(r.provider?.contains(v6) == true || r.city?.contains(v6) == true || r.region?.contains(v6) == true)
+        XCTAssertEqual(PurityText.external("线路 ::ffff:93.184.216.34", ip: v4), "线路")
+        XCTAssertTrue(list.record(r))
+        let id = list.items[0].id
+        XCTAssertTrue(list.rename(id, name: "  测试\n  \u{202E}节点  "))
+        XCTAssertEqual(list.items[0].displayName, "测试 节点")
+        XCTAssertTrue(list.record(result("2606:4700:4700:0:0:0:0:1111")))
+        XCTAssertEqual(list.items.map(\.id), [id])
+        XCTAssertTrue(list.items[0].hasCustomName)
+        XCTAssertTrue(list.record(result(v4, true)))
+        XCTAssertTrue(list.items[0].isCleanest)
+        XCTAssertFalse(String(describing: list.items).contains(v4))
+        XCTAssertFalse(String(describing: list.items).contains(v6))
+        XCTAssertEqual(PurityComparison.cleanCustomName(String(repeating: "👩‍💻", count: 18))?.count, 16)
+        XCTAssertEqual(PurityComparison.medianLatency([site("S"), site("-"), PuritySite(name: "", latencyMs: 11, countryCode: nil, status: "", sameExit: false)]), 11)
+        for n in 1...5 { list.record(result("192.0.2.\(n)")) }
+        XCTAssertEqual(list.items.count, 5)
+        XCTAssertFalse(list.remove(id))
+        XCTAssertTrue(list.remove(list.items[0].id))
+        list.clear()
+        XCTAssertFalse(list.record(r, expectedEpoch: epoch))
+        XCTAssertTrue(list.items.isEmpty)
     }
 }

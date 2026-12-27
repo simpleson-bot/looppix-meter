@@ -586,7 +586,7 @@ import Foundation
             check(pages.purityPageVisible && !pages.purityAddressVisible, "hiding the panel masks the address")
             pages.togglePurityAddress(); pages.closePurityPage()
             check(!pages.purityPageVisible && !pages.purityAddressVisible && pages.visibleTool == .antigravity, "leaving the page returns to the same tool")
-            check(pages.purityResult?.score == 29 && !pages.trayTooltip.contains("纯净度"), "the purity number stays off the menu bar")
+            check(pages.purityResult?.score == 20 && !pages.trayTooltip.contains("纯净度"), "the purity number stays off the menu bar")
             for dark in [false, true] {
                 let before = [PurityGrade.aPlus, .a].map { pages.purityColor($0, dark: dark) }
                 pages.accentHex = "#9B69E8"
@@ -628,7 +628,7 @@ import Foundation
             let half = scene(.checking)
             check(half.purityBusy && !half.purityCheckEnabled && half.purityState == .checking && half.purityProgress?.filter { $0.state != .waiting }.count == 3, "a running check shows three of six sites")
             check(half.puritySpokenStatus == "正在检测。", "a running check does not read out an older result")
-            check(scene(.city).puritySpokenStatus == "纯净等级 A+。纯净度 96，越高越干净。没有发现问题。", "the verdict is read as whole sentences")
+            check(scene(.city).puritySpokenStatus == "纯净等级 A+。纯净度 96，满分 96，越高越干净。没有发现问题。", "the verdict is read as whole sentences")
             let masked = PurityResult.sample(.aPlus)
             check(PurityFormat.address(masked, shown: false) == "203.0.•••.•••" && PurityFormat.address(masked, shown: true) == "203.0.113.24", "address masked and shown")
             check(PurityFormat.addressSpoken(masked, shown: false) == "出口地址，已隐藏，开头是 203.0。", "the masked address is read without its hidden part")

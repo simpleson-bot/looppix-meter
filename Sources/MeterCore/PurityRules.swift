@@ -12,6 +12,12 @@ public enum PurityKeyState: String, Codable, Equatable, Sendable {
     case unknown, missing, presentUnverified, ready, unreadable
 }
 
+public struct PurityCap: Equatable, Sendable {
+    public let reason: String
+    public let max: Int
+    public let short: String
+}
+
 public struct PurityDeduction: Equatable, Sendable {
     public let reason: String
     public let points: Int
@@ -58,10 +64,14 @@ public struct PurityResult: Equatable, Sendable, CustomStringConvertible, Custom
     public let ip: String?
     public let checkedAt: Date
     public let proxyCountryCode: String?
-    public var region: String?
-    public var city: String?
+    public var region: String? { didSet { region = PurityText.external(region, ip: ip) } }
+    public var city: String? { didSet { city = PurityText.external(city, ip: ip) } }
     public let provider: String?
     public var networkType: String?
+    public var asn: UInt32?
+    public var attacked: Bool
+    public var datacenter: Bool { PurityEvaluator.datacenter(self) }
+    public var cap: PurityCap? { PurityEvaluator.cap(self) }
     public var proxy: Bool?
     public var vpn: Bool?
     public var tor: Bool?
@@ -96,14 +106,17 @@ public struct PurityResult: Equatable, Sendable, CustomStringConvertible, Custom
         ip: String?, checkedAt: Date, proxyCountryCode: String? = nil, region: String? = nil,
         city: String? = nil, provider: String? = nil, networkType: String? = nil,
         proxy: Bool? = nil, vpn: Bool? = nil, tor: Bool? = nil, hosting: Bool? = nil,
-        compromised: Bool? = nil, warp: Bool? = nil, exitCount: Int = 1, sites: [PuritySite] = []
+        compromised: Bool? = nil, warp: Bool? = nil, exitCount: Int = 1, sites: [PuritySite] = [],
+        asn: UInt32? = nil, attacked: Bool = false
     ) {
+        self.asn = asn
+        self.attacked = attacked
         self.ip = ip
         self.checkedAt = checkedAt
         self.proxyCountryCode = PurityParser.countryCode(proxyCountryCode)
-        self.region = region
-        self.city = city
-        self.provider = provider
+        self.region = PurityText.external(region, ip: ip)
+        self.city = PurityText.external(city, ip: ip)
+        self.provider = PurityText.external(provider, ip: ip)
         self.networkType = networkType
         self.proxy = proxy
         self.vpn = vpn
@@ -153,10 +166,31 @@ public enum PurityEvaluator {
         r.exitCount > 0 && r.proxy != nil && r.vpn != nil && r.tor != nil && r.hosting != nil && r.compromised != nil
     }
 
+    public static let fullScore = 96, torMax = 20, unconfirmedMax = 88, silentMax = 89
+    private static func raw(_ r: PurityResult) -> Int { r.deductions.reduce(fullScore) { $0 - $1.points } }
+    private static func home(_ r: PurityResult) -> Bool {
+        let kind = r.networkType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return kind == "residential" || kind == "wireless"
+    }
+    public static func datacenter(_ r: PurityResult) -> Bool {
+        let hosting = r.networkType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "hosting"
+        return r.hosting == true || (!home(r) && (hosting || HostingNetworks.contains(r.asn)))
+    }
+    public static func cap(_ r: PurityResult) -> PurityCap? {
+        guard canScore(r) else { return nil }
+        let n = r.sites.filter { $0.sameExit == nil }.count
+        let limit: PurityCap
+        if r.tor == true { limit = PurityCap(reason: "识别为 Tor", max: torMax, short: "Tor") }
+        else if !r.datacenter && !home(r) { limit = PurityCap(reason: "没法确认是家庭宽带", max: unconfirmedMax, short: "没确认是家宽") }
+        else if n > 0 { limit = PurityCap(reason: "有 \(n) 个网站没响应", max: silentMax, short: "\(n) 个没响应") }
+        else { return nil }
+        return raw(r) > limit.max ? limit : nil
+    }
+
     public static func score(_ r: PurityResult) -> Int? {
         if r.exitCount == 0 { return 20 }
         guard canScore(r) else { return nil }
-        return limit(r.deductions.reduce(96) { $0 - $1.points })
+        return limit(min(raw(r), r.cap?.max ?? fullScore))
     }
 
     public static func deductions(_ r: PurityResult) -> [PurityDeduction] {
@@ -166,21 +200,48 @@ public enum PurityEvaluator {
             list.append(PurityDeduction(reason: reason, points: points, short: short))
         }
         if r.supported == false { add("地区不支持", 50, "地区不支持") }
-        if r.tor == true { add("识别为 Tor", 35, "Tor") }
-        if r.exitCount >= 3 { add("有 \(r.exitCount) 个不同出口", 30, "\(r.exitCount) 个出口") }
-        if r.compromised == true { add("有滥用记录", 24, "滥用记录") }
-        if r.exitCount == 2 { add("有 2 个不同出口", 22, "2 个出口") }
         if r.vpnOrProxy == true {
             let short = r.vpn == true ? (r.proxy == true ? "VPN 和代理" : "VPN") : "代理"
-            add(PurityText.vpnProxy(r), 18, short)
+            add(PurityText.vpnProxy(r), 32, short)
         }
-        if r.hosting == true { add("机房线路", 14, "机房") }
+        if r.exitCount >= 3 { add("有 \(r.exitCount) 个不同出口", 30, "\(r.exitCount) 个出口") }
+        if r.compromised == true { add("有滥用记录", 24, "滥用记录") }
+        if r.datacenter { add("机房线路", 24, "机房") }
+        if r.exitCount == 2 { add("有 2 个不同出口", 22, "2 个出口") }
         if r.warp == true { add("WARP 已开启", 8, "WARP") }
+        if r.attacked { add("有最近攻击记录", 8, "攻击记录") }
         return list
     }
 }
 
 public enum PurityText {
+    static func external(_ value: String?, ip: String?) -> String? {
+        guard let text = PlaceNames.clean(value), text.contains(".") || text.contains(":"),
+              let ip, let key = IpAddressValidator.addressKey(ip) else { return PlaceNames.clean(value) }
+        var line = Array(text.utf8)
+        var i = 0
+        while i < line.count {
+            var end = i
+            while end < line.count {
+                let b = line[end]
+                if b != 46 && b != 58 && !(48...57).contains(b) && !(65...70).contains(b) && !(97...102).contains(b) { break }
+                end += 1
+            }
+            var removed = false
+            while end >= i + 2 {
+                let part = String(decoding: line[i..<end], as: UTF8.self)
+                if (part.contains(":") || part.contains(".")) && IpAddressValidator.addressKey(part) == key {
+                    line.removeSubrange(i..<end)
+                    removed = true
+                    break
+                }
+                end -= 1
+            }
+            if !removed { i += 1 }
+        }
+        return PlaceNames.clean(String(decoding: line, as: UTF8.self))
+    }
+
     public static func title(_ state: PurityState, grade: PurityGrade? = nil) -> String {
         switch state {
         case .idle: return "还没检测"
@@ -226,11 +287,11 @@ public enum PurityText {
     public static func lineType(_ r: PurityResult) -> String {
         if r.exitCount > 1 { return "多个出口轮换" }
         let kind = r.networkType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
-        if kind == "residential" || kind == "wireless" { return "住宅宽带" }
+        if kind == "residential" || kind == "wireless" { return "家庭宽带" }
+        if r.datacenter { return "机房线路" }
         if kind == "business" && r.hosting == false { return "商业宽带" }
-        if r.hosting == true || kind == "hosting" { return "机房托管线路" }
         if kind.isEmpty || kind == "business" { return notFound }
-        return "普通海外线路"
+        return "其他线路"
     }
 
     public static func chineseCountry(_ code: String?) -> String {
@@ -251,7 +312,7 @@ public enum PurityText {
 
     public static func score(_ value: Int?) -> String { value.map { String($0) } ?? "数值未知" }
     public static func scoreSpoken(_ value: Int?) -> String {
-        value.map { "纯净度 \($0)，越高越干净" } ?? "数值未知"
+        value.map { "纯净度 \($0)，满分 \(PurityEvaluator.fullScore)，越高越干净" } ?? "数值未知"
     }
 
     public static func pageTitle(_ state: PurityState, result: PurityResult?, previous: Bool) -> String {
@@ -275,17 +336,28 @@ public enum PurityText {
             var start = r.exitCount > 1 ? "有 \(r.exitCount) 个不同出口，" : ""
             if n > 0 { start += "有 \(n) 个网站没响应，" }
             start += start.isEmpty ? "出口一致，但" : "也"
-            if r.vpnOrProxy == nil && r.hosting == nil { return start + "没查到是不是 VPN 或机房，所以不打分。" }
+            if r.vpnOrProxy == nil && r.hosting == nil && !r.datacenter { return start + "没查到是不是 VPN 或机房，所以不打分。" }
             let flags = [(r.vpn, "VPN"), (r.proxy, "代理"), (r.hosting, "机房"), (r.tor, "Tor"), (r.compromised, "滥用记录")]
             let missing = flags.filter { $0.0 == nil }.map { $0.1 }.joined(separator: "、")
             return start + "没查到这些标记：\(missing)，所以不打分。"
         }
         let deductions = r.deductions
-        let reasons = deductions.map { d in
-            spoken ? "\(d.reason)，扣 \(d.points) 分" : "\(deductions.count > 2 ? d.short : d.reason)（−\(d.points)）"
-        }.joined(separator: spoken ? "；" : "，")
-        if n == 0 { return reasons.isEmpty ? "没有发现问题" : reasons }
-        return "有 \(n) 个网站没响应，结果可能不完整" + (reasons.isEmpty ? "" : "。" + reasons)
+        let brief = deductions.count + (r.cap == nil ? 0 : 1) > 2
+        var reasons = deductions.map { d in
+            spoken ? "\(d.reason)，扣 \(d.points) 分" : "\(brief ? d.short : d.reason)（−\(d.points)）"
+        }
+        var gap = n > 0 ? "有 \(n) 个网站没响应，结果可能不完整" : ""
+        if let cap = r.cap {
+            let suffix = spoken ? "，最高 \(cap.max) 分" : "（最高 \(cap.max)）"
+            if cap.max == PurityEvaluator.silentMax { gap += suffix }
+            else {
+                let note = cap.max == PurityEvaluator.unconfirmedMax ? "，这不代表线路有问题" : ""
+                reasons.append((brief && !spoken ? cap.short : cap.reason) + suffix + note)
+            }
+        }
+        if !gap.isEmpty && !reasons.isEmpty { gap += "。" }
+        let text = gap + reasons.joined(separator: spoken ? "；" : "，")
+        return text.isEmpty ? "没有发现问题" : text
     }
 
     public static func resultDetail(_ r: PurityResult) -> String { explanation(r, spoken: false) }
@@ -313,7 +385,7 @@ public enum PurityText {
     }
 
     public static func line(_ r: PurityResult) -> String {
-        r.hosting == true && r.lineType != "机房托管线路" ? r.lineType + " · 识别为机房" : r.lineType
+        r.datacenter && r.lineType != "机房线路" ? r.lineType + " · 识别为机房线路" : r.lineType
     }
 
     // City, else state or province, for reference only. Nil when unknown or when it only repeats the country.

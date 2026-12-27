@@ -30,5 +30,6 @@ with tempfile.TemporaryDirectory(prefix='looppix-check-') as folder:
  binary=pathlib.Path(folder)/'meter-checks'
  # A plain program finds its resources in its own folder.
  shutil.copy(root/'Assets/place-names.json',folder)
+ shutil.copy(root/'Windows/Assets/hosting-asns.bin',folder)
  subprocess.run(['swiftc','-parse-as-library',*map(str,(root/'Sources/MeterCore').glob('*.swift')),str(p),'-o',str(binary)],check=True)
  subprocess.run([str(binary)],check=True)
