@@ -20,20 +20,28 @@ try{
             File.ReadAllText(notes),page,Package(x64,"x64"),Package(arm64,"arm64"));
         var options=new JsonSerializerOptions(UpdateManifest.Json){WriteIndented=true,Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
         Write(output,JsonSerializer.SerializeToUtf8Bytes(draft,options));
-    }else if(args is ["sign",var inputFile,var id,var privatePath,var envelope]){
+    }else if(args is ["draft-mac",var macTag,var macNotes,var version,var build,var macOutput]){
+        Write(macOutput,MacManifest.Draft(macTag,File.ReadAllText(macNotes),version,MacManifest.BuildNumber(build)));
+    }else if(args is ["sign",_,_,_,_] or ["sign-mac",_,_,_,_,_,_]){
+        bool mac=args[0]=="sign-mac";
+        string inputFile=args[1],id=args[2],privatePath=args[3],envelope=args[^1];
         // No keys in the repository, command line, error output or package directory.
         if(!UpdateManifest.Keys.TryGetValue(id,out var trusted)||string.IsNullOrWhiteSpace(trusted))
             throw new UpdateError("请先配置对应的客户端公钥。");
         var keyFile=new FileInfo(privatePath);
+        if(mac&&keyFile.Attributes.HasFlag(FileAttributes.ReparsePoint))throw new UpdateError("私钥不能是链接。");
         for(var folder=keyFile.Directory;folder!=null;folder=folder.Parent)
-            if(Path.Exists(Path.Combine(folder.FullName,".git")))throw new UpdateError("私钥必须保存在仓库外。");
+            if(Path.Exists(Path.Combine(folder.FullName,".git"))||mac&&folder.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new UpdateError("私钥必须保存在仓库外。");
         var payload=File.ReadAllBytes(inputFile);
         using var signer=ECDsa.Create();
         signer.ImportFromPem(File.ReadAllText(keyFile.FullName));
-        var result=UpdateManifest.Sign(payload,id,signer,UpdateManifest.Keys);
+        var result=mac?MacManifest.Sign(payload,id,signer,UpdateManifest.Keys,args[4],MacManifest.BuildNumber(args[5]))
+                      :UpdateManifest.Sign(payload,id,signer,UpdateManifest.Keys);
         Write(envelope,result);
     }else{
         Console.Error.WriteLine("draft <tag> <notes.txt> <x64.exe> <arm64.exe> <draft.json>\nsign <draft.json> primary|backup <external.pem> <update-v1.json>");
+        Console.Error.WriteLine("draft-mac <tag> <notes.txt> <version> <build> <draft.json>\nsign-mac <draft.json> primary|backup <external.pem> <expected-version> <expected-build> <update-mac-v1.json>");
         return 2;
     }
     Console.WriteLine("已生成并完成检查。");return 0;

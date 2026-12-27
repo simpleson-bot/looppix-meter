@@ -37,6 +37,7 @@ static class UpdateChecks {
         var current=release with{Build=MeterVersion.Build};
         var signed=UpdateManifest.Sign(Encode(current),"backup",reserve,keys);
         check(UpdateManifest.Verify(signed,keys)==current,"backup key signs and self verifies exact bytes");
+        MacUpdateChecks.Run(keys,main,signed,check);
         var envelope=JsonSerializer.Deserialize<Envelope>(signed,options)!;
         Reject(Encode(envelope with{KeyId="other"}),"unknown key id");
         Reject(Encode(envelope with{KeyId="primary"}),"swapped key id");

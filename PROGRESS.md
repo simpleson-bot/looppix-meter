@@ -9,9 +9,9 @@
 | Codex 额度、重置机会、Token 分布 | 已完成 | 已完成 |
 | Antigravity 额度 | 已完成 | 已完成，未实测真实额度 |
 | 网络纯净度 | 六站检测、新评分、新版界面、逐站进度和出口城市已完成，未实测真实网络 | 六站检测、评分、逐站进度和城市显示已用模拟数据检查，未实测真实网络 |
-| 应用内更新 | 已配置主备公钥，0.9.7 更新清单已签名发布 | 未实现 |
+| 应用内更新 | 已配置主备公钥，0.9.7 更新清单已签名发布 | 提醒底层、签名工具和离线检查已写好，待接入界面和 Mac 实测 |
 
-- **Windows**：.NET 10 + Avalonia 12。核心检查 833 项通过，离屏检查深浅色分跑各 8274 项通过（各 287 个窗口）。以上使用模拟数据。安装、升级、启动和额度读取在一台 Windows 11（x64）电脑上实测过。
+- **Windows**：.NET 10 + Avalonia 12。核心检查 898 项通过（含 Mac 签名工具和清单隔离检查），离屏检查深浅色分跑各 8274 项通过（各 287 个窗口）。以上使用模拟数据。安装、升级、启动和额度读取在一台 Windows 11（x64）电脑上实测过。
 - **Mac**：SwiftUI + AppKit，Apple 芯片、macOS 14 起。0.9.7（构建号 18）在 Apple 芯片 Mac 上通过核心检查（41 个场景、1073 条断言）、557 项应用模型检查、发布版构建和包内城市译名检查。模拟数据生成 198 张预览图，深浅色四档字号的布局检查通过。实机预览中设置窗口与面板右上角对齐，点返回箭头或按 Esc 均可回到面板。关闭窗口动画并在关闭设置前显示面板后，复测未再采样到两个窗口同时消失的空档。
 
 ## 还没验证
@@ -66,6 +66,19 @@ dotnet run --project Windows/LooppixMeter.Sign -c Release -- sign draft.json pri
 ```
 
 ## Mac 开发
+
+### 新版本提醒
+
+Mac 只读取独立的 `update-mac-v1.json`，与 Windows 共用两把公钥。验签通过且构建号更高时提供本仓库发布页，供用户点击后用浏览器打开。没有下载安装包、安装或替换文件的逻辑。发布标签限一段英文字母、数字、点、下划线、连字符或波浪号，排除单点及连续两个点。签名前需再次指定预期版本和构建号。示例中的版本是测试值。
+
+```powershell
+dotnet run --project Windows/LooppixMeter.Sign -c Release -- draft-mac mac-v1.2.3 $notes 1.2.3 42 draft-mac.json
+dotnet run --project Windows/LooppixMeter.Sign -c Release -- sign-mac draft-mac.json primary $externalPrivateKey 1.2.3 42 update-mac-v1.json
+```
+
+Windows 上用仓库外的一次性测试密钥及临时公钥配置跑过两条命令。固定样例在 `Tests/MeterCoreTests/Fixtures/update-mac-cases.json`，只含测试公钥和四份信封。Swift 新增 7 个场景已接入下方核心检查脚本，仅核对过脚本收集结果。尚未在 Mac 上编译或运行这部分代码，需复核 CryptoKit 验签、系统代理与重定向、超时取消、休眠及断网恢复和提醒状态。尚未发布 Mac 更新清单。
+
+### 构建与检查
 
 准备 Swift 5.9 或更高版本、Apple Command Line Tools 或 Xcode、Python 3：
 

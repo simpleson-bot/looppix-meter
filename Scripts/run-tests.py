@@ -2,9 +2,9 @@
 """Run the same core assertions without XCTest, for Command Line Tools-only Macs."""
 import pathlib,re,shutil,subprocess,tempfile
 root=pathlib.Path(__file__).resolve().parents[1]
-s='\n'.join((root/'Tests/MeterCoreTests'/file).read_text() for file in ['QuotaTests.swift', 'PurityTests.swift'])
+s='\n'.join((root/'Tests/MeterCoreTests'/file).read_text() for file in ['QuotaTests.swift', 'PurityTests.swift', 'UpdateTests.swift'])
 s=s.replace('import XCTest','import Foundation').replace('@testable import MeterCore','').replace('final class QuotaTests: XCTestCase','struct QuotaTests')
-for fixture in ['quota-cases', 'antigravity-quota-cases', 'purity-cases']:
+for fixture in ['quota-cases', 'antigravity-quota-cases', 'purity-cases', 'update-mac-cases']:
     s=s.replace(
         f'Bundle.module.url(forResource: "{fixture}", withExtension: "json", subdirectory: "Fixtures")!',
         'URL(fileURLWithPath: '+str(root/f'Tests/MeterCoreTests/Fixtures/{fixture}.json').__repr__().replace("'",'"')+')'
