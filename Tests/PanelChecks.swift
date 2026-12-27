@@ -511,20 +511,20 @@ import Foundation
         check(WeeklyPicture.clean(Data("not a picture".utf8)) == nil, "anything else is refused")
 
         // Closing the window, and Claude switched off or read from elsewhere, leave no names behind.
-        let kept = WeeklyScene.all.model(dark: false)
-        kept.setHidden(false)
-        check(kept.picture != nil && kept.report?.projectNamesShown == true, "a picture with names")
-        kept.reset()
-        check(kept.picture == nil && kept.report == nil && kept.shown == nil && kept.usable.isEmpty && kept.records == WeeklyRecords() && kept.hideNames, "closing drops records, report and picture")
-        kept.follow(claude: "/Users/sample/.claude")
-        kept.update(WeeklyScene.all.records(), dark: false)
-        check(kept.picture != nil && kept.report?.projectNamesShown == false, "the next opening starts without names")
-        kept.follow(claude: "/Users/sample/.claude/")
-        check(kept.picture != nil, "the same folder changes nothing")
+        let closed = WeeklyScene.all.model(dark: false)
+        closed.setHidden(false)
+        check(closed.picture != nil && closed.report?.projectNamesShown == true, "a picture with names")
+        closed.reset()
+        check(closed.picture == nil && closed.report == nil && closed.shown == nil && closed.usable.isEmpty && closed.records == WeeklyRecords() && closed.hideNames, "closing drops records, report and picture")
+        closed.follow(claude: "/Users/sample/.claude")
+        closed.update(WeeklyScene.all.records(), dark: false)
+        check(closed.picture != nil && closed.report?.projectNamesShown == false, "the next opening starts without names")
+        closed.follow(claude: "/Users/sample/.claude/")
+        check(closed.picture != nil, "the same folder changes nothing")
         for source in [nil, "/Users/sample/other"] as [String?] {
-            kept.follow(claude: source)
-            check(kept.picture == nil && kept.report == nil && kept.records == WeeklyRecords(), "another source drops what was read before: \(source ?? "off")")
-            kept.update(WeeklyScene.all.records(), dark: false)
+            closed.follow(claude: source)
+            check(closed.picture == nil && closed.report == nil && closed.records == WeeklyRecords(), "another source drops what was read before: \(source ?? "off")")
+            closed.update(WeeklyScene.all.records(), dark: false)
         }
 
         let nowhere = WeeklyScene.all.model(dark: false)
