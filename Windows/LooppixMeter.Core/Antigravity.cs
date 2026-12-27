@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 namespace LooppixMeter.Core;
@@ -36,7 +34,7 @@ public static class AntigravityLocator {
         ct.ThrowIfCancellationRequested();
         return Task.FromResult(Find(custom));
     }
-    static bool IsSafePathDirectory(string dir,Func<string,bool> checkNetwork) {
+    internal static bool IsSafePathDirectory(string dir,Func<string,bool> checkNetwork) {
         if(string.IsNullOrEmpty(dir))return false;
         if(dir.StartsWith(@"\\",StringComparison.Ordinal)||dir.StartsWith("//",StringComparison.Ordinal))return false;
         if(!Path.IsPathFullyQualified(dir))return false;
@@ -45,7 +43,7 @@ public static class AntigravityLocator {
         }catch{return false;}
         return true;
     }
-    static bool IsNetworkDrive(string path) {
+    internal static bool IsNetworkDrive(string path) {
         if(!OperatingSystem.IsWindows())return false;
         var root=Path.GetPathRoot(path);
         if(string.IsNullOrEmpty(root))return true;
@@ -209,246 +207,21 @@ public sealed class AntigravityClient {
         return (path,0,0);
     }
 
-    static async Task<(int ExitCode,string Stdout,string Stderr)> RunProcessAsync(
-        string path,
-        IReadOnlyList<string> args,
-        CancellationToken callerCancellation,
-        CancellationToken parentToken,
-        TimeSpan timeout,
-        int maxStdoutBytes) {
-        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(parentToken);
-        deadline.CancelAfter(timeout);
-        var token=deadline.Token;
-        var start=new ProcessStartInfo(path) {
-            UseShellExecute=false,
-            RedirectStandardInput=true,
-            RedirectStandardOutput=true,
-            RedirectStandardError=true,
-            CreateNoWindow=true
-        };
-        foreach(var arg in args)start.ArgumentList.Add(arg);
-        start.Environment["AGY_CLI_DISABLE_AUTO_UPDATE"]="true";
-        var dir=Path.GetDirectoryName(path);
-        if(!string.IsNullOrEmpty(dir))start.Environment["PATH"]=dir+Path.PathSeparator+Environment.GetEnvironmentVariable("PATH");
-        using var process=new Process{StartInfo=start};
-        try {
-            token.ThrowIfCancellationRequested();
-            if(!process.Start())throw new ReaderException(MeterState.Unavailable);
-            try{process.StandardInput.Close();}catch{}
-            using var cancelReg=token.Register(()=>Kill(process));
-            using var job=WindowsJob.Attach(process);
-            var stdoutTask=ReadBoundedAsync(process.StandardOutput.BaseStream,maxStdoutBytes,token,()=>Kill(process));
-            var stderrTask=ReadBoundedAsync(process.StandardError.BaseStream,MaxErrorBytes,token,null,truncate:true);
-            await Task.WhenAll(stdoutTask,stderrTask);
-            await process.WaitForExitAsync(token);
-            token.ThrowIfCancellationRequested();
-            return (process.ExitCode,stdoutTask.Result,stderrTask.Result);
-        }catch(Exception e) when(e is not OperationCanceledException&&callerCancellation.IsCancellationRequested) {
-            // Cancelling stops the process, which can look like a broken reply before the cancellation itself is seen.
-            throw new OperationCanceledException(callerCancellation);
-        }catch(OperationCanceledException) when(!callerCancellation.IsCancellationRequested) {
-            throw new ReaderException(MeterState.Unavailable);
-        }catch(Exception e) when(e is not ReaderException && e is not OperationCanceledException) {
-            throw new ReaderException(File.Exists(path)?MeterState.Unavailable:MeterState.Missing);
-        }finally {
-            Kill(process);
-            try{if(process.Id>0)await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(2));}catch{}
-        }
-    }
-
-    static async Task<string> ReadBoundedAsync(Stream stream,int maxBytes,CancellationToken ct,Action? onOverflow,bool truncate=false) {
-        var buffer=new byte[8192];
-        using var output=new MemoryStream();
-        while(true) {
-            int n=await stream.ReadAsync(buffer,ct);
-            if(n==0)break;
-            if(output.Length+n>maxBytes) {
-                if(truncate) {
-                    int remain=maxBytes-(int)output.Length;
-                    if(remain>0)output.Write(buffer,0,remain);
-                    // Drain silently until EOF or process exits
-                    continue;
-                }
-                onOverflow?.Invoke();
-                throw new ReaderException(MeterState.Unavailable);
-            }
-            output.Write(buffer,0,n);
-        }
-        return Encoding.UTF8.GetString(output.ToArray());
-    }
-
-    static void Kill(Process p){try{if(!p.HasExited)p.Kill(entireProcessTree:true);}catch{}}
+    static Task<(int ExitCode,string Stdout,string Stderr)> RunProcessAsync(string path,IReadOnlyList<string> args,
+        CancellationToken callerCancellation,CancellationToken parentToken,TimeSpan timeout,int maxStdoutBytes)=>
+        QuotaProcess.RunProcessAsync(path,args,callerCancellation,parentToken,timeout,maxStdoutBytes,start=>{
+            start.Environment["AGY_CLI_DISABLE_AUTO_UPDATE"]="true";
+            var dir=Path.GetDirectoryName(path);
+            if(!string.IsNullOrEmpty(dir))start.Environment["PATH"]=dir+Path.PathSeparator+Environment.GetEnvironmentVariable("PATH");
+        });
 }
 
-public sealed class AntigravityService:IAsyncDisposable {
-    readonly Func<CancellationToken,Task<string?>>? resolver;
-    readonly Func<string,CancellationToken,Task<Snapshot>>? fetcher;
-    readonly Func<DateTimeOffset> clock;
-    readonly object gate=new();
-    CancellationTokenSource? job;
-    Task? running;
-    int generation;
-    bool online=true,sleeping,stopped,enabled,awaitingPath;
-    DateTimeOffset? lastAttempt;
-    int consecutiveFailures;
-    MeterState state;
-
-    public Snapshot? Snapshot {get;private set;}
-    public bool Enabled {get{lock(gate)return enabled;}}
-    public bool Busy {get;private set;}
-    public int ConsecutiveFailures {get{lock(gate)return consecutiveFailures;}}
-    public MeterState State {
-        get {
-            lock(gate) {
-                if(!enabled)return MeterState.Disabled;
-                if(resolver is not null&&(state.IsQuota()||state==MeterState.Incomplete)&&Snapshot is {} s&&!s.Fresh(clock()))return MeterState.Stale;
-                return state;
-            }
-        }
+public sealed class AntigravityService:CliQuotaService {
+    public AntigravityService(Func<CancellationToken,Task<string?>> resolver,Func<string,CancellationToken,Task<Snapshot>>? fetcher=null,
+        bool enabled=true,Func<DateTimeOffset>? clock=null):base(QuotaToolId.Antigravity,resolver,fetcher??DefaultFetch(),enabled,clock){}
+    static Func<string,CancellationToken,Task<Snapshot>> DefaultFetch(){
+        var client=new AntigravityClient();
+        return (path,ct)=>client.FetchAsync(path,ct);
     }
-    public event Action? Changed;
-
-    public AntigravityService(
-        Func<CancellationToken,Task<string?>> resolver,
-        Func<string,CancellationToken,Task<Snapshot>>? fetcher=null,
-        bool enabled=true,
-        Func<DateTimeOffset>? clock=null) {
-        this.resolver=resolver;
-        var defaultClient=fetcher is null?new AntigravityClient():null;
-        this.fetcher=fetcher??((p,ct)=>defaultClient!.FetchAsync(p,ct));
-        this.enabled=enabled;
-        this.clock=clock??(()=>DateTimeOffset.Now);
-        state=enabled?MeterState.Loading:MeterState.Disabled;
-    }
-
-    // Preview/testing constructor: never launches agy.
-    public AntigravityService(Snapshot? demo,bool enabled=true) {
-        this.clock=()=>DateTimeOffset.Now;
-        this.enabled=enabled;
-        Snapshot=demo;
-        state=!enabled?MeterState.Disabled:demo?.State??MeterState.Missing;
-    }
-
-    public QuotaToolStatus Status {
-        get {
-            var s=State;
-            return new QuotaToolStatus(QuotaToolId.Antigravity,QuotaToolId.Antigravity.DisplayName(),Enabled,Busy,s,Snapshot,s.Title(QuotaToolId.Antigravity),s.Detail(QuotaToolId.Antigravity));
-        }
-    }
-
-    public Task Refresh(bool manual=false,bool opened=false) {
-        lock(gate) {
-            if(resolver is null||stopped||!enabled||!online||sleeping||awaitingPath||Busy)return Task.CompletedTask;
-            var now=clock();
-            if(!RefreshPolicy.ShouldWithBackoff(now,lastAttempt,Snapshot?.FetchedAt,consecutiveFailures,manual,opened))return Task.CompletedTask;
-            Busy=true;
-            lastAttempt=now;
-            job=new();
-            var id=++generation;
-            running=Read(id,job,running);
-            Changed?.Invoke();
-            return running;
-        }
-    }
-
-    async Task Read(int id,CancellationTokenSource owner,Task? previous) {
-        using var lifetime=owner;
-        var ct=owner.Token;
-        await Task.Yield();
-        try {
-            if(previous is not null)await previous;
-            ct.ThrowIfCancellationRequested();
-            using var lookup=CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var lookupToken=lookup.Token;
-            string? path;
-            try{path=await Task.Run(()=>resolver!(lookupToken),lookupToken).WaitAsync(TimeSpan.FromSeconds(5));}
-            catch(TimeoutException){_=lookup.CancelAsync();throw;}
-            ct.ThrowIfCancellationRequested();
-            if(path is null)throw new ReaderException(MeterState.Missing);
-            var snapshot=await fetcher!(path,ct);
-            lock(gate) {
-                if(id!=generation||stopped||!enabled)return;
-                Snapshot=snapshot;
-                state=snapshot.State;
-                consecutiveFailures=snapshot.State.IsQuota()||snapshot.State==MeterState.Incomplete?0:Math.Min(consecutiveFailures+1,100);
-            }
-        }catch(OperationCanceledException) {}
-        catch(ReaderException e) {
-            lock(gate) {
-                if(id==generation&&!stopped&&enabled) {
-                    state=e.State;
-                    consecutiveFailures=Math.Min(consecutiveFailures+1,100);
-                }
-            }
-        }catch {
-            lock(gate) {
-                if(id==generation&&!stopped&&enabled) {
-                    state=MeterState.Unavailable;
-                    consecutiveFailures=Math.Min(consecutiveFailures+1,100);
-                }
-            }
-        }finally {
-            lock(gate){if(id==generation){Busy=false;job=null;}}
-            Changed?.Invoke();
-        }
-    }
-
-    public void SetEnabled(bool value) {
-        bool trigger=false;
-        lock(gate) {
-            if(stopped||enabled==value&&!awaitingPath)return;
-            enabled=value;awaitingPath=false;
-            if(!enabled) {
-                CancelLocked();
-                state=MeterState.Disabled;
-            }else {
-                CancelLocked();
-                consecutiveFailures=0;
-                state=resolver is null?Snapshot?.State??MeterState.Missing:online?MeterState.Loading:MeterState.Offline;
-                trigger=resolver is not null&&online&&!sleeping;
-            }
-        }
-        Changed?.Invoke();
-        if(trigger)_=Refresh();
-    }
-
-    void CancelLocked(){generation++;if(job is not null)_=job.CancelAsync();job=null;Busy=false;lastAttempt=null;}
-
-    public void Network(bool available) {
-        bool trigger=false;
-        lock(gate) {
-            if(resolver is null||stopped)return;
-            online=available;
-            if(!available) {
-                CancelLocked();
-                if(enabled)state=MeterState.Offline;
-            }else if(enabled) {
-                consecutiveFailures=0;
-                trigger=true;
-            }
-        }
-        Changed?.Invoke();
-        if(trigger)_=Refresh();
-    }
-
-    public void Sleep(){lock(gate){sleeping=true;CancelLocked();}Changed?.Invoke();}
-    public void Wake(){bool trigger;lock(gate){sleeping=false;lastAttempt=null;trigger=enabled&&online&&resolver is not null;}if(trigger)_=Refresh();}
-    // The path changed and is still being looked up: drop everything read from the old one and wait for Reconnect or SetEnabled.
-    public void AwaitPath(){lock(gate){if(!ForgetPathLocked())return;awaitingPath=true;}Changed?.Invoke();}
-    // Drops everything read from the old path and reads the current one straight away.
-    public void Reconnect(){lock(gate){if(!ForgetPathLocked())return;awaitingPath=false;}Changed?.Invoke();_=Refresh();}
-    bool ForgetPathLocked(){
-        if(resolver is null||stopped)return false;
-        CancelLocked();
-        consecutiveFailures=0;
-        Snapshot=null;
-        state=!enabled?MeterState.Disabled:online?MeterState.Loading:MeterState.Offline;
-        return true;
-    }
-
-    public async ValueTask DisposeAsync() {
-        Task? task;
-        lock(gate){stopped=true;CancelLocked();task=running;}
-        if(task is not null)try{await task.WaitAsync(TimeSpan.FromSeconds(3));}catch{}
-    }
+    public AntigravityService(Snapshot? demo,bool enabled=true):base(QuotaToolId.Antigravity,demo,enabled){}
 }

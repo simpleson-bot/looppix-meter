@@ -95,7 +95,7 @@ sealed partial class MeterWindow:Window {
     }
     Control Tabs(){
         var grid=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*")};
-        foreach(var tool in M.Tools){
+        foreach(var tool in M.Tools.Where(t=>t.Id!=QuotaToolId.Claude)){
             var selected=tool.Id==Tool;var state=tool.State;var dot=Ui.Dot(Palette.Status(M.Prefs,state,app.Dark));
             var label=Ui.Text(app,tool.Name,11,selected,selected?Ui.Ink(app.Dark):Ui.Secondary(app.Dark));
             var b=Ui.Button(app,"",()=>SelectTool(tool.Id));b.Content=new StackPanel{Orientation=Orientation.Horizontal,Spacing=7,Children={dot,label}};b.HorizontalContentAlignment=HorizontalAlignment.Center;b.VerticalContentAlignment=VerticalAlignment.Center;b.CornerRadius=new CornerRadius(6);

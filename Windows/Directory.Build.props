@@ -4,8 +4,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
-    <Version>0.9.7</Version>
-    <MeterBuild>18</MeterBuild>
+    <Version>0.9.9</Version>
+    <MeterBuild>20</MeterBuild>
     <FileVersion>$(Version).$(MeterBuild)</FileVersion>
     <AssemblyVersion>$(FileVersion)</AssemblyVersion>
     <Deterministic>true</Deterministic>

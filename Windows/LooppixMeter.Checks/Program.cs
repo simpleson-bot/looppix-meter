@@ -17,6 +17,12 @@ if(args.Length==1&&args[0]=="--verify-agy-schema") {
   return snap.State.IsQuota()?0:2;
  }catch(ReaderException e){Console.WriteLine(JsonSerializer.Serialize(new{found=true,parsedOk=false,state=e.State.ToString()}));return 2;}
 }
+if(args.Length==2&&args[0]=="--verify-claude-schema") {
+ try{
+  var snap=await new ClaudeClient().FetchAsync(ClaudeLocator.Find(args[1])??throw new ReaderException(MeterState.Missing),null);
+  Console.WriteLine(JsonSerializer.Serialize(new{parsedOk=true,complete=!snap.Incomplete,allResets=snap.Windows.All(w=>w.ResetsAt!=null)}));return 0;
+ }catch{Console.WriteLine("Claude schema check failed");return 2;}
+}
 int count=0;var failed=new List<string>();
 void Check(bool value,string name){lock(failed){count++;if(!value)failed.Add(name);}}
 JsonElement J(string s)=>JsonDocument.Parse(s).RootElement.Clone();
@@ -274,7 +280,7 @@ if mode=='tree':
  // The timed ones go first and alone, so the others cannot slow their start; then the rest, which have wide limits.
  var timed=Task.WhenAll(RpcTimeout(),AgyTimeout("timeout"),AgyTimeout("tree"),AgyTimeout("vertimeout"));
  await Task.Delay(3000);
- await Task.WhenAll(timed,RpcOk(),RpcError("login"),RpcError("exit"),RpcCancel(),AgyOk(),AgyCancel(),AgyPreCancel(),
+ await Task.WhenAll(timed,ClaudeChecks.Run(temp,python,Check),RpcOk(),RpcError("login"),RpcError("exit"),RpcCancel(),AgyOk(),AgyCancel(),AgyPreCancel(),
   AgyError("oldver",MeterState.UpdateRequired),AgyError("badver",MeterState.Unavailable),AgyError("badjson",MeterState.Unavailable),AgyError("exit1",MeterState.Unavailable),AgyError("login",MeterState.Login),AgyError("oversize",MeterState.Unavailable));
 
  // Rework #2: incomplete Antigravity snapshot (out-of-range/missing bucket not clamped to 100%, green becomes neutral, no backoff, excluded from tray)

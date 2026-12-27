@@ -35,6 +35,18 @@ var service=app.Controller.Service;var sample=service.Snapshot;
 Check(sample?.Tightest?.Remaining==72&&service.State==sample.State,"preview tray shares demo quota");
 Check(app.Controller.TrayTool?.Id==QuotaToolId.Antigravity&&app.Controller.TrayState==MeterState.Yellow&&app.TrayTip.Contains("Codex：72.0% 剩余")&&app.TrayTip.Contains("Antigravity：46.0% 剩余"),"tray follows lowest tool and lists both");
 app.Controller.Prefs.ShowPercentage=true;Check(app.TrayNumber==46,"tray number follows lowest tool");app.Controller.Prefs.ShowPercentage=false;
+{
+ var demoController=new MeterController(true);
+ Check(!demoController.ClaudeVisible&&demoController.Tools.All(t=>t.Id!=QuotaToolId.Claude),"Claude preview hidden by default");
+ demoController.SetClaudeEnabled(true);
+ Check(!demoController.ClaudeVisible,"Claude missing without manual path hidden");
+ demoController.SetClaudePath("mock.exe");
+ Check(demoController.ClaudeVisible&&demoController.Claude.State==MeterState.Missing,"Claude selected missing path stays visible");
+ Check(!demoController.SetClaudeConfigDir("relative")&&demoController.Prefs.ClaudeConfigDir==null,"Claude rejects invalid config");
+ demoController.RefreshAll(manual:true).GetAwaiter().GetResult();
+ Check(!demoController.Claude.Busy&&demoController.Claude.Snapshot==null,"Claude preview cannot launch CLI");
+ demoController.DisposeAsync().AsTask().GetAwaiter().GetResult();
+}
 Interactions();
 if(errors.Count!=0){Console.Error.WriteLine("FAIL: "+string.Join(", ",errors));return 1;}
 if(!service.Refresh(opened:true).IsCompletedSuccessfully||!service.Refresh(manual:true).IsCompletedSuccessfully)throw new Exception("Preview queued a quota read");

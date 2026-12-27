@@ -1,0 +1,29 @@
+[
+  {
+    "name": "new year and weekly groups",
+    "now": "2030-12-31T22:03:00+08:00",
+    "response": {"num_turns":0,"total_cost_usd":0,"result":"Unrelated: 87% used\nCurrent session: 7.5% used · 3h of 5h · resets Jan 1, 12am (Asia/Shanghai)\nCurrent week (all models): 13% used · day 3 of 7 · resets Jan 3, 2031, 12pm (Asia/Shanghai)\nCurrent week (Model A): 27% used · resets Jan 2, 8:09pm (America/New_York)\nOther data: 42% used"},
+    "remaining": [92.5,87,73],
+    "groups": ["Claude","all models","Model A"],
+    "reset": ["2031-01-01T00:00:00+08:00","2031-01-03T12:00:00+08:00","2031-01-02T20:09:00-05:00"]
+  },
+  {
+    "name":"missing week invalid zone",
+    "now":"2030-06-01T12:30:00Z",
+    "response":{"num_turns":0,"total_cost_usd":0,"result":"Current session: 0% used · resets Jun 1, 5pm (Unknown/Zone)"},
+    "remaining":[100],"groups":["Claude"],"reset":[null],"incomplete":true
+  },
+  {
+    "name":"missing session invalid date",
+    "now":"2030-06-01T12:30:00Z",
+    "response":{"num_turns":0,"total_cost_usd":0,"result":"Current week (test): 100% used · resets never"},
+    "remaining":[0],"groups":["test"],"reset":[null],"incomplete":true
+  },
+  {"name":"malformed weekly percent","response":{"num_turns":0,"total_cost_usd":0,"result":"Current session: 13% used\nCurrent week (test): ?% used"},"error":"Unavailable"},
+  {"name":"unexpected percent","response":{"num_turns":0,"total_cost_usd":0,"result":"Current session: 101% used"},"error":"Unavailable"},
+  {"name":"unknown","response":{"num_turns":0,"total_cost_usd":0,"result":"Other: 99% used"},"error":"Unavailable"},
+  {"name":"missing counters","response":{"result":"Current session: 1% used"},"error":"Unavailable"},
+  {"name":"signed out simulation","response":{"is_error":true,"result":"Not logged in · Please run /login"},"error":"Login"},
+  {"name":"real turn","response":{"num_turns":1,"total_cost_usd":0,"result":"Current session: 1% used"},"error":"Paused"},
+  {"name":"paid error","response":{"num_turns":0,"total_cost_usd":0.000001,"is_error":true,"result":"Not logged in"},"error":"Paused"}
+]

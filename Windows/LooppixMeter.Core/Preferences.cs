@@ -14,6 +14,10 @@ public sealed class Preferences {
     public string? RecordsPath {get;set;}
     public bool? AntigravityEnabled {get;set;}
     public string? AntigravityPath {get;set;}
+    public bool? ClaudeEnabled {get;set;}
+    public string? ClaudePath {get;set;}
+    public string? ClaudeConfigDir {get;set;}
+    public bool ClaudePaused {get;set;}
     public bool AutoCheckUpdates {get;set;}=true;
     public int SkippedUpdateBuild {get;set;}
     public string SelectedTool {get;set;}="codex";
@@ -28,7 +32,7 @@ public sealed class Preferences {
         if(!new[]{"green","colorful","custom"}.Contains(UsagePalette))UsagePalette="green";
         CustomColors=Enumerable.Range(0,4).Select(i=>CustomColors is not null&&i<CustomColors.Length&&Palette.Valid(CustomColors[i])?CustomColors[i].ToUpperInvariant():Palette.GreenLight[i]).ToArray();
         if(!new[]{"solid","translucent","frosted"}.Contains(Background))Background="frosted";
-        if(SelectedTool is not ("codex" or "antigravity"))SelectedTool="codex";
+        if(SelectedTool is not ("codex" or "antigravity" or "claude"))SelectedTool="codex";
         Transparency=double.IsFinite(Transparency)?Math.Clamp(Transparency,0,100):80;
     }
     public void Save()=>SaveTo(FilePath);

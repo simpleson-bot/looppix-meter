@@ -1,11 +1,11 @@
 using System.Globalization;
 using System.Text.Json;
 namespace LooppixMeter.Core;
-public enum MeterState { Green, Yellow, Red, Loading, Login, Offline, Missing, Unavailable, Stale, UpdateRequired, Disabled, Incomplete }
-public enum QuotaToolId { Codex, Antigravity }
+public enum MeterState { Green, Yellow, Red, Loading, Login, Offline, Missing, Unavailable, Stale, UpdateRequired, Disabled, Incomplete, Paused }
+public enum QuotaToolId { Codex, Antigravity, Claude }
 public sealed record QuotaToolStatus(QuotaToolId Id,string Name,bool Enabled,bool Busy,MeterState State,Snapshot? Snapshot,string StatusTitle,string StatusDetail);
 public static class QuotaSummary {
-    public static string DisplayName(this QuotaToolId tool)=>tool==QuotaToolId.Antigravity?"Antigravity":"Codex";
+    public static string DisplayName(this QuotaToolId tool)=>tool.ToString();
     // One line per tool; the tray icon itself follows SelectTrayTool.
     public static string TrayText(IEnumerable<QuotaToolStatus> tools)=>string.Join("\n",tools.Select(t=>t.Name+"："+(
         t.Enabled&&t.State.IsQuota()&&t.Snapshot?.Tightest is {} w
@@ -20,6 +20,8 @@ public static class States {
     public static bool IsQuota(this MeterState state) => state is MeterState.Green or MeterState.Yellow or MeterState.Red;
     public static string Title(this MeterState state) => Title(state,QuotaToolId.Codex);
     public static string Title(this MeterState state,QuotaToolId tool) {
+        if(tool==QuotaToolId.Claude&&state==MeterState.Unavailable)return "暂时读不到";
+        if(state==MeterState.Paused)return "已暂停自动读取";
         var spaced=" "+tool.DisplayName();
         return state switch {
             MeterState.Green=>"额度充足",MeterState.Yellow=>"留意用量",MeterState.Red=>"额度偏低",MeterState.Loading=>"正在连接",
@@ -28,6 +30,14 @@ public static class States {
     }
     public static string Detail(this MeterState state)=>Detail(state,QuotaToolId.Codex);
     public static string Detail(this MeterState state,QuotaToolId tool) {
+        if(tool==QuotaToolId.Claude)return state switch {
+            MeterState.Login=>"请先在 Claude Code 登录，再刷新。",
+            MeterState.Missing=>"请在设置里选择 Claude Code 的 claude.exe。",
+            MeterState.Disabled=>"已关闭 Claude 额度读取。",
+            MeterState.Loading=>"正在读取本机 Claude 的额度。",
+            MeterState.Paused=>"Claude Code 报告了对话轮次或费用，可能消耗额度。确认后手动刷新或重新打开开关才能继续。",
+            MeterState.Unavailable=>"请检查 Claude Code 和登录资料文件夹，稍后再刷新。",
+            _=>Detail(state,QuotaToolId.Codex) };
         if(tool==QuotaToolId.Antigravity) return state switch {
             MeterState.Login=>"请在终端运行 agy login，登录后再刷新。",MeterState.Offline=>"网络恢复后会自动刷新。",
             MeterState.Missing=>"请先安装 Antigravity 命令行工具；已安装的话，在设置里选择 agy.exe。",MeterState.UpdateRequired=>"请将 agy 更新至 1.5.22 及以上版本。",
