@@ -46,8 +46,17 @@ public final class ClaudePauseStore: @unchecked Sendable {
     private let lock = NSLock()
     private let url: URL
     private let marker: URL
-    private var value = false, uncertain = false, backedUp = false, pending = false
-    public init(directory: URL? = nil, settingsUnreadable: Bool = false) {
+    private let queue = DispatchQueue(label: "studio.looppix.meter.pause")
+    private let writes = DispatchGroup()
+    private let write: @Sendable (Data, URL) throws -> Void
+    private var value = false, uncertain = false, saveFailed = false, pending = false
+    private var revision = 0, writing = false
+
+    public convenience init(directory: URL? = nil, settingsUnreadable: Bool = false) {
+        self.init(directory: directory, settingsUnreadable: settingsUnreadable) { try ClaudeStorage.write($0, to: $1) }
+    }
+    init(directory: URL?, settingsUnreadable: Bool = false, write: @escaping @Sendable (Data, URL) throws -> Void) {
+        self.write = write
         let dir = directory ?? ClaudeStorage.directory
         url = dir.appendingPathComponent("claude-pause.json")
         marker = dir.appendingPathComponent("claude-paused")
@@ -67,33 +76,49 @@ public final class ClaudePauseStore: @unchecked Sendable {
     public var detail: String {
         lock.lock(); defer { lock.unlock() }
         var message = uncertain ? "设置无法读取，已暂停自动读取。点 ↻ 可手动重试，查询可能会消耗额度。" : MeterState.paused.detail(for: .claude)
-        if pending && !backedUp { message = "暂停状态没能保存，重启后可能再次读取。正在重试保存。" + message }
+        if saveFailed { message = "暂停状态没能保存，重启后可能再次读取。正在重试保存。" + message }
         return message
     }
     func save(_ paused: Bool) {
         lock.lock(); defer { lock.unlock() }
         value = paused
-        persist()
+        pending = true
+        saveFailed = false
+        enqueueLocked()
     }
     func retry() {
         lock.lock(); defer { lock.unlock() }
-        if pending { persist() }
+        if pending && !writing { enqueueLocked() }
     }
-    private func persist() {
-        backedUp = false
-        do {
-            try ClaudeStorage.write(JSONEncoder().encode(Setting(paused: value)), to: url)
-            if !value {
-                if unlink(marker.path) != 0 && errno != ENOENT { throw CocoaError(.fileWriteUnknown) }
-                uncertain = false
+    @discardableResult
+    func wait(until deadline: DispatchTime) -> Bool {
+        writes.wait(timeout: deadline) == .success
+    }
+    // Submit under the short state lock so queue order matches the in-memory changes.
+    // No file operation takes that lock, including marker creation on failure.
+    private func enqueueLocked() {
+        revision += 1
+        let id = revision, paused = value
+        writing = true
+        queue.async(group: writes) { [self] in
+            var saved = false, backup = false
+            do {
+                try write(JSONEncoder().encode(Setting(paused: paused)), url)
+                if !paused && unlink(marker.path) != 0 && errno != ENOENT { throw CocoaError(.fileWriteUnknown) }
+                saved = true
+            } catch {
+                if paused {
+                    let fd = open(marker.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+                    if fd >= 0 { close(fd); backup = true }
+                    else if errno == EEXIST { backup = true }
+                }
             }
-            pending = false
-        } catch {
-            pending = true
-            guard value else { return }
-            let fd = open(marker.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
-            if fd >= 0 { close(fd); backedUp = true }
-            else if errno == EEXIST { backedUp = true }
+            lock.lock(); defer { lock.unlock() }
+            guard id == revision else { return }
+            writing = false
+            pending = !saved
+            saveFailed = !saved && !backup
+            if saved && !paused { uncertain = false }
         }
     }
 }

@@ -124,13 +124,16 @@ extension QuotaTests {
         XCTAssertFalse(store.paused)
         try fm.createDirectory(at: setting, withIntermediateDirectories: true)
         store.save(true)
+        XCTAssertTrue(store.wait(until: .now() + 2))
         XCTAssertTrue(store.pendingWrite)
         XCTAssertTrue(fm.fileExists(atPath: dir.appendingPathComponent("claude-paused").path))
         try fm.removeItem(at: setting)
         XCTAssertTrue(ClaudePauseStore(directory: dir).paused)
         store.retry()
+        XCTAssertTrue(store.wait(until: .now() + 2))
         XCTAssertFalse(store.pendingWrite)
         store.save(false)
+        XCTAssertTrue(store.wait(until: .now() + 2))
         try "broken".write(to: setting, atomically: true, encoding: .utf8)
         let bad = ClaudePauseStore(directory: dir)
         XCTAssertTrue(bad.detail.contains("设置无法读取"))
@@ -146,6 +149,7 @@ extension QuotaTests {
         XCTAssertEqual(service.state, .paused)
         await service.refresh(manual: true)?.value
         XCTAssertFalse(service.paused)
+        XCTAssertTrue(bad.wait(until: .now() + 2))
         XCTAssertFalse(ClaudePauseStore(directory: dir).paused)
         let started = DispatchSemaphore(value: 0)
         let racing = ClaudeService(resolver: { "/fake" }, fetcher: { _, token in
@@ -159,7 +163,70 @@ extension QuotaTests {
         await job?.value
         racing.wake()
         XCTAssertEqual(racing.state, .paused)
+        XCTAssertTrue(bad.wait(until: .now() + 2))
         XCTAssertTrue(ClaudePauseStore(directory: dir).paused)
         await racing.stopAndWait()
+    }
+
+    func testClaudeBrokenLinesAndSplitSignals() {
+        let paid = #"{"num\u005fturns":1}"#
+        for bad in [#"{"x":1"#, #"{"x":"a""#, #"{"x":true"#, #"{"x":null"#, #"{"x":[]"#,
+                    #"{"x":[1"#, #"{"x":{"a":2"#, #"{"x":1e"#, #"{"x":"\q""#, #"{"x":false,"#] {
+            let text = bad + "\r\n  " + paid
+            XCTAssertTrue(ClaudeQuotaParser.hasCharge(Data(text.utf8)), bad)
+        }
+        let zeros = String(repeating: "0", count: 2048)
+        XCTAssertFalse(ClaudeQuotaParser.hasCharge(Data(("{\"num_turns\":0." + zeros + "1}").utf8)))
+        XCTAssertTrue(ClaudeQuotaParser.hasCharge(Data(("{\"num_turns\":0." + zeros + "1e2049}").utf8)))
+        let nested = "{\"usage\":[true,false,null,-0.03e+2,\n" + paid + "\n],\"num_turns\":0}"
+        let cases = [(nested, false), ("{\"x\":1\n{\"num_turns\":1}", true),
+                     ("{\"a\":\n" + paid + "\ninvalid", true), ("{\"a\":\n" + paid + "\n", false),
+                     (#"{"num_turns":+1}"#, true), (#"{"num_turns":.1}"#, true),
+                     (#"{"num_turns":1.}"#, true), (#"{"num_turns":01}"#, true),
+                     (#"{"num_turns":Infinity}"#, true), (#"{"num_turns":Inf}"#, false),
+                     ("\u{FEFF}{}\n" + paid, true), (#"{"total_cost_usd":1e-7"#, true),
+                     (#"{"total_cost_usd":1e-"#, false), (#"{"num_turns":1oops}"#, false),
+                     (#"{"num_turns":0e12}"#, false), (#"{"num_turns":1e-999}"#, false)]
+        for (text, expected) in cases {
+            let bytes = Array(text.utf8)
+            for split in 0...bytes.count {
+                var scan = ClaudeQuotaParser.ChargeScan()
+                scan.append(bytes.prefix(split))
+                scan.append(bytes.dropFirst(split))
+                XCTAssertEqual(scan.hasCharge, expected, text)
+            }
+        }
+    }
+
+    func testClaudeStderrBeyondSavedPrefix() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let exe = dir.appendingPathComponent("mock")
+        let script = #"""
+        #!/bin/sh
+        /bin/cat "$CLAUDE_CONFIG_DIR/log" >&2
+        echo 'failure'
+        """#
+        try script.write(to: exe, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: exe.path)
+        let full = String(repeating: "x", count: QuotaProcess.maxErrorBytes)
+        let prefix = "\n{\"num_turns\":1"
+        let nested = "{\"usage\":\"" + full + "\",\"other\":\n{\"num_turns\":1}}"
+        let cases = [(full + "\n{\"total_cost_usd\":0.01}", true),
+                     (full + "\n{\"x\":1\n{\"num_turns\":1}", true),
+                     (String(full.dropLast(6)) + "\n{\"num_turns\":1", true),
+                     (String(full.dropLast(prefix.utf8.count)) + prefix + "oops}", false),
+                     (full + full + "\nwarning", false), (nested, false)]
+        for (index, item) in cases.enumerated() {
+            try item.0.write(to: dir.appendingPathComponent("log"), atomically: true, encoding: .utf8)
+            do {
+                _ = try ClaudeClient().fetch(path: exe.path, configDir: dir.path, timeout: 4)
+                XCTAssertTrue(false)
+            } catch let error as ClaudeReaderError {
+                XCTAssertEqual(error, item.1 ? .paused : .unavailable, "stderr case \(index)")
+            }
+        }
     }
 }

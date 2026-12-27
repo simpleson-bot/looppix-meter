@@ -61,69 +61,206 @@ public enum ClaudeLocator {
 }
 
 public enum ClaudeQuotaParser {
-    // Walk only JSON objects beginning a line, ignoring nested fields and quoted text.
-    // A top-level number may be the last bytes received before a timeout or cancellation.
+    // The same scanner sees whole responses and arbitrarily split stderr. Never treat
+    // the end of a read (or the saved log prefix) as the end of a number.
     static func hasCharge(_ data: Data) -> Bool {
-        let bytes = Array(data)
-        var i = bytes.starts(with: [239,187,191]) ? 3 : 0
-        let n = bytes.count
-        func spaces() { while i < n && [9,10,13,32].contains(bytes[i]) { i += 1 } }
-        func skipLine() { while i < n && bytes[i] != 10 && bytes[i] != 13 { i += 1 } }
-        while i < n {
-            spaces()
-            guard i < n else { break }
-            guard bytes[i] == 123 else { skipLine(); continue }
-            i += 1
-            var depth = 1
-            var expectsKey = true
-            var expectsValue = false
-            while i < n && depth > 0 {
-                spaces()
-                guard i < n else { break }
-                let byte = bytes[i]
-                if depth == 1 && expectsKey && byte != 34 && byte != 125 { skipLine(); break }
-                if depth == 1 && expectsValue {
-                    // A malformed diagnostic line must not swallow the next standalone result.
-                    guard [34,45,91,102,110,116,123].contains(byte) || (48...57).contains(byte) else {
-                        skipLine()
-                        break
-                    }
-                    expectsValue = false
+        var scan = ChargeScan()
+        scan.append(data)
+        return scan.hasCharge
+    }
+
+    struct ChargeScan {
+        private enum State { case start, skip, object, key, colon, array, value, after, string, escape, unicode, literal, number }
+        private enum Digit { case leadingSign, zero, integer, point, fraction, exponent, sign, power, infinity }
+        private static let utf8BOM: [UInt8] = [239,187,191]
+        private var state = State.start
+        private var digit = Digit.zero
+        private var ends: [UInt8] = []
+        private var key: [UInt8] = []
+        private var literal: [UInt8] = []
+        private var hex = 0, bom = 0
+        private var lineStart = true, readingKey = false, watched = false, charged = false
+        private var retryDepth = 0, retryCharge = false
+        private var scanKey: Bool { readingKey && (ends.count == 1 || ends.count == retryDepth) }
+        private var significant: [UInt8] = []
+        private var shift = 0, exponent = 0, negativePower = false
+
+        private var complete: Bool {
+            digit == .zero || digit == .integer || digit == .fraction || digit == .power ||
+                (watched && digit == .point && !significant.isEmpty) || (digit == .infinity && literal.isEmpty)
+        }
+        private var paidNumber: Bool {
+            guard state == .number, watched, complete else { return false }
+            if digit == .infinity { return true }
+            guard !significant.isEmpty else { return false }
+            let power = shift + (negativePower ? -exponent : exponent)
+            let text = String(decoding: significant, as: UTF8.self) + "e" + String(power)
+            return Double(text).map { $0 != 0 } ?? false
+        }
+        var hasCharge: Bool { charged || (ends.count == 1 && paidNumber) }
+
+        mutating func append<S: Sequence>(_ bytes: S) where S.Element == UInt8 {
+            for b in bytes {
+                if charged { return }
+                if bom < 3 {
+                    if b == Self.utf8BOM[bom] { bom += 1; continue }
+                    bom = 3
                 }
-                let start = i
-                i += 1
-                switch byte {
-                case 123, 91: depth += 1
-                case 125, 93: depth -= 1
-                case 44: if depth == 1 { expectsKey = true }
-                case 34:
-                    while i < n && bytes[i] != 34 {
-                        if bytes[i] < 32 { break }
-                        if bytes[i] == 92 { i += 1 }
-                        i += 1
-                    }
-                    guard i < n else { return false }
-                    if bytes[i] != 34 { depth = 0; continue }
-                    i += 1
-                    guard depth == 1 && expectsKey else { continue }
-                    expectsKey = false
-                    let key = try? JSONDecoder().decode(String.self, from: Data(bytes[start..<i]))
-                    spaces()
-                    guard i < n, bytes[i] == 58 else { depth = 0; continue }
-                    i += 1
-                    expectsValue = true
-                    guard key == "num_turns" || key == "total_cost_usd" else { continue }
-                    spaces()
-                    let number = i
-                    while i < n && ((48...57).contains(bytes[i]) || [43,45,46,69,101].contains(bytes[i])) { i += 1 }
-                    if i > number { expectsValue = false }
-                    if i > number, i == n || [9,10,13,32,44,125].contains(bytes[i]),
-                       let value = Double(String(decoding: bytes[number..<i], as: UTF8.self)), value != 0 { return true }
-                default: break
+                let newline = b == 10 || b == 13
+                let space = newline || b == 32 || b == 9
+                if !consume(b, space: space) {
+                    // A missing comma/closer may only become apparent at the next
+                    // line's opening brace. Keep that brace for the new object.
+                    if retryCharge { charged = true; return }
+                    retryDepth = 0
+                    ends.removeAll(keepingCapacity: true)
+                    watched = false
+                    state = .skip
+                    if lineStart && b == 123 { ends.append(125); state = .object }
                 }
+                if newline {
+                    lineStart = true
+                    if state == .skip { state = .start }
+                } else if !space { lineStart = false }
             }
         }
-        return false
+
+        private mutating func consume(_ b: UInt8, space: Bool) -> Bool {
+            switch state {
+            case .skip: return true
+            case .string, .escape, .unicode:
+                // Even fully escaped, neither key can occupy more than 86 bytes.
+                if scanKey && key.count < 88 { key.append(b) }
+                if state == .unicode {
+                    guard (48...57).contains(b) || (65...70).contains(b) || (97...102).contains(b) else { return false }
+                    hex -= 1
+                    if hex == 0 { state = .string }
+                } else if state == .escape {
+                    if b == 117 { state = .unicode; hex = 4 }
+                    else if [34,47,92,98,102,110,114,116].contains(b) { state = .string }
+                    else { return false }
+                } else if b == 34 {
+                    if scanKey && key.count < 88 {
+                        let name = try? JSONDecoder().decode(String.self, from: Data(key))
+                        watched = name == "num_turns" || name == "total_cost_usd"
+                    }
+                    state = readingKey ? .colon : .after
+                } else if b == 92 { state = .escape }
+                else if b < 32 { return false }
+                return true
+            case .literal:
+                guard literal.popLast() == b else { return false }
+                if literal.isEmpty { state = .after }
+                return true
+            case .number:
+                // Windows checks the watched value with Utf8Parser before reading
+                // the next JSON token. Accept its extra numeric spellings only here.
+                if digit == .infinity && !literal.isEmpty { return literal.popLast() == (b | 32) }
+                if watched && digit == .leadingSign && (b == 73 || b == 105) {
+                    beginInfinity()
+                    return true
+                }
+                if (48...57).contains(b) || b == 45 || b == 43 || b == 46 || b == 69 || b == 101 {
+                    switch (digit, b) {
+                    case (.leadingSign, 48): digit = .zero
+                    case (.leadingSign, 49...57), (.integer, 48...57): digit = .integer
+                    case (.leadingSign, 46) where watched: digit = .point
+                    case (.zero, 48...57) where watched: digit = .integer
+                    case (.integer, 46), (.zero, 46): digit = .point
+                    case (.point, 48...57), (.fraction, 48...57): digit = .fraction
+                    case (.exponent, 43), (.exponent, 45): digit = .sign
+                    case (.exponent, 48...57), (.sign, 48...57), (.power, 48...57): digit = .power
+                    default:
+                        guard (b == 69 || b == 101) && complete && digit != .power && digit != .infinity else { return false }
+                        digit = .exponent
+                    }
+                    if watched { recordDigit(b) }
+                    return true
+                }
+                guard complete, space || b == 44 || b == ends.last else { return false }
+                if paidNumber {
+                    if ends.count == 1 { charged = true }
+                    else { retryCharge = true }
+                }
+                state = .after
+            default: break
+            }
+            if space { return true }
+            if (state == .after || state == .object || state == .array) && ends.last == b {
+                if ends.count == retryDepth { retryDepth = 0 }
+                ends.removeLast()
+                if ends.isEmpty { retryCharge = false }
+                state = ends.isEmpty ? .start : .after
+                return true
+            }
+            switch state {
+            case .start:
+                guard b == 123 else { return false }
+                ends.append(125); state = .object
+            case .object, .key:
+                guard b == 34 else { return false }
+                readingKey = true; watched = false; key = [34]; state = .string
+            case .colon:
+                guard b == 58 else { return false }
+                state = .value
+            case .after:
+                guard b == 44 else { return false }
+                state = ends.last == 125 ? .key : .value
+            case .array, .value:
+                switch b {
+                case 123, 91:
+                    guard ends.count < 64 else { return false }
+                    // A line inside a valid object is never independent. Remember
+                    // its signal only in case a later syntax error invalidates the outer object.
+                    if b == 123 && lineStart && retryDepth == 0 { retryDepth = ends.count + 1 }
+                    ends.append(b == 123 ? 125 : 93); state = b == 123 ? .object : .array
+                case 34: readingKey = false; state = .string
+                case 116: literal = [101,117,114]; state = .literal
+                case 102: literal = [101,115,108,97]; state = .literal
+                case 110: literal = [108,108,117]; state = .literal
+                case 73, 105:
+                    guard watched else { return false }
+                    state = .number
+                    beginInfinity()
+                    return true
+                case 43, 45, 46, 48...57:
+                    guard watched || b == 45 || b >= 48 else { return false }
+                    state = .number
+                    if b == 46 { digit = .point }
+                    else if b < 48 { digit = .leadingSign }
+                    else { digit = b == 48 ? .zero : .integer }
+                    significant.removeAll(keepingCapacity: true)
+                    shift = 0; exponent = 0; negativePower = false
+                    if watched { recordDigit(b) }
+                    return true
+                default: return false
+                }
+                watched = false
+            default: return false
+            }
+            return true
+        }
+
+        // Preserve the decimal scale even for very long runs of zeros. The sign of
+        // the value does not matter. Digits of its exponent never count as a charge.
+        private mutating func recordDigit(_ b: UInt8) {
+            switch digit {
+            case .integer, .fraction:
+                if digit == .fraction { shift -= 1 }
+                if b == 48 && significant.isEmpty { return }
+                if significant.count < 800 { significant.append(b) }
+                else { shift += 1 }
+            case .sign: negativePower = b == 45
+            case .power:
+                if exponent < 1_000_000_000_000 { exponent = exponent * 10 + Int(b - 48) }
+            default: break
+            }
+        }
+
+        private mutating func beginInfinity() {
+            digit = .infinity
+            literal = Array("nfinity".utf8.reversed())
+        }
     }
 
     private static func number(_ value: Any?) -> Double? {
@@ -143,8 +280,11 @@ public enum ClaudeQuotaParser {
         }
     }
     public static func parse(_ stdout: String, now: Date = Date(), exitCode: Int32 = 0, stderr: String = "") throws -> UsageSnapshot {
+        if hasCharge(Data(stdout.utf8)) || hasCharge(Data(stderr.utf8)) { throw ClaudeReaderError.paused }
+        return try parseScanned(stdout, now: now, exitCode: exitCode, stderr: stderr)
+    }
+    fileprivate static func parseScanned(_ stdout: String, now: Date, exitCode: Int32, stderr: String) throws -> UsageSnapshot {
         let data = Data(stdout.utf8)
-        if hasCharge(data) || hasCharge(Data(stderr.utf8)) { throw ClaudeReaderError.paused }
         guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             throw login(stdout) || login(stderr) ? ClaudeReaderError.login : ClaudeReaderError.unavailable
         }
@@ -213,7 +353,7 @@ public struct ClaudeClient: Sendable {
         let run = try QuotaProcess.runProcess(path: path, arguments: arguments, deadline: Date().addingTimeInterval(timeout),
                                               maxStdoutBytes: maxOutputBytes, cancelToken: cancelToken,
                                               claudeDirectory: dir.path, configDirectory: config)
-        return try ClaudeQuotaParser.parse(run.stdout, exitCode: run.exitCode, stderr: run.stderr)
+        return try ClaudeQuotaParser.parseScanned(run.stdout, now: Date(), exitCode: run.exitCode, stderr: run.stderr)
     }
 }
 

@@ -1012,19 +1012,21 @@ import ServiceManagement
         purity.stop()
         updates.stop()
         interrupt()
-        job = nil
+        // Keep the last job. It awaits every replaced reader before checking cancellation.
     }
-    // The programs this app started get up to three seconds to go, all at the same time and off the main thread.
-    // The records of Claude are written out in the same time. "limit" is the end of it, whatever happens.
     func shutDown(limit: TimeInterval = 4) async {
+        await shutDown(until: .now() + limit)
+    }
+    func shutDown(until deadline: DispatchTime) async {
         stop()
-        let codex = reader, agy = antigravity, claudeQuota = claude, records = claudeMonitor
+        let agy = antigravity, claudeQuota = claude, records = claudeMonitor
+        let now = DispatchTime.now().uptimeNanoseconds
+        let remaining = Double(max(now, deadline.uptimeNanoseconds) - now) / 1_000_000_000
         await ExitWait.run([
-            { codex.cancel(waitForExit: true) },
-            { agy.stop(waitUpTo: 3) },
-            { claudeQuota.stop(waitUpTo: 3) },
-            { _ = records?.stop(waitUpTo: 3) }
-        ], limit: limit)
+            { agy.stop(waitUpTo: remaining) },
+            { claudeQuota.stop(waitUpTo: remaining) },
+            { _ = records?.stop(waitUpTo: remaining) }
+        ], job: job, deadline: deadline)
     }
     func chooseClaudeExecutable() {
         let picker = NSOpenPanel()
