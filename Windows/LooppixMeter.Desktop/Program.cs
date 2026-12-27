@@ -7,6 +7,8 @@ static class Program {
     public static bool Preview=>VisualTesting||!OperatingSystem.IsWindows()||Environment.GetCommandLineArgs().Contains("--preview");
     // --preview --update <state> shows one simulated update state; --preview --purity <scene> picks the simulated check result.
     // --preview --claude <scene> shows one simulated Claude page; --preview --estimate <minutes> adds a simulated forecast to every 5-hour window.
+    // --preview --open settings opens the settings window at once.
+    internal static string? PreviewOpen=>After("--open");
     internal static string? PreviewUpdate=>After("--update");
     internal static string? PreviewPurity=>After("--purity");
     internal static string? PreviewClaude=>After("--claude");

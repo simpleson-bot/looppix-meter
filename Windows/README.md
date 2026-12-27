@@ -56,7 +56,7 @@
 
 ## 界面与设置
 
-设置分为常用、外观、额度提醒、Claude、Antigravity、Codex、网络纯净度、软件更新八组。选择程序、恢复自动查找和任务记录目录收在 Claude、Antigravity、Codex 各自的“高级”里，平时收起，找不到程序或所选目录没有记录时自动展开。Claude 在未登录、暂时读不到或所选文件夹失效时也会展开，手动关闭读取后不会。从面板打开时，设置窗口出现在面板所在的位置，右边和底边对齐，之后可以随意拖动。从托盘菜单打开时在屏幕中间。左上角的返回箭头一直可见，点它会关闭设置并显示面板。从面板进入设置时，按 Esc 也会回到原来的页面。从托盘菜单进入时，按 Esc 只关闭设置。窗口右上角的 X 始终只关闭设置。“外观”集中提供四档字号、充足状态色、Token 分布色板、系统／浅色／深色、三种背景及透明度滑块。字号不改变主面板宽度，透明度只影响背景。背景磨砂采用操作系统材质，系统关闭透明或不支持材质时回退实色，无法与 macOS 像素完全相同。
+设置分为常用、外观、额度提醒、Claude、Antigravity、Codex、网络纯净度、软件更新八组。选择程序、恢复自动查找和任务记录目录收在 Claude、Antigravity、Codex 各自的“高级”里，平时收起，找不到程序或所选目录没有记录时自动展开。Claude 在未登录、暂时读不到或所选文件夹失效时也会展开，手动关闭读取后不会。从面板打开时，设置窗口出现在面板所在的位置，右边和底边对齐，之后可以随意拖动。从托盘菜单打开时在屏幕中间。设置窗口没有系统标题栏，边框和圆角与面板一致，按住顶部空白处可以拖动。左上角的返回箭头一直可见，点它或按 Esc 都会关闭设置并回到面板，从托盘菜单打开也一样。点到别处时设置不会消失。被别的窗口盖住时，可以点任务栏上的按钮，或再点一次托盘菜单的“设置…”找回来。Alt+F4 只关闭设置。“外观”集中提供四档字号、充足状态色、Token 分布色板、系统／浅色／深色、三种背景及透明度滑块。字号不改变主面板宽度，透明度只影响背景。背景磨砂采用操作系统材质，系统关闭透明或不支持材质时回退实色，无法与 macOS 像素完全相同。
 
 托盘区域与 Mac 菜单栏不同：常显数值绘制在图标内（最多一位小数，省略 % 以适应固定图标槽），悬停可读完整百分比、状态及额度周期。登录时启动默认关闭。
 
@@ -87,5 +87,6 @@ Windows 与 WSL 的登录／历史目录可能不同，本版默认当前 Window
 - 离屏检查可拆开并行：先编译，再分别加 `--theme light` 或 `--theme dark`，还可以加 `--size small`、`standard`、`large`、`extraLarge` 只跑一档字号。加 `--purity-shots <目录>` 只导出纯净度各状态和设置页的图，再加 `--only purity-city,settings-tools` 可只导出名称以这些开头的场景。加 `--owner .build/owner-preview` 只导出 2 倍清晰度的评审图。
 - 更新界面的模拟状态：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --update available`，不联网、不保存设置。可选状态见 `MeterApp.cs` 里的 `UpdateScenes`。离屏检查加 `--update-shots <目录>` 只导出这些状态的图。
 - Claude 页的模拟状态：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --claude paused`，加 `--estimate 40` 会显示“约 40 分钟后用完”（可填 1 到 300）。全部使用虚构数据，不运行任何命令行程序，不发系统通知。可选状态见 `MeterApp.cs` 里的 `ClaudeScenes`。离屏检查加 `--claude-shots <目录>` 只导出 Claude 页、用完时间和两组设置的图。
+- 直接打开设置窗口：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --open settings`。
 - 纯净度的模拟结果：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --purity two-exits`，点“检测”后会逐个模拟网站返回，再显示结果，不联网。可选状态见 `MeterApp.cs` 里的 `PurityScenes`。
 - 包检查：`python3 Windows/Scripts/verify-packages.py`（需要 7-Zip）。

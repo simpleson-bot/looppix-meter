@@ -98,7 +98,7 @@ sealed partial class MeterWindow:Window {
     }
     void Present(Control root,IBrush background){
         var offset=purityPage&&page is not null?page.Offset:default;var scroll=new ScrollViewer{Content=root,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};page=purityPage?scroll:null;
-        Content=new Border{Background=background,CornerRadius=new CornerRadius(14),BorderBrush=Ui.Brush(app.Dark?"#55565A":"#CCCCCF"),BorderThickness=new Thickness(.5),Child=scroll,ClipToBounds=true};
+        Content=Ui.Frame(app,background,scroll);
         // A rebuild (the eye, a finished check) must not throw a scrolled reader back to the top.
         if(offset!=default){UpdateLayout();scroll.Offset=offset;}
         RestoreFocus();

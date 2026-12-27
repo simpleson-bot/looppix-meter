@@ -31,6 +31,7 @@ public sealed class MeterApp:Application {
         if(OperatingSystem.IsWindows()&&!Program.Preview)UpdateInstaller.ConfirmStartup();
         _=Controller.StartAsync();
         if(Program.Preview&&Program.PreviewUpdate is {} scene)Demo.Update(Controller.Updates,scene);
+        if(Program.Preview&&Program.PreviewOpen=="settings")ShowSettings();
     }base.OnFrameworkInitializationCompleted();}
     bool OnQuotaAlerts(IReadOnlyList<QuotaAlert> alerts){
         if(exiting||Program.Preview||alerts.Count==0)return false;
@@ -69,8 +70,8 @@ public sealed class MeterApp:Application {
     MeterWindow OpenPanel(){if(panel is null){panel=new MeterWindow(this);panel.Closed+=(_,_)=>panel=null;}panel.Refresh();panel.Show();panel.PositionAtTray();panel.Activate();return panel;}
     public void ShowAnalysis(string? project=null,string? task=null){panel?.Hide();if(analysis is null){analysis=new AnalysisWindow(this);analysis.Closed+=(_,_)=>analysis=null;}analysis.Select(project,task);analysis.Show();analysis.Activate();}
     internal SettingsWindow? Settings=>settings;
-    // The latest way in decides what Esc does, also when the window is already open. From the panel, settings take its
-    // place on the screen; afterwards only the user moves them. From the tray they open in the middle.
+    // The latest way in counts, also when the window is already open. From the panel, settings take its place on the
+    // screen; afterwards only the user moves them. From the tray they open in the middle.
     public void ShowSettings(bool focusKey=false,bool fromPanel=false){
         FinishSwitch();
         if(settings is null){

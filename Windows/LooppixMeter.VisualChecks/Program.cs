@@ -814,17 +814,24 @@ void SettingsBack(){
   Check(checks==1&&reads==before&&ReferenceEquals(result,c.Purity.Result)&&!c.Purity.ResultIsPrevious&&c.Purity.State==PurityState.NeedsKey,way+" keeps the result and checks nothing");
   Check(!c.HasPurityKey,"half-typed key is dropped like on closing");
  }
- // From the tray: the arrow opens the panel on its present page, Esc only closes.
- panel.Hide();Later();var old=reads;Tray();Check(Tip()=="返回面板","arrow from the tray does not promise Esc");Esc(app.Settings!);Quiet();
- Check(app.Settings is null&&!panel.IsVisible&&reads==old,"esc from the tray only closes");
- Tray();Press(app.Settings!,"settings-back");Quiet();
- Check(app.Settings is null&&ReferenceEquals(panel,app.Panel)&&panel is {IsVisible:true,PurityOpen:true}&&checks==1&&reads==old+1,"arrow from the tray opens the panel as the tray icon does");
- // X only closes, whichever way in.
- Press(panel,"purity-settings");app.Settings!.Close();Jobs();Check(app.Settings is null&&!panel.IsVisible,"X after the panel leaves it hidden");
- Tray();app.Settings!.Close();Jobs();Check(app.Settings is null&&!panel.IsVisible,"X after the tray leaves the panel hidden");
+ // From the tray: the arrow and Esc open the panel on its present page.
+ foreach(var way in new[]{"arrow","esc"}){
+  panel.Hide();Later();var old=reads;Tray();Check(Tip()=="返回面板（Esc）","the arrow names Esc from the tray too");if(way=="arrow")Press(app.Settings!,"settings-back");else Esc(app.Settings!);Quiet();
+  Check(app.Settings is null&&ReferenceEquals(panel,app.Panel)&&panel is {IsVisible:true,PurityOpen:true}&&checks==1&&reads==old+1,way+" from the tray opens the panel as the tray icon does");
+ }
+ // Alt+F4 only closes, whichever way in.
+ Press(panel,"purity-settings");app.Settings!.Close();Jobs();Check(app.Settings is null&&!panel.IsVisible,"Alt+F4 after the panel leaves it hidden");
+ Tray();app.Settings!.Close();Jobs();Check(app.Settings is null&&!panel.IsVisible,"Alt+F4 after the tray leaves the panel hidden");
+ // No title bar: the free strip at the top moves the window, the arrow does not. Covered windows are found in the taskbar.
+ Tray();{var s=app.Settings!;var drags=0;s.drag=_=>drags++;var top=s.GetVisualDescendants().OfType<Border>().First(b=>AutomationProperties.GetAutomationId(b)=="settings-top");
+  Check(s.WindowDecorations==WindowDecorations.None&&s.ShowInTaskbar&&!s.Topmost&&s.Content is Border{CornerRadius.TopLeft:14,BorderThickness.Top:>0},"settings have the panel's edge and no title bar");
+  void Down(Point at,MouseButton button=MouseButton.Left){s.MouseDown(at,button);s.MouseUp(at,button);Jobs();}
+  Down(new(300,20));Down(new(60,24));Check(drags==2&&top.Bounds.Height==48,"free strip and heading move the window");Down(new(300,20),MouseButton.Right);Down(new(300,120));Check(drags==2,"nothing else moves it");
+  Click(s,Find(s,"settings-back")!);Quiet();Check(drags==2&&app.Settings is null&&panel.IsVisible,"the arrow is still a button");}
+ panel.Hide();
  // The latest way in counts, in the same window.
  Tray();var open=app.Settings!;app.ShowPanel();Jobs();Press(panel,"purity-settings");Check(ReferenceEquals(open,app.Settings)&&!panel.IsVisible&&Tip()=="返回面板（Esc）","panel entry takes over an open window");
- Tray();Check(ReferenceEquals(open,app.Settings)&&Tip()=="返回面板","tray entry takes over an open window");Esc(open);Check(app.Settings is null&&!panel.IsVisible,"esc follows the latest entry");
+ Later();var last=reads;Tray();Check(ReferenceEquals(open,app.Settings),"tray entry takes over an open window");Esc(open);Quiet();Check(app.Settings is null&&panel.IsVisible&&reads==last+1,"esc follows the latest entry");panel.Hide();
  // With the panel already open beside settings, the arrow must not hide it or make a second one.
  Tray();app.ShowPanel();Jobs();Press(app.Settings!,"settings-back");Check(app.Settings is null&&ReferenceEquals(panel,app.Panel)&&panel.IsVisible,"arrow keeps an already open panel");
  // Clicking twice, also on a window that is already gone.
@@ -873,6 +880,11 @@ void SettingsPlace(){
  Sum("narrow",new(8,100,340,480),new(0,0,400,700),1,new(0,0,400,652),whole:false);
  Sum("second screen on the left",new(-352,400,340,620),new(-1920,0,1920,1040),1,new(-434,368,422,652));
  Sum("second screen up left, 150 %",new(-538,-900,510,867),new(-2560,-1440,2560,1400),1.5,new(-661,-1018,633,978));
+ // Settings today have no title bar.
+ Bare("no title bar",new(1568,440,340,578),new(0,0,1920,1032),1,new(1488,398,420,620));
+ Bare("no title bar, 125 %",new(3400,1353,425,722),new(0,0,3840,2090),1.25,new(3300,1300,525,775));
+ Bare("no title bar, small",new(928,8,340,680),new(0,0,1280,600),1,new(848,0,420,600));
+ void Bare(string name,PixelRect panel,PixelRect area,double scale,PixelRect expected){var (at,content)=Placement.Beside(panel,area,scale,SettingsWindow.FullSize,default,default);var seen=new PixelRect(at,PixelSize.FromSize(content,scale));Check(seen==expected,$"settings place {name}: {seen}");}
  Sum("taskbar on the left",new(70,700,340,300),new(60,0,1860,1080),1,new(60,348,422,652));
 
  void Jobs()=>Scenes.Settle(app);

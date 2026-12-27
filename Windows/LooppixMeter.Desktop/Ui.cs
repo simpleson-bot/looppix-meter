@@ -44,6 +44,8 @@ static class Ui {
         var (fill,edge,hover,pressed)=app.Dark?("#34363A","#5F6167","#45484E","#2C2E31"):("#F3F3F0","#BDBEC3","#E6E7E3","#DADBD7");
         b.Background=Brush(fill);b.BorderBrush=Brush(edge);States(b,Brush(hover),Brush(pressed),Brush(edge));AutomationProperties.SetAutomationId(b,id);return b;
     }
+    // The edge and rounded corners of the windows that have no title bar.
+    public static Border Frame(MeterApp app,IBrush background,Control child)=>new(){Background=background,CornerRadius=new CornerRadius(14),BorderBrush=Brush(app.Dark?"#55565A":"#CCCCCF"),BorderThickness=new Thickness(.5),Child=child,ClipToBounds=true};
     // Marks that stand for "good" or "new", readable on both surfaces.
     public static string Good(bool dark)=>dark?"#3DB37C":"#157F50";
     // The one recommended choice of a group.
