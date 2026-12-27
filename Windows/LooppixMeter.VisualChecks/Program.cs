@@ -5,6 +5,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Avalonia.LogicalTree;
 using Avalonia.Automation;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -41,6 +42,7 @@ if(args is ["--test-balloon" or "--simulate-balloon-click"]&&OperatingSystem.IsW
     }).StartWithClassicDesktopLifetime([],ShutdownMode.OnExplicitShutdown);
     return passed?0:1;
 }
+if(args is ["--test-clipboard"]&&OperatingSystem.IsWindows())return IsolatedClipboard.Run();
 AppBuilder.Configure<MeterApp>().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).UseSkia().SetupWithoutStarting();
 var app=(MeterApp)Application.Current!;app.PrepareVisualCheck();
 string? Option(string name){var at=Array.IndexOf(args,name);return at>=0&&at+1<args.Length?args[at+1]:null;}
@@ -48,6 +50,7 @@ string? Option(string name){var at=Array.IndexOf(args,name);return at>=0&&at+1<a
 if(Option("--owner") is {} ownerFolder)return OwnerPreview.Export(app,Path.GetFullPath(ownerFolder));
 if(Option("--update-shots") is {} shotFolder)return OwnerPreview.ExportUpdates(app,Path.GetFullPath(shotFolder));
 if(Option("--claude-shots") is {} claudeFolder)return OwnerPreview.ExportClaude(app,Path.GetFullPath(claudeFolder));
+if(Option("--page-shots") is {} pageFolder)return OwnerPreview.ExportPages(app,Path.GetFullPath(pageFolder));
 if(Option("--purity-shots") is {} purityFolder)return OwnerPreview.ExportPurity(app,Path.GetFullPath(purityFolder));
 var onlyTheme=Option("--theme");var onlySize=Option("--size");
 var folder=Path.GetFullPath(args.Length>0&&!args[0].StartsWith("--")?args[0]:"Windows/Docs/previews");Directory.CreateDirectory(folder);
@@ -413,7 +416,7 @@ void Interactions(){
  IEnumerable<string?> Names(Window x)=>x.GetVisualDescendants().OfType<Button>().Select(b=>AutomationProperties.GetName(b));
  Check(!Names(w).Contains("退出")&&Names(w).Any(n=>n=="关于")&&Names(w).Any(n=>n?.EndsWith("设置")==true),"exit left the panel, settings and about stay");
  Check(Texts(w).Contains("网络")&&AutomationProperties.GetName(Find(w,"purity-open"))=="网络纯净度","network entry carries words");w.Close();
- Check(app.TrayMenu().Items.Select(i=>i is NativeMenuItemSeparator?"-":((NativeMenuItem)i).Header).SequenceEqual(["打开面板","用量分析…","设置…","-","退出"]),"tray menu entries");
+ Check(app.TrayMenu().Items.Select(i=>i is NativeMenuItemSeparator?"-":((NativeMenuItem)i).Header).SequenceEqual(["打开面板","用量分析…","分享周报…","设置…","-","退出"]),"tray menu entries");
  var s=new SettingsWindow(app);s.Show();Jobs();var box=s.GetVisualDescendants().OfType<TextBox>().First(t=>t.PasswordChar!=default);
  box.Text="sample-value-123";Press(s,"key-save");
  Check(c.HasPurityKey&&string.IsNullOrEmpty(box.Text)&&Texts(s).Contains("已保存")&&!Texts(s).Any(t=>t.Contains("sample-value")),"saved key never shown again");
@@ -544,6 +547,7 @@ void Interactions(){
  QuotaSettings();
  SettingsPage();
  SettingsBack();
+ WeeklyPicture();
  SettingsPlace();
  Updates();
  RunningCheck();
@@ -717,7 +721,7 @@ void Updates(){
  void Press(Window w,string id){Maybe<Button>(w,id)!.Focus(NavigationMethod.Tab);w.KeyPress(Key.Enter,RawInputModifiers.None,PhysicalKey.Enter,null);w.KeyRelease(Key.Enter,RawInputModifiers.None,PhysicalKey.Enter,null);Jobs();}
  string? Focus(Window w)=>w.FocusManager?.GetFocusedElement() is Control f?AutomationProperties.GetAutomationId(f):null;
  string?[] Tray()=>app.TrayMenu().Items.Select(i=>i is NativeMenuItemSeparator?"-":((NativeMenuItem)i).Header).ToArray();
- string?[] plain=["打开面板","用量分析…","设置…","-","退出"];
+ string?[] plain=["打开面板","用量分析…","分享周报…","设置…","-","退出"];
  SettingsWindow Open(){var w=new SettingsWindow(app);w.Show();Jobs();return w;}
  string[] actions=["update-install","update-later","update-skip","update-cancel","update-retry","update-web","update-show"];
  // No key: nothing to press and nothing that suggests otherwise.
@@ -736,7 +740,7 @@ void Updates(){
  Check(Texts(s).Contains("此版本未登记安装，请到发布页下载安装包。")&&Has(s,"update-web","update-skip")&&Lacks(s,"update-install","update-retry"),"portable release only offers web download");
  Demo.Update(u,"available");Jobs();
  Check(Said(s,"update-title")=="新版本 1.0.0"&&Texts(s).Contains("大小约 49 MB")&&Said(s,"update-notes")=="新增软件内更新\n网络纯净度检测更快\n修复几处显示问题"&&Has(s,"update-install","update-later","update-skip")&&Lacks(s,"update-cancel","update-retry","update-show"),"new version details");
- Check(Tray().SequenceEqual(["打开面板","用量分析…","设置…","有新版本 1.0.0","-","退出"]),"tray offers the new version");
+ Check(Tray().SequenceEqual(["打开面板","用量分析…","分享周报…","设置…","有新版本 1.0.0","-","退出"]),"tray offers the new version");
  var before=saves;Press(s,"update-later");
  Check(Lacks(s,"update-install","update-skip")&&Has(s,"update-show")&&saves==before&&p.SkippedUpdateBuild==0&&u.ShouldNotify,"later folds without skipping");
  Check(Focus(s)=="update-check","focus stays in the group and off the install button");
@@ -861,6 +865,75 @@ void SettingsBack(){
  string Shape(Button x)=>x.Bounds.Size+"|"+x.CornerRadius+"|"+x.Padding+"|"+((Avalonia.Controls.Shapes.Path)x.Content!).Bounds.Size+"|"+((Avalonia.Controls.Shapes.Path)x.Content!).Data!.Bounds+"|"+x.Focusable+x.IsTabStop;
  Check(Shape(a)==Shape(b),"both arrows look the same: "+Shape(a)+" / "+Shape(b));
  app.Settings!.Close();panel.Close();Jobs();Check(app.Panel is null&&app.Settings is null,"everything closed");
+}
+
+// The weekly picture: always the same pixels, hidden names by default, nothing private in the file, and both ways out.
+void WeeklyPicture(){
+ void Jobs(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}
+ var saves=0;app.PrepareVisualCheck(saveAction:_=>saves++);var c=app.Controller;var prefs=c.Prefs;c.Usage=Demo.Weekly();
+ string[] secrets=["示例","Looppix Meter","品牌官网","设计资源","名字特别长","demo",@"C:\"];
+ T By<T>(Window w,string id) where T:Control=>w.GetVisualDescendants().OfType<T>().First(x=>AutomationProperties.GetAutomationId(x)==id);
+ string? Status(Window w)=>By<TextBlock>(w,"weekly-status").Text;
+ string[] Words(Control card)=>card.GetLogicalDescendants().OfType<TextBlock>().Select(t=>t.Text??"").ToArray();
+ WeeklyReport Report(IndexResult use,bool names=false,DateTimeOffset? at=null)=>WeeklyReportBuilder.Build(use,names,at).Report!;
+ // Reached from the analysis window and from the tray, right below the analysis entry.
+ var menu=app.TrayMenu().Items.OfType<NativeMenuItem>().Select(i=>i.Header).ToArray();Check(Array.IndexOf(menu,"分享周报…")==Array.IndexOf(menu,"用量分析…")+1,"tray entry for the weekly picture");
+ app.ShowAnalysis();Jobs();var analysis=app.Analysis!;By<Button>(analysis,"weekly-open").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));Jobs();analysis.Close();
+ var w=app.Weekly!;Check(w is {IsVisible:true}&&ReferenceEquals(By<Image>(w,"weekly-picture").Source,w.Picture),"analysis button opens the preview, which shows the exported picture itself");
+ app.ShowWeekly();Jobs();Check(ReferenceEquals(w,app.Weekly),"one preview window");
+ // Same pixels whatever the user's text size, colours or screen scale.
+ var plain=WeeklyCard.Png(w.Picture!);Check(w.Picture!.PixelSize==new PixelSize(1080,1350)&&w.Picture.Dpi==new Vector(96,96),"picture size "+w.Picture.PixelSize);
+ Check(System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(plain.AsSpan(16))==1080&&System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(plain.AsSpan(20))==1350,"file size in pixels");
+ var before=w.Picture;w.Refresh();Check(ReferenceEquals(before,w.Picture),"nothing new, nothing redrawn");
+ prefs.FontSize="extraLarge";prefs.Accent="#3478F6";prefs.UsagePalette="colorful";w.SetRenderScaling(2);w.Refresh();Jobs();Check(!ReferenceEquals(before,w.Picture)&&WeeklyCard.Png(w.Picture!).SequenceEqual(plain),"text size, colours and screen scale leave the picture alone");prefs.FontSize="standard";prefs.Accent="#199A61";prefs.UsagePalette="green";w.Refresh();
+ // Hidden by default, every time, and never stored.
+ var hide=By<CheckBox>(w,"weekly-hide");Check(hide.IsChecked==true&&!Report(c.Usage).ProjectNamesShown&&Words(WeeklyCard.Build(Report(c.Usage),false)).All(t=>!secrets.Any(t.Contains)),"names are hidden at first");
+ hide.IsChecked=false;Jobs();var named=WeeklyCard.Png(w.Picture!);Check(!named.SequenceEqual(plain),"names can be shown");hide.IsChecked=true;Jobs();Check(WeeklyCard.Png(w.Picture!).SequenceEqual(plain),"and hidden again");hide.IsChecked=false;Jobs();
+ // Tone: the theme's own first, then the user's choice.
+ Check(By<RadioButton>(w,app.Dark?"weekly-dark":"weekly-light").IsChecked==true,"tone starts with the theme");
+ By<RadioButton>(w,app.Dark?"weekly-light":"weekly-dark").IsChecked=true;Jobs();var other=WeeklyCard.Png(w.Picture!);Check(!other.SequenceEqual(named),"other tone");
+ w.KeyPress(Key.Escape,RawInputModifiers.None,PhysicalKey.Escape,null);Jobs();Check(app.Weekly is null&&!w.IsVisible,"esc closes the preview");
+ app.ShowWeekly();Jobs();w=app.Weekly!;Check(By<CheckBox>(w,"weekly-hide").IsChecked==true&&WeeklyCard.Png(w.Picture!).SequenceEqual(plain)&&saves==0,"next time hidden and in the theme's tone again, nothing saved");
+ // The file holds pixels only.
+ foreach(var file in new[]{plain,named,other}){
+  var kinds=new List<string>();for(var at=8;at<file.Length;){kinds.Add(System.Text.Encoding.ASCII.GetString(file,at+4,4));at+=System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(file.AsSpan(at))+12;}
+  Check(kinds[0]=="IHDR"&&kinds[^1]=="IEND"&&kinds.All(k=>k is "IHDR" or "sRGB" or "IDAT" or "IEND"),"file parts "+string.Join(' ',kinds.Distinct()));
+  foreach(var encoding in new System.Text.Encoding[]{System.Text.Encoding.UTF8,System.Text.Encoding.Unicode})foreach(var word in secrets.Append(Environment.UserName).Append("Avalonia").Where(x=>x.Length>4))Check(file.AsSpan().IndexOf(encoding.GetBytes(word))<0,"file contains "+word);
+ }
+ // The classic bitmap has the same pixels.
+ var dib=ImageClipboard.Dib(plain);using(var decoded=WriteableBitmap.Decode(new MemoryStream(plain))){
+  var same=true;foreach(var (x,y) in new[]{(0,0),(1079,1349),(75,75),(90,90),(500,800),(160,1130),(1000,1130)}){var at=40+(1349-y)*3240+x*3;same&=Pixels.At(decoded,x,y)==Color.FromRgb(dib[at+2],dib[at+1],dib[at]);}
+  Check(same&&dib.Length==40+3240*1350&&BitConverter.ToInt32(dib,8)==1350&&dib[14]==24,"clipboard bitmap");}
+ // Copy and save hand out the picture on show and say what happened.
+ byte[]? got=null;string? name=null;Func<Exception?> trouble=()=>null;w.ToClipboard=b=>{if(trouble() is {} e)throw e;got=b;return Task.CompletedTask;};w.ToFile=(n,b)=>{if(trouble() is {} e)throw e;name=n;got=b;return Task.FromResult(true);};
+ void Click(string id){By<Button>(w,id).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));Jobs();}
+ w.FadeAfter=TimeSpan.FromMilliseconds(60);Click("weekly-copy");Check(got!.SequenceEqual(plain)&&Status(w)=="已复制","copy");
+ Thread.Sleep(80);var frame=new DispatcherFrame();_=Task.Delay(40).ContinueWith(_=>Dispatcher.UIThread.Post(()=>frame.Continue=false));Dispatcher.UIThread.PushFrame(frame);Check(Status(w)=="","the word goes away by itself");w.FadeAfter=TimeSpan.FromMinutes(1);got=null;Click("weekly-save");Check(got!.SequenceEqual(plain)&&Status(w)=="已保存"&&name==$"looppix-codex-weekly-{DateTime.Today:yyyyMMdd}.png","save as "+name);
+ trouble=()=>new IOException("剪贴板正被别的软件占用，请稍后再试");Click("weekly-copy");Check(Status(w)=="剪贴板正被别的软件占用，请稍后再试","copy names the reason");Click("weekly-save");Check(Status(w)!.StartsWith("没能保存"),"save failure");
+ trouble=()=>new UnauthorizedAccessException();Click("weekly-save");Check(Status(w)!.StartsWith("没有权限"),"save without permission");
+ trouble=()=>null;w.ToFile=(_,_)=>Task.FromResult(false);Click("weekly-save");Check(Status(w)=="","cancelled save says nothing");w.Close();Jobs();
+ app.ShowWeekly();Jobs();w=app.Weekly!;Click("weekly-copy");Check(Status(w)=="检查时不使用剪贴板","checks never reach the real clipboard");
+ // Data arriving, going and being incomplete while the window is open.
+ string? Reason()=>By<TextBlock>(w,"weekly-reason") is {IsVisible:true} t?t.Text:null;string? Hint()=>By<TextBlock>(w,"weekly-hint") is {IsVisible:true} t?t.Text:null;
+ Check(Reason() is null&&Hint() is null&&By<Button>(w,"weekly-copy").IsEnabled,"complete week needs no remark");
+ foreach(var (use,words) in new[]{(Demo.Weekly("weekly-none"),"近 7 天没有"),(new IndexResult([],0,0,0,0,0),"暂未找到可读取")}){
+  c.Usage=use;w.Refresh();Jobs();Check(Reason()?.StartsWith(words)==true&&!By<Button>(w,"weekly-copy").IsEnabled&&!By<Button>(w,"weekly-save").IsEnabled&&!By<Image>(w,"weekly-picture").IsEffectivelyVisible,"no data: "+Reason());got=null;w.Copy();Check(got is null,"nothing to copy");}
+ c.Usage=Demo.Weekly("weekly-partial");w.Refresh();Jobs();Check(Reason() is null&&Hint()!.StartsWith("部分任务记录不完整")&&Words(WeeklyCard.Build(Report(c.Usage),true)).Any(t=>t.Contains("不完整")),"incomplete week is marked in the window and on the picture");
+ c.Usage=Demo.Tasks();w.Refresh();Jobs();Check(Hint()!.Contains("记录还比较少"),"few records");w.Close();Jobs();
+ // The card itself, with ordinary and extreme contents: nothing cut, overlapping or faint.
+ var noon=new DateTimeOffset(new DateTime(2026,1,3,12,0,0));SettledTask Task1(string project,long tokens,int ago=0)=>new(project+ago,"x",project,noon.AddDays(-ago).AddHours(-1),noon.AddDays(-ago),new(tokens));
+ IndexResult Of(params SettledTask[] tasks)=>new([..tasks],1,0,0,0,0);
+ foreach(var tone in new[]{false,true})foreach(var (tag,r) in new[]{
+  ("usual",Report(Demo.Weekly())),("names",Report(Demo.Weekly(),true)),("partial",Report(Demo.Weekly("weekly-partial"))),("one task",Report(Of(Task1("a",7)),at:noon)),
+  ("huge",Report(Of(Task1("a",987_654_321_000),Task1(new string('W',80),12_345,1),Task1("c",1,2),Task1("d",1,3),Task1("e",1,4),Task1("a",1,8),Task1("a",1,14)),true,noon)),
+  ("even",Report(Of(Enumerable.Range(0,7).Select(i=>Task1("p"+i%2,99_994_999,i)).ToArray()),at:noon))}){
+  var host=new Window{Width=1080,Height=1350,SizeToContent=SizeToContent.Manual,Content=WeeklyCard.Build(r,tone)};host.Show();Jobs();
+  foreach(var problem in Layout.Problems(host))Check(false,$"weekly card {tag} {tone}: {problem}");checks++;
+  var words=Words((Control)host.Content);Check(words.Contains(r.DateRangeText)&&words.Contains("我这周用 Codex 处理了")&&words.Contains("比上周")==(r.Comparison is not null)&&words.Contains(WeeklyCard.Address)&&words.Contains($"只统计本机 Codex，含缓存 {r.CachedShareText}，不等于会员额度"),"weekly card words "+tag);
+  var margin=new Rect(host.Bounds.Size).Deflate(48);Check(host.GetVisualDescendants().Where(v=>v is TextBlock{Text.Length:>0} or Border&&v!=((Visual)host.Content!)&&v.FindAncestorOfType<Grid>() is not null).All(v=>margin.Contains(new Rect(v.Bounds.Size).TransformToAABB(v.TransformToVisual(host)!.Value))),"weekly card stays inside its margins "+tag);
+  host.Close();
+ }
+ app.PrepareVisualCheck();
 }
 
 // Where settings open: the sums for several screens, then the real windows on the simulated screen.
@@ -1016,6 +1089,7 @@ static class Scenes {
   var sites=Demo.PurityScene("partial").Result!.Sites;foreach(var i in new[]{4,0,3,5,1,2}.Take(done)){var step=Demo.Step(sites[i]);c.DemoReport!(country is null||step.LatencyMs is null?step:step with{LatencyMs=4999,CountryCode=country});}
   return Panel(app,true);
  }
+ static WeeklyWindow Weekly(MeterApp app,string scene,bool names=false){Fresh(app);app.Controller.Usage=Demo.Weekly(scene);var w=new WeeklyWindow(app);if(names)w.GetLogicalDescendants().OfType<CheckBox>().Single().IsChecked=false;return After(app,w);}
  static MeterWindow Address(MeterWindow w){w.ToggleAddress();return w;}
  public static UpdateRelease Release(MeterApp app){Demo.Update(app.Controller.Updates,"available");return app.Controller.Updates.Release!;}
  public static SettingsWindow Update(MeterApp app,string scene){Demo.Update(app.Controller.Updates,"disabled");if(scene!="disabled")Demo.Update(app.Controller.Updates,scene);var w=new SettingsWindow(app);w.Closed+=(_,_)=>Fresh(app);return w;}
@@ -1057,6 +1131,10 @@ static class Scenes {
   ("purity-invalid-key",()=>{Check(app,PurityState.InvalidKey,Demo.Purity(PurityGrade.Unknown));return Panel(app,true);}),
   ("purity-offline",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.Purity(PurityGrade.A));app.Controller.Purity.Network(false);return Panel(app,true);}),
   ("purity-reconnected",()=>{app.Controller.Purity.Network(true);return Panel(app,true);}),
+  ("weekly",()=>Weekly(app,"weekly")),
+  ("weekly-names",()=>Weekly(app,"weekly",names:true)),
+  ("weekly-partial",()=>Weekly(app,"weekly-partial")),
+  ("weekly-none",()=>Weekly(app,"weekly-none")),
   ("settings-tools",()=>new SettingsWindow(app)),
   ("settings-full",()=>new SettingsWindow(app)),
   ("settings-full-advanced",()=>Advanced(app)),
@@ -1084,7 +1162,7 @@ static class Layout {
   foreach(var t in window.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsEffectivelyVisible&&!string.IsNullOrWhiteSpace(t.Text))){
    if(t.TransformToVisual(window) is not {} map)continue;var box=new Rect(t.Bounds.Size).TransformToAABB(map);
    if(t.FindAncestorOfType<ScrollViewer>() is {} view&&view.TransformToVisual(window) is {} vm&&!new Rect(view.Bounds.Size).TransformToAABB(vm).Inflate(.5).Contains(box)){if(window is MeterWindow)yield return "cut off \""+t.Text+"\"";continue;}
-   var probe=new TextBlock{Text=t.Text,FontSize=t.FontSize,FontWeight=t.FontWeight,FontFamily=t.FontFamily,TextWrapping=t.TextWrapping};
+   var probe=new TextBlock{Text=t.Text,FontSize=t.FontSize,FontWeight=t.FontWeight,FontFamily=t.FontFamily,LetterSpacing=t.LetterSpacing,TextWrapping=t.TextWrapping};
    probe.Measure(new Size(t.TextWrapping==TextWrapping.NoWrap?double.PositiveInfinity:t.Bounds.Width+.5,double.PositiveInfinity));
    // Token names are shortened by design and keep their full text in the tooltip.
    var shortened=t.FindAncestorOfType<Button>() is {} owner&&ToolTip.GetTip(owner) is string tip&&tip.StartsWith(t.Text!)||t.TextTrimming!=TextTrimming.None&&ToolTip.GetTip(t) as string==t.Text;
@@ -1108,6 +1186,56 @@ static class Pixels {
  // Thin lines land on different rows at different sizes, so take the clearest of a few rows.
  public static double BestContrast(WriteableBitmap image,double x,double y,Color back)=>Enumerable.Range(-2,5).Max(d=>Layout.Contrast(At(image,x,y+d),back));
  public static bool Differs(WriteableBitmap a,WriteableBitmap b,Rect area){for(var y=area.Y;y<area.Bottom;y++)for(var x=area.X;x<area.Right;x++)if(Layout.Contrast(At(a,x,y),At(b,x,y))>=1.5)return true;return false;}
+}
+
+// The real Windows clipboard code, in a window station of its own. Each station has a separate clipboard, so the user's is
+// neither read nor changed. Everything stays in this process: a child process would land back on the user's clipboard.
+static class IsolatedClipboard {
+ [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)] static extern nint CreateWindowStationW(string? name,uint flags,uint access,nint security);
+ [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetProcessWindowStation(nint station);
+ [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint GetProcessWindowStation();
+ [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)] static extern nint CreateDesktopW(string name,nint device,nint mode,uint flags,uint access,nint security);
+ [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetThreadDesktop(nint desktop);
+ [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int CountClipboardFormats();
+ [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint EnumClipboardFormats(uint last);
+ [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)] static extern uint RegisterClipboardFormatW(string name);
+ [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool OpenClipboard(nint owner);
+ [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool EmptyClipboard();
+ [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)] static extern bool GetUserObjectInformationW(nint item,int what,System.Text.StringBuilder text,uint size,out uint needed);
+ [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool CloseClipboard();
+ [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint GetClipboardData(uint format);
+ [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern nint GlobalLock(nint memory);
+ [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool GlobalUnlock(nint memory);
+ [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern nuint GlobalSize(nint memory);
+ [System.Runtime.InteropServices.DllImport("gdi32.dll")] static extern nint CreateCompatibleDC(nint dc);
+ [System.Runtime.InteropServices.DllImport("gdi32.dll")] static extern nint SelectObject(nint dc,nint item);
+ [System.Runtime.InteropServices.DllImport("gdi32.dll")] static extern uint GetPixel(nint dc,int x,int y);
+ static byte[] Read(uint format){var block=GetClipboardData(format);var data=new byte[(int)GlobalSize(block)];System.Runtime.InteropServices.Marshal.Copy(GlobalLock(block),data,0,data.Length);GlobalUnlock(block);return data;}
+ public static int Run(){
+  var own=GetProcessWindowStation();var station=CreateWindowStationW(null,0,0x37F,0);
+  if(station==0||station==own||!SetProcessWindowStation(station)||GetProcessWindowStation()!=station){Console.WriteLine("No separate window station, nothing tested");return 2;}
+  var desktop=CreateDesktopW("Default",0,0,0,0x1FF,0);if(desktop==0||!SetThreadDesktop(desktop)){Console.WriteLine("No separate desktop, nothing tested");return 2;}
+  // Never the station with the user's screen, and only an empty clipboard: Windows may hand out a station that exists already.
+  var name=new System.Text.StringBuilder(260);
+  if(!GetUserObjectInformationW(GetProcessWindowStation(),2,name,520,out _)||name.ToString().Equals("WinSta0",StringComparison.OrdinalIgnoreCase)){Console.WriteLine("This is the user's own station, nothing tested");return 2;}
+  AppBuilder.Configure<MeterApp>().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).UseSkia().SetupWithoutStarting();
+  var png=WeeklyCard.Png(WeeklyCard.Draw(WeeklyReportBuilder.Build(Demo.Weekly()).Report!,false));
+  // A picture left by an earlier run of this check may be replaced, anything else not.
+  if(CountClipboardFormats()!=0){
+   var mine=OpenClipboard(0)&&GetClipboardData(RegisterClipboardFormatW("PNG"))!=0&&Read(RegisterClipboardFormatW("PNG")) is var old&&System.Buffers.Binary.BinaryPrimitives.ReadInt64BigEndian(old.AsSpan(16))==(1080L<<32|1350)&&Read(8).Length>=40+3240*1350;CloseClipboard();
+   if(!mine){Console.WriteLine("Something else is on this clipboard, nothing tested");return 2;}
+  }
+  ImageClipboard.Isolated=true;var writing=ImageClipboard.SetAsync(png,0);Scenes.Until(()=>writing.IsCompleted);writing.GetAwaiter().GetResult();
+  if(!OpenClipboard(0)){Console.WriteLine("FAIL: cannot open");return 1;}
+  var formats=new List<uint>();for(uint f=0;(f=EnumClipboardFormats(f))!=0;)formats.Add(f);
+  bool file=Read(RegisterClipboardFormatW("PNG")).AsSpan(0,png.Length).SequenceEqual(png),classic=Read(8).AsSpan().StartsWith(ImageClipboard.Dib(png));
+  // CF_BITMAP was never written: Windows makes it from the classic form, which shows how Windows itself reads that.
+  var dc=CreateCompatibleDC(0);SelectObject(dc,GetClipboardData(2));using var picture=WriteableBitmap.Decode(new MemoryStream(png));int seen=0,wrong=0;
+  for(var y=0;y<1350;y+=9)for(var x=0;x<1080;x+=9){seen++;var c=Pixels.At(picture,x,y);if(GetPixel(dc,x,y)!=(uint)(c.R|c.G<<8|c.B<<16))wrong++;}
+  EmptyClipboard();CloseClipboard();
+  Console.WriteLine($"formats {string.Join(' ',formats)}; PNG identical {file}; bitmap identical {classic}; Windows' own conversion: {wrong} of {seen} sampled pixels differ");
+  return file&&classic&&wrong==0?0:1;
+ }
 }
 
 static class OwnerPreview {
@@ -1142,6 +1270,23 @@ static class OwnerPreview {
    if(scene=="purity-reconnected")Scenes.All(app).First(x=>x.Name=="purity-offline").Open().Close();
    var window=Scenes.All(app).First(x=>x.Name==scene).Open();window.SetRenderScaling(2);window.Show();Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(20);Dispatcher.UIThread.RunJobs();
    var path=Path.Combine(folder,file+(theme=="dark"?"-深色":"-浅色")+".png");window.CaptureRenderedFrame()!.Save(path,PngBitmapEncoderOptions.Default);Console.WriteLine(path);window.Close();Dispatcher.UIThread.RunJobs();
+  }
+  return 0;
+ }
+ // Settings without a title bar, the weekly picture with its window, and the comparison on the network page.
+ public static int ExportPages(MeterApp app,string folder){
+  Directory.CreateDirectory(folder);
+  foreach(var theme in new[]{"dark","light"}){
+   void Shoot(string file,string scene,string size="standard",Action<Window>? act=null){
+    var p=app.Controller.Prefs;p.Theme=theme;p.FontSize=size;p.Background="solid";app.ApplyTheme();Dispatcher.UIThread.RunJobs();
+    Window window;if(scene=="analysis"){app.Controller.Usage=Demo.Weekly();var a=new AnalysisWindow(app);a.Select(null,null);window=a;}else window=Scenes.All(app).First(x=>x.Name==scene).Open();
+    window.SetRenderScaling(2);window.Show();Dispatcher.UIThread.RunJobs();act?.Invoke(window);AvaloniaHeadlessPlatform.ForceRenderTimerTick(20);Dispatcher.UIThread.RunJobs();
+    var path=Path.Combine(folder,file+(theme=="dark"?"-深色":"-浅色")+".png");window.CaptureRenderedFrame()!.Save(path,PngBitmapEncoderOptions.Default);Console.WriteLine(path);window.Close();Dispatcher.UIThread.RunJobs();
+   }
+   Shoot("1-设置-顶部","settings-tools");Shoot("2-设置-滚动后","settings-tools",act:w=>w.GetVisualDescendants().OfType<ScrollViewer>().First().Offset=new Vector(0,520));
+   Shoot("3-周报-隐藏项目名","weekly");Shoot("4-周报-显示项目名","weekly-names");Shoot("5-周报-没有数据","weekly-none");Shoot("6-周报-记录不完整","weekly-partial");Shoot("7-周报-最大字号","weekly-partial","extraLarge");Shoot("8-用量分析-分享周报按钮","analysis");
+   foreach(var (file,names) in new[]{("9-导出图-隐藏项目名",false),("10-导出图-显示项目名",true)})
+    File.WriteAllBytes(Path.Combine(folder,file+(theme=="dark"?"-深色":"-浅色")+".png"),WeeklyCard.Png(WeeklyCard.Draw(WeeklyReportBuilder.Build(Demo.Weekly(),names).Report!,theme=="dark")));
   }
   return 0;
  }

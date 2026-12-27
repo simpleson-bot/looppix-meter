@@ -15,13 +15,13 @@ namespace LooppixMeter.Desktop;
 public sealed class MeterApp:Application {
     public MeterController Controller {get;private set;}=null!;
     TrayNotifications? notifications;
-    TrayIcon? tray;MeterWindow? panel;AnalysisWindow? analysis;SettingsWindow? settings;EventWaitHandle? showEvent;RegisteredWaitHandle? wait;
+    TrayIcon? tray;MeterWindow? panel;AnalysisWindow? analysis;WeeklyWindow? weekly;SettingsWindow? settings;EventWaitHandle? showEvent;RegisteredWaitHandle? wait;
     public override void Initialize(){Name="Looppix Meter";Styles.Add(new FluentTheme{Palettes={
         // Ticks, sliders, focus and selection follow the Looppix greens instead of the system blue.
         [ThemeVariant.Light]=new ColorPaletteResources{Accent=Color.Parse("#157F50")},[ThemeVariant.Dark]=new ColorPaletteResources{Accent=Color.Parse("#2B9B66")}}});Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude(new Uri("avares://LooppixMeter/")){Source=new Uri("avares://Avalonia.Controls.ColorPicker/Themes/Fluent/Fluent.xaml")});}
     public override void OnFrameworkInitializationCompleted(){if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop){
         Controller=new MeterController(Program.Preview);Controller.Changed+=Changed;Controller.Updates.ExitRequested+=Exit;Controller.Updates.Changed+=UpdatesChanged;
-        ApplyTheme();ActualThemeVariantChanged+=(_,_)=>{panel?.Refresh();analysis?.Refresh();settings?.RefreshColors();UpdateTray();};
+        ApplyTheme();ActualThemeVariantChanged+=(_,_)=>{panel?.Refresh();analysis?.Refresh();weekly?.Refresh();settings?.RefreshColors();UpdateTray();};
         tray=new TrayIcon{ToolTipText="Looppix Meter · 正在连接",Icon=Brand.Tray("#999999"),Command=new ActionCommand(ShowPanel)};
         tray.Menu=TrayMenu();TrayIcon.SetIcons(this,[tray]);UpdateTray();
         if(OperatingSystem.IsWindows()&&!Program.Preview){showEvent=new EventWaitHandle(false,EventResetMode.AutoReset,"Local\\LooppixMeterShow-"+Environment.UserName);wait=ThreadPool.RegisterWaitForSingleObject(showEvent,(_,_)=>Dispatcher.UIThread.Post(ShowPanel),null,-1,false);}
@@ -32,6 +32,7 @@ public sealed class MeterApp:Application {
         _=Controller.StartAsync();
         if(Program.Preview&&Program.PreviewUpdate is {} scene)Demo.Update(Controller.Updates,scene);
         if(Program.Preview&&Program.PreviewOpen=="settings")ShowSettings();
+        if(Program.Preview&&Program.PreviewOpen?.StartsWith("weekly")==true)ShowWeekly();
     }base.OnFrameworkInitializationCompleted();}
     bool OnQuotaAlerts(IReadOnlyList<QuotaAlert> alerts){
         if(exiting||Program.Preview||alerts.Count==0)return false;
@@ -47,7 +48,7 @@ public sealed class MeterApp:Application {
     }
     internal NativeMenu TrayMenu(){
         var menu=new NativeMenu();void Item(string title,Action action){var item=new NativeMenuItem(title);item.Click+=(_,_)=>action();menu.Add(item);}
-        Item("打开面板",ShowPanel);Item("用量分析…",()=>ShowAnalysis());Item("设置…",()=>ShowSettings());if(UpdateNotice is {} notice)Item(notice,()=>ShowUpdate());menu.Add(new NativeMenuItemSeparator());Item("退出",Exit);return menu;
+        Item("打开面板",ShowPanel);Item("用量分析…",()=>ShowAnalysis());Item("分享周报…",ShowWeekly);Item("设置…",()=>ShowSettings());if(UpdateNotice is {} notice)Item(notice,()=>ShowUpdate());menu.Add(new NativeMenuItemSeparator());Item("退出",Exit);return menu;
     }
     internal string? UpdateNotice=>Controller.Updates is {ShouldNotify:true,Release:{} r}?"有新版本 "+r.Version:null;
     string? shownNotice;
@@ -59,7 +60,7 @@ public sealed class MeterApp:Application {
     internal void PrepareVisualCheck(AntigravityService? antigravity=null,IPurityKeyStore? keyStore=null,Action<Preferences>? saveAction=null,MeterService? codex=null,ClaudeService? claude=null){Controller=new MeterController(true,antigravity,saveAction:saveAction,purityKeyStore:keyStore,codexService:codex,simulatedClaude:claude);Controller.Changed+=()=>settings?.RefreshStatus();Controller.StartAsync().GetAwaiter().GetResult();ApplyTheme();}
     public bool Dark=>ActualThemeVariant==ThemeVariant.Dark;
     public void ApplyTheme(){RequestedThemeVariant=Controller.Prefs.Theme switch{"light"=>ThemeVariant.Light,"dark"=>ThemeVariant.Dark,_=>ThemeVariant.Default};}
-    void Changed(){if(exiting)return;Dispatcher.UIThread.Post(()=>{if(exiting)return;ApplyTheme();panel?.Refresh();if(panel?.IsVisible==true)panel.PositionAtTray();analysis?.Refresh();settings?.RefreshStatus();UpdateTray();});}
+    void Changed(){if(exiting)return;Dispatcher.UIThread.Post(()=>{if(exiting)return;ApplyTheme();panel?.Refresh();if(panel?.IsVisible==true)panel.PositionAtTray();analysis?.Refresh();weekly?.Refresh();settings?.RefreshStatus();UpdateTray();});}
     void UpdateTray(){if(tray is null)return;// The lowest remaining valid tool decides colour and number; purity never does.
         tray.ToolTipText=TrayTip;tray.Icon=Brand.Tray(Palette.Status(Controller.Prefs,Controller.TrayState,Dark,true),TrayNumber);}
     internal string TrayTip=>"Looppix Meter\n"+QuotaSummary.TrayText(Controller.Tools);
@@ -69,6 +70,12 @@ public sealed class MeterApp:Application {
     public void ShowPanel(){FinishSwitch();if(panel?.IsVisible==true){panel.Hide();return;}OpenPanel();_ =Controller.RefreshAll(opened:true);}
     MeterWindow OpenPanel(){if(panel is null){panel=new MeterWindow(this);panel.Closed+=(_,_)=>panel=null;}panel.Refresh();panel.Show();panel.PositionAtTray();panel.Activate();return panel;}
     public void ShowAnalysis(string? project=null,string? task=null){panel?.Hide();if(analysis is null){analysis=new AnalysisWindow(this);analysis.Closed+=(_,_)=>analysis=null;}analysis.Select(project,task);analysis.Show();analysis.Activate();}
+    internal WeeklyWindow? Weekly=>weekly;
+    internal AnalysisWindow? Analysis=>analysis;
+    public void ShowWeekly(){
+        panel?.Hide();if(weekly is null){weekly=new WeeklyWindow(this);weekly.Closed+=(_,_)=>weekly=null;}
+        weekly.Refresh();weekly.Show();if(weekly.WindowState==WindowState.Minimized)weekly.WindowState=WindowState.Normal;weekly.Activate();
+    }
     internal SettingsWindow? Settings=>settings;
     // The latest way in counts, also when the window is already open. From the panel, settings take its place on the
     // screen; afterwards only the user moves them. From the tray they open in the middle.
@@ -150,7 +157,7 @@ public sealed class MeterController: IAsyncDisposable {
     public ClaudeService Claude {get;}
     public bool ClaudeVisible=>Claude.Enabled&&(Claude.State!=MeterState.Missing||!string.IsNullOrWhiteSpace(Prefs.ClaudePath));
     public PurityService Purity {get;}
-    public IndexResult Usage {get;private set;}=new([],0,0,0,0,0);
+    public IndexResult Usage {get;internal set;}=new([],0,0,0,0,0);
     public Dictionary<string,string> Titles {get;private set;}=[];
     public DateTimeOffset? IndexedAt {get;private set;}
     // The order shown everywhere: tabs, tray text and settings.
@@ -261,7 +268,7 @@ public sealed class MeterController: IAsyncDisposable {
         Changed?.Invoke();
         return ok;
     }
-    public async Task StartAsync(){if(preview){Usage=Demo.Tasks();Titles=new(){{"demo","优化透明磨砂与外观设置"}};IndexedAt=DateTimeOffset.Now;Notify();return;}
+    public async Task StartAsync(){if(preview){Usage=Program.PreviewOpen is {} open&&open.StartsWith("weekly")?Demo.Weekly(open):Demo.Tasks();Titles=new(){{"demo","优化透明磨砂与外观设置"}};IndexedAt=DateTimeOffset.Now;Notify();return;}
         NetworkChange.NetworkAvailabilityChanged+=Network;
         NetworkChange.NetworkAddressChanged+=NetworkAddress;
         if(OperatingSystem.IsWindows())SystemEvents.PowerModeChanged+=Power;
@@ -415,6 +422,18 @@ static class Demo {
     internal static Func<QuotaToolId,string,QuotaEstimate?> Estimate(double minutes)=>(_,id)=>
         id is "claude:session" or "codex:primary" or "3p-5h"?new(DateTimeOffset.Now,DateTimeOffset.Now.AddMinutes(minutes),.5):null;
     public static IndexResult Tasks(){var now=DateTimeOffset.Now;var names=new[]{"修复 Codex 识别","制作品牌首页","调整磨砂透明度","检查断网恢复","修改字体大小","整理设计资源"};var amounts=new[]{420000,200000,180000,120000,100000,80000};return new(names.Select((n,i)=>new SettledTask("sample"+i,"demo",i%2==0?@"C:\Projects\Looppix Meter":@"C:\Projects\品牌官网",now.AddHours(-i-2),now.AddHours(-i-1),new(amounts[i]*9/10,amounts[i]/2,amounts[i]/10),Instruction:Instruction.From("请"+n+"，完成后检查结果。"))).ToList(),3,1,0,0,0);}
+    // Two weeks and a bit of made-up work, the same share for every project each day.
+    internal static IndexResult Weekly(string scene="weekly",DateTimeOffset? at=null){
+        var now=at??DateTimeOffset.Now;var today=now.LocalDateTime.Date;var tasks=new List<SettledTask>();
+        (string Name,int Share)[] work=[("Looppix Meter",20),("品牌官网",27),("名字特别长的客户项目-2026-整站重构与内容迁移",15),("Looppix Meter",14),("Looppix Meter",12),("设计资源",7),("个人笔记",5)];
+        void Day(int ago,long amount){
+            var start=new DateTimeOffset(today.AddDays(-ago));var end=ago==0?now:new DateTimeOffset(today.AddDays(1-ago));
+            for(var i=0;i<work.Length;i++){var total=amount*work[i].Share/100;tasks.Add(new($"demo-{ago}-{i}","demo",@"C:\示例\"+work[i].Name,start,start+(end-start)*((i+1)/8d),new(total*9/10,total*78/100,total-total*9/10),Partial:scene=="weekly-partial"&&ago==1&&i==0));}
+        }
+        long[] week=[121,340,212,560,0,280,347];
+        for(var i=0;i<7;i++){if(scene!="weekly-none"&&week[i]>0)Day(6-i,week[i]*10_000);if(week[i]>0)Day(13-i,(long)(week[i]*8474.576));}
+        Day(20,900_000);return new(tasks,8,1,0,0,0);
+    }
     public static Snapshot Antigravity()=>new([
         new("gemini-weekly","Gemini Models","Gemini Models",88,10080,DateTimeOffset.Now.AddDays(5)),new("gemini-5h","Gemini Models","Gemini Models",100,300,null),
         new("3p-weekly","Claude and GPT models","Claude and GPT models",61.5,10080,DateTimeOffset.Now.AddDays(4)),new("3p-5h","Claude and GPT models","Claude and GPT models",46,300,DateTimeOffset.Now.AddHours(2))],DateTimeOffset.Now,false,null);

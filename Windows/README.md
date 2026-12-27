@@ -26,6 +26,15 @@
 - 5 小时额度的重置时间旁会写“约 40 分钟后用完”，满一小时改写成“约 1.5 小时后用完”。这是按最近半小时的消耗估算的。读数太少、用得很慢或重置前用不完时不显示。三个工具都适用。
 - 设置里的“额度提醒”默认关闭。打开后，额度剩 20% 和 5% 时各发一次无声的系统通知，还可以选择恢复时也提醒。点通知会打开面板。
 
+### 分享周报（0.9.9 开发中，Mac 版还没有）
+
+从托盘菜单的“分享周报…”或用量分析窗口顶部的“分享周报”打开。窗口里显示的就是要发出去的那张图，固定 1080 × 1350 像素，屏幕缩放、字号和配色设置都不影响它。
+
+- 图上有近 7 天的总量、任务数、使用天数、每天用量、项目占比和缓存占比。有完整的前一周记录时，再加“比上周”。
+- “隐藏项目名”每次打开都会先勾上，项目写成“项目 A”“项目 B”。取消勾选后显示文件夹名，不显示路径。
+- 浅色和深色可选，先跟随当前主题。“复制图片”可以直接粘贴，“保存图片…”存成 PNG。按 Esc 关闭。
+- 近 7 天没有用量时两个按钮不能点。有记录不完整时，窗口和图上都会写明。
+
 托盘仍是一个图标，按各工具中剩余最少的一项判色和显示数字，悬停可看每个工具的状态。
 
 ### 网络纯净度
@@ -87,6 +96,7 @@ Windows 与 WSL 的登录／历史目录可能不同，本版默认当前 Window
 - 离屏检查可拆开并行：先编译，再分别加 `--theme light` 或 `--theme dark`，还可以加 `--size small`、`standard`、`large`、`extraLarge` 只跑一档字号。加 `--purity-shots <目录>` 只导出纯净度各状态和设置页的图，再加 `--only purity-city,settings-tools` 可只导出名称以这些开头的场景。加 `--owner .build/owner-preview` 只导出 2 倍清晰度的评审图。
 - 更新界面的模拟状态：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --update available`，不联网、不保存设置。可选状态见 `MeterApp.cs` 里的 `UpdateScenes`。离屏检查加 `--update-shots <目录>` 只导出这些状态的图。
 - Claude 页的模拟状态：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --claude paused`，加 `--estimate 40` 会显示“约 40 分钟后用完”（可填 1 到 300）。全部使用虚构数据，不运行任何命令行程序，不发系统通知。可选状态见 `MeterApp.cs` 里的 `ClaudeScenes`。离屏检查加 `--claude-shots <目录>` 只导出 Claude 页、用完时间和两组设置的图。
-- 直接打开设置窗口：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --open settings`。
+- 直接打开某个窗口：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --open settings`。换成 `weekly`、`weekly-partial`、`weekly-none` 打开周报窗口，分别是完整、不完整和没有数据的虚构记录。
+- 离屏检查加 `--page-shots <目录>` 只导出设置、周报和用量分析按钮的图。加 `--test-clipboard` 用真实的 Windows 剪贴板代码写入并读回图片，全程在单独的窗口站里进行，不碰当前用户的剪贴板。
 - 纯净度的模拟结果：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --purity two-exits`，点“检测”后会逐个模拟网站返回，再显示结果，不联网。可选状态见 `MeterApp.cs` 里的 `PurityScenes`。
 - 包检查：`python3 Windows/Scripts/verify-packages.py`（需要 7-Zip）。

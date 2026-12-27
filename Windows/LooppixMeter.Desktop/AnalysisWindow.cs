@@ -14,7 +14,8 @@ sealed class AnalysisWindow:Window {
         var root=new Grid{RowDefinitions=new RowDefinitions("78,*,76")};
         var filter=new ComboBox{ItemsSource=new[]{"今天","近 7 天","近 30 天","全部"},SelectedIndex=days switch{1=>0,30=>2,0=>3,_=>1},Width=112,Height=30,FontSize=11*m.Prefs.FontScale};
         filter.SelectionChanged+=(_,_)=>{var next=new[]{1,7,30,0}[Math.Max(0,filter.SelectedIndex)];if(next==days)return;resetScroll=true;days=next;project=null;detail=null;Refresh();};
-        var heading=Ui.Row(Ui.Column(Ui.Text(app,"用量分析",20,true),Ui.Text(app,"按每次具体任务查看 Token",11,color:Ui.Secondary(app.Dark))),filter);heading.Margin=new Thickness(22,16);root.Children.Add(heading);
+        var share=Ui.Outlined(app,"分享周报","weekly-open",()=>app.ShowWeekly(),"把近 7 天的用量做成一张图片");share.VerticalAlignment=filter.VerticalAlignment=VerticalAlignment.Top;
+        var heading=Ui.Row(Ui.Column(Ui.Text(app,"用量分析",20,true),Ui.Text(app,"按每次具体任务查看 Token",11,color:Ui.Secondary(app.Dark))),new StackPanel{Orientation=Orientation.Horizontal,Spacing=8,Children={share,filter}});heading.Margin=new Thickness(22,16);root.Children.Add(heading);
         var split=new Grid{ColumnDefinitions=new ColumnDefinitions("200,*")};Grid.SetRow(split,1);root.Children.Add(split);
         var projects=new StackPanel{Spacing=8,Margin=new Thickness(12,10)};projects.Children.Add(Ui.Text(app,"项目占比",11,true,color:Ui.Secondary(app.Dark)));
         var allButton=ProjectButton("全部项目",null,all,null,selected.Count);projects.Children.Add(allButton);
