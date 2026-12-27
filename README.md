@@ -108,7 +108,9 @@ Windows 版推荐 Windows 11。Windows 10 和 ARM64 还没有实机测试。Mac 
 - **额度提醒**：用 Mac 的系统通知，不出声，默认开启。第一次真要提醒时，系统才会问你是否允许。拒绝后，设置里会说明并提供“打开系统通知设置”。点通知会打开面板里对应的工具。
 - **分享周报**：从面板底部“设置”菜单或用量分析窗口打开。复制后可直接粘贴，保存为 PNG。
 - **设置窗口**：左上角箭头和 Esc 都回到面板，点到别处不会消失。
-- **退出**：先等自己启动的程序结束，最多约 4 秒。
+- **退出**：先让自己启动的程序结束，最多等约 4 秒，到时间就直接退出。
+- **分享周报关闭后**：读到的记录和图片马上清空，重新打开时先隐藏项目名。关闭 Claude 或换配置文件夹也会清空。
+- **路径显示**：设置、悬停提示和旁白里，用户文件夹写成 `~`。
 
 ## Antigravity 额度与网络纯净度
 
@@ -149,13 +151,15 @@ python3 Scripts/run-app-tests.py
 
 `--check` 只输出状态、额度周期、重置时间、重置次数和剩余比例，不输出账号标识。
 
+这两条命令读取真实数据：`--check` 会启动本机 Codex 查询额度，`--check-usage` 会读取本机 Codex 记录并更新正式索引。下面的预览只用虚构数据，不读记录，也不读正式索引。两类选项不能一起用，`--scene` 也只能和预览一起用，否则程序说明原因后退出。
+
 ```sh
 "dist/Looppix Meter.app/Contents/MacOS/LooppixMeter" --render-previews "$PWD/.build/previews"
 swift Scripts/ContactSheet.swift "$PWD/.build/previews"
 python3 Scripts/check-preview-layout.py .build/previews
 ```
 
-预览图包含三个工具的各种状态、纯净度页和线路对比、用量分析、周报窗口和周报图片、设置各组，以及软件更新的各种状态，深浅色都有，关键几张另有最大字号。渲染模式不会连接账号，也不会更改正式偏好设置。`build.sh` 最后会运行 `--check-resources`，确认应用包里的城市译名和机房名单能读到，名单数量要对，否则报错停止。打包前会去掉调试信息，程序里若还有这台电脑的用户文件夹路径也会停止。译名只有 `Assets/place-names.json` 一份，两端共用。
+预览图包含三个工具的各种状态、纯净度页和线路对比、用量分析、周报窗口和周报图片、设置各组，以及软件更新的各种状态，深浅色都有，关键几张另有最大字号。渲染模式不会连接账号，也不会更改正式偏好设置。预览里的 proxycheck.io 密钥框不能填写，不会用到钥匙串。`build.sh` 最后会运行 `--check-resources`，确认应用包里的城市译名和机房名单能读到，名单数量要对，否则报错停止。打包前会去掉调试信息，程序里若还有这台电脑的用户文件夹路径也会停止。译名只有 `Assets/place-names.json` 一份，两端共用。
 
 预览新版本提醒，不联网，不写设置，“去下载”会打开仓库的发布列表：
 
@@ -176,6 +180,15 @@ open "dist/Looppix Meter.app" --args --preview green --scene claude --show-weekl
 `--update` 可填 `available`、`long`（长说明）、`later`（以后再说）、`current`、`failed`、`checking`、`cancelled`、`disabled`。换一种状态前先退出正在运行的预览。
 
 `--preview red --show` 可启动明确标注为“设计预览”的状态，不代表真实账号额度。
+
+打包安装文件：
+
+```sh
+./Scripts/build.sh
+./Scripts/package.sh
+```
+
+先提交全部改动，再构建，最后打包。有未提交的改动，或 App 不是用当前提交构建的，`package.sh` 会说明原因并停止。它会核对版本、构建号、arm64 架构和签名。源码包只含当前提交里的文件，`SHA256SUMS.txt` 只列本次的三个文件。`python3 Tests/check-release-scripts.py` 用假的 Apple 工具检查这两个脚本的流程，不生成真实安装包。
 
 ## 项目结构
 

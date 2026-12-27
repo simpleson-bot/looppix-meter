@@ -19,7 +19,7 @@
 - **Windows**：.NET 10 + Avalonia 12。核心检查 2315 项通过（含 Mac 签名工具和清单隔离检查），离屏检查深浅色分跑各 12522 项通过（各 631 个窗口）。以上使用模拟数据。此前 0.9.7 的安装、升级、启动和额度读取在一台 Windows 11（x64）电脑上实测过。
 - **Mac**：SwiftUI + AppKit，Apple 芯片、macOS 14 起。0.9.8（构建号 19）在 Apple 芯片 Mac 上通过核心检查（48 个场景、1375 条断言）、591 项应用模型检查、发布版构建、包内城市译名和布局检查。生成 228 张预览图，含 30 张更新提醒图。
   - 0.9.8 已由项目主人在 Mac 上真实安装，并确认联网检查更新正常。
-  - **0.9.9（构建号 23）的代码在一台没有 Swift 的 Windows 电脑上写成，没有编译过，核心检查、应用模型检查、预览图和实机都还没跑。** 只做过 Python 语法检查、合并文件的重名和括号核对、密钥扫描和文档链接核对。
+  - **0.9.9（构建号 23）的代码在一台没有 Swift 的 Windows 电脑上写成，没有编译过，核心检查、应用模型检查、预览图和实机都还没跑。** 只做过 Python 和 shell 语法检查、Swift 语法解析（不查类型，不能代替编译）、合并文件的重名和括号核对、打包脚本的模拟检查（22 项，Apple 工具用替身）、密钥扫描和文档链接核对。
   - 0.9.7（构建号 18）在 Apple 芯片 Mac 上通过核心检查（41 个场景、1073 条断言）、557 项应用模型检查、发布版构建和包内城市译名检查。模拟数据生成 198 张预览图，深浅色四档字号的布局检查通过。实机预览中设置窗口与面板右上角对齐，点返回箭头或按 Esc 均可回到面板。关闭窗口动画并在关闭设置前显示面板后，复测未再采样到两个窗口同时消失的空档。
 
 ## 还没验证
@@ -33,7 +33,7 @@
 - Windows 六站检测和 proxycheck 只在一台电脑的一条线路上实测成功过一次，尚未实测各类 VPN 节点、断网恢复和睡眠唤醒。新版界面和检测中的逐站进度只做过离屏渲染检查，没有在真实窗口、小屏幕、高 DPI 和读屏软件下试过。出口城市只用模拟数据检查过，没有核对真实线路的城市准不准。从面板进设置和返回的位置、焦点和切换过程，已在一台 125% 缩放的单屏 Windows 11 上用预览模式实测。150% 缩放、小屏和副屏只核对过位置计算。
 - Mac 网络页已在同一套界面代码的 420 点高测试窗口中验证滚轮上下滚动及标题固定。未在真实小屏、副屏上验证，未完整测试键盘导航和读屏。
 - Mac 上的真实 Antigravity 额度。真实网络检测、钥匙串读写、断网恢复和睡眠唤醒还没有逐项实测记录。
-- Mac 0.9.9 的全部新内容：能否编译，三个标签的宽度和切换，真实 Claude 额度和记录，系统通知的权限询问和点击，周报的复制和保存，新设置窗口的外观、返回和旁白，睡眠唤醒，以及退出后有没有遗留进程。
+- Mac 0.9.9 的全部新内容：能否编译，三个标签的宽度和切换，真实 Claude 额度和记录，系统通知的权限询问和点击，周报的复制和保存，新设置窗口的外观、返回和旁白，睡眠唤醒，周报关闭后重开，设置里的文件夹失效提示，真实打包，以及从菜单退出、重复退出和退出后有没有遗留进程。
 - Mac 0.9.8 还未逐项验证真实系统代理和重定向、读屏播报及完整键盘焦点顺序。
 - Mac 0.9.8 发布版仍有两处异步代码使用锁的警告（Antigravity.swift），切换到 Swift 6 语言模式前需要处理。
 - 两个系统的安装包都没有正式代码签名，Mac 版没有公证。
@@ -115,9 +115,18 @@ dotnet run --project Windows/LooppixMeter.Sign -c Release -- sign draft.json pri
 - 标签、自动选择和“没找到”的判断在 `ToolChoice.swift`。↻、⌘R 和“我已登录，重新读取”都调用 `refreshTool(_:)`，并带上按钮画出来时的工具。页面已换就不读取，只重画面板。
 - 通知只经过 `QuotaNotices.swift` 的 `QuotaNotifier`，周报的复制和保存只经过 `WeeklyWindow.swift` 的 `WeeklyOutlet`。检查里换成假的。
 - 周报图片由 `WeeklyCard.swift` 用 `ImageRenderer` 画成 1080 × 1350，导出时只保留 PNG 必需的数据块。
-- 退出时先返回 `.terminateLater`，在后台等 Codex、Antigravity、Claude 和记录索引收尾，最多 4 秒。
+- 退出时先返回 `.terminateLater`，在后台等 Codex、Antigravity、Claude、暂停状态写盘和记录索引收尾，最多 4 秒。正常完成和超时都走 `ExitWait.Reply`，只回复一次。主线程被卡死、程序主动脱离进程组时，仍可能超时或有残留。
+- 三个工具都由 `QuotaProcess.spawnGroup` 放进独立进程组启动，只由读取它的线程结束和回收。Claude 的暂停状态先在内存生效，再由后台写盘，失败后定时重试。
+- 启动选项由 `LaunchMode.swift` 判断：预览、读取真实数据的 `--check` 和 `--check-usage`、正式启动。预览和读取真实数据混用、单独的 `--scene` 都会拒绝。
+- 网络变化只经过 `NetworkSource.swift`。只有正式启动才监听系统网络，检查里换成假的。预览的用量分析不带正式索引位置。
+- 周报窗口关闭、关闭 Claude 或换文件夹时，由 `WeeklyShareModel` 清掉记录和图片。
+- 判断两个项目文件夹是否相同，只用 `ClaudeUsageSummary.sameProject`。
+- 名称、运营商和地区里的 IP 地址由 `PurityText` 在截短前去掉。Mac 会去掉所有有效地址，Windows 只去掉本次查到的出口，所以 `1.2.3.4` 这样的四段版本号在 Mac 上也会被去掉。
+- `/Volumes/…/Users/某人` 显示为“用户目录”只在 Mac 有，检查写在 `ReviewTests.swift`，没有放进两端共用样例。
+- 设置页打开时在后台检查一次 Claude 文件夹。用户选择程序或文件夹时的那一次检查仍在主线程。
 - 预览画面在 `DemoSamples.swift`（`PanelScene`、`CompareScene`、`WeeklyScene`）和 `PreviewScenes.swift`（`SettingsScene`、`AnalysisScene`）。对应的检查在 `Tests/PanelChecks.swift`，由 `run-app-tests.py` 和 `AppChecks.swift` 一起编译。这些文件会合并成一个，顶层名字不能重复。
-- 机房名单和它的 CC0 说明由 `build.sh` 从 `Windows/Assets` 复制进应用包，`--check-resources` 核对数量 12538。`build.sh` 在签名前执行 `strip -S`，程序里若还有本机用户文件夹路径就停止。
+- 机房名单和它的 CC0 说明由 `build.sh` 从 `Windows/Assets` 复制进应用包，`--check-resources` 核对数量 12538。`build.sh` 在签名前执行 `strip -S`，程序里若还有本机用户文件夹路径，或检查本身读不了文件，就停止。
+- `build.sh` 在新的暂存目录组装 App，完成后才换掉 `dist` 里的旧版，并把所用提交写进 `dist/build-commit.txt`。`package.sh` 要求没有未提交改动，且 App 由当前提交构建，核对版本、构建号、架构和签名后，用 `git archive` 生成源码包。共用判断在 `release-guards.sh`，最后由 `finish-package.py` 核对资源和源码包，并写出三个文件的摘要。
 
 ### 新版本提醒
 
@@ -143,6 +152,7 @@ Windows 上用仓库外的一次性测试密钥及临时公钥配置跑过两条
 ```sh
 python3 Scripts/run-tests.py
 python3 Scripts/run-app-tests.py
+python3 Tests/check-release-scripts.py
 ./Scripts/build.sh
 "dist/Looppix Meter.app/Contents/MacOS/LooppixMeter" --render-previews "$PWD/.build/previews"
 python3 Scripts/check-preview-layout.py .build/previews

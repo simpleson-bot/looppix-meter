@@ -39,6 +39,7 @@
    ```sh
    python3 Scripts/run-tests.py
    python3 Scripts/run-app-tests.py
+   python3 Tests/check-release-scripts.py
    ```
 
 5. 上传分支，再到 GitHub 页面点 **Compare & pull request**：
