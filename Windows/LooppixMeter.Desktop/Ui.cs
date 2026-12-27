@@ -23,6 +23,11 @@ static class Ui {
         return new Avalonia.Controls.Shapes.Path{Data=shape,Stroke=Brush(color??Ink(app.Dark)),StrokeThickness=1.4,StrokeLineCap=PenLineCap.Round,StrokeJoin=PenLineJoin.Round,Width=shape.Bounds.Width*scale+1.4,Height=shape.Bounds.Height*scale+1.4,Stretch=Stretch.Uniform,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
     }
     public static Button IconButton(MeterApp app,string data,string id,string help,Action action){var b=Button(app,"",action,help:help);b.Content=Icon(app,data);b.Width=28;b.HorizontalContentAlignment=HorizontalAlignment.Center;b.VerticalContentAlignment=VerticalAlignment.Center;AutomationProperties.SetName(b,help);AutomationProperties.SetAutomationId(b,id);return b;}
+    // Back arrow and page title, the same on every page that has something to go back to.
+    public static Border BackHeader(MeterApp app,string title,Button back,double left){
+        var row=new StackPanel{Orientation=Orientation.Horizontal,Spacing=6,VerticalAlignment=VerticalAlignment.Center,Children={back,Text(app,title,14,true)}};
+        return new(){Height=48,Margin=new Thickness(left,0,22,0),Child=row};
+    }
     public static Button ActionButton(MeterApp app,string text,string id,Action action,bool primary){var b=Button(app,text,action,12);if(b.Content is TextBlock t)t.FontWeight=FontWeight.SemiBold;b.Height=34;b.CornerRadius=new CornerRadius(8);b.HorizontalContentAlignment=HorizontalAlignment.Center;b.VerticalContentAlignment=VerticalAlignment.Center;b.Background=primary?Brush(app.Dark?"#3B3D42":"#D9DBDF"):Brushes.Transparent;b.BorderBrush=Brush(app.Dark?"#55565A":"#CCCCCF");b.BorderThickness=new Thickness(1);if(primary)b.BorderBrush=b.Background;
         // Disabled must not look clickable: outline only, quieter text that still meets the contrast rule.
         b.Resources["ButtonBackgroundDisabled"]=Brushes.Transparent;b.Resources["ButtonBorderBrushDisabled"]=Brush(app.Dark?"#3A3B3E":"#DADADC");

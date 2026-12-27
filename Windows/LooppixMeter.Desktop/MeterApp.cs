@@ -32,7 +32,7 @@ public sealed class MeterApp:Application {
     }base.OnFrameworkInitializationCompleted();}
     internal NativeMenu TrayMenu(){
         var menu=new NativeMenu();void Item(string title,Action action){var item=new NativeMenuItem(title);item.Click+=(_,_)=>action();menu.Add(item);}
-        Item("打开面板",ShowPanel);Item("用量分析…",()=>ShowAnalysis());Item("设置…",ShowSettings);if(UpdateNotice is {} notice)Item(notice,ShowUpdate);menu.Add(new NativeMenuItemSeparator());Item("退出",Exit);return menu;
+        Item("打开面板",ShowPanel);Item("用量分析…",()=>ShowAnalysis());Item("设置…",()=>ShowSettings());if(UpdateNotice is {} notice)Item(notice,()=>ShowUpdate());menu.Add(new NativeMenuItemSeparator());Item("退出",Exit);return menu;
     }
     internal string? UpdateNotice=>Controller.Updates is {ShouldNotify:true,Release:{} r}?"有新版本 "+r.Version:null;
     string? shownNotice;
@@ -51,12 +51,21 @@ public sealed class MeterApp:Application {
     internal double? TrayNumber=>Controller.Prefs.ShowPercentage?Controller.TrayTool?.Snapshot?.Tightest?.Remaining:null;
     internal MeterWindow? Panel=>panel;
     // Alt+F4 really closes the panel; a closed window can never be shown again, so the next opening needs a new one.
-    public void ShowPanel(){if(panel is null){panel=new MeterWindow(this);panel.Closed+=(_,_)=>panel=null;}if(panel.IsVisible){panel.Hide();return;}panel.Refresh();panel.Show();panel.PositionAtTray();panel.Activate();_ =Controller.RefreshAll(opened:true);}
+    public void ShowPanel(){if(panel?.IsVisible==true){panel.Hide();return;}OpenPanel();_ =Controller.RefreshAll(opened:true);}
+    MeterWindow OpenPanel(){if(panel is null){panel=new MeterWindow(this);panel.Closed+=(_,_)=>panel=null;}panel.Refresh();panel.Show();panel.PositionAtTray();panel.Activate();return panel;}
     public void ShowAnalysis(string? project=null,string? task=null){panel?.Hide();if(analysis is null){analysis=new AnalysisWindow(this);analysis.Closed+=(_,_)=>analysis=null;}analysis.Select(project,task);analysis.Show();analysis.Activate();}
-    public void ShowSettings()=>ShowSettings(false);
     internal SettingsWindow? Settings=>settings;
-    public void ShowSettings(bool focusKey){panel?.Hide();if(settings is null){settings=new SettingsWindow(this);settings.Closed+=(_,_)=>settings=null;}settings.Show();settings.Activate();if(focusKey)settings.FocusKey();}
-    public void ShowUpdate(){ShowSettings(false);settings?.FocusUpdate();}
+    // The latest way in decides what Esc does, also when the window is already open.
+    public void ShowSettings(bool focusKey=false,bool fromPanel=false){panel?.Hide();if(settings is null){settings=new SettingsWindow(this);settings.Closed+=(_,_)=>settings=null;}settings.FromPanel=fromPanel;settings.Show();settings.Activate();if(focusKey)settings.FocusKey();}
+    public void ShowUpdate(bool fromPanel=false){ShowSettings(fromPanel:fromPanel);settings?.FocusUpdate();}
+    // The panel keeps its page and results while hidden. It comes up before settings closes, so that Windows does not hand
+    // the focus to another program in between. Returning to it reads nothing; from the tray it counts as opening the panel.
+    internal void LeaveSettings(){
+        // A colour window belongs to settings and is finished first; Windows blocks the arrow behind it anyway.
+        if(exiting||settings is not {OwnedWindows.Count:0} window)return;
+        var opened=OpenPanel();if(window.FromPanel)opened.FocusSettingsEntry();else _ =Controller.RefreshAll(opened:true);
+        window.Close();
+    }
     public async void ShowAbout(){var w=Ui.Dialog(this,"关于 Looppix Meter",new TextBlock{Text=AboutText,TextWrapping=TextWrapping.Wrap,Foreground=Ui.Brush(Ui.Ink(Dark))});w.Show();await Task.CompletedTask;}
     internal static readonly string AboutText=MeterVersion.Name+" Windows 测试版 · LOOPPIX STUDIO\n\n读取 Codex 和 Antigravity 两个工具的剩余额度，平时每五分钟更新一次。Antigravity 可在设置里关闭。\nToken 分布只统计本机 Codex 的输入＋输出（含缓存），不等于会员额度扣减。\n网络纯净度只在你点“检测”时联网，先访问 6 个 AI 相关网站，再把出口地址发给 proxycheck.io 查询，结果不保存。\n不上传对话，不读取登录凭据，不使用重置机会。\n\n非 OpenAI、Google 官方产品。\n当前版本未进行 Windows 代码签名。";
     bool exiting;internal bool Exiting=>exiting;

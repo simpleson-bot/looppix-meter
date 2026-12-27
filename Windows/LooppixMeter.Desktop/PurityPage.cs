@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using LooppixMeter.Core;
 using System.Globalization;
 namespace LooppixMeter.Desktop;
@@ -23,6 +24,8 @@ sealed partial class MeterWindow {
     internal bool CountdownActive=>countdown?.IsEnabled==true;
     internal void OpenPurity(){purityPage=true;showAddress=false;page=null;Refresh();if(IsVisible){PositionAtTray();FocusById("purity-check");}}
     internal void ClosePurity(){purityPage=false;showAddress=false;purityCheckButton=null;countdown?.Stop();countdown=null;Refresh();if(IsVisible){PositionAtTray();FocusById("purity-open");}}
+    // Back from settings: the keyboard returns to the button that led there.
+    internal void FocusSettingsEntry()=>FocusById(!purityPage?"settings-open":this.GetVisualDescendants().OfType<Button>().Any(b=>KeyOf(b)=="purity-settings")?"purity-settings":"purity-check");
     internal void ToggleAddress(){showAddress=!showAddress;addressOwner=M.Purity.Result;Refresh();}
     // The cards below the button hold nothing to tab to, so a small screen needs the keys.
     bool ScrollByKey(Key key){
@@ -64,12 +67,7 @@ sealed partial class MeterWindow {
         return (new Spoken("",row),delay,place);
     }
 
-    Control PurityHeader(){
-        var back=Ui.IconButton(app,Icons.Back,"purity-back","返回额度页（Esc）",ClosePurity);
-        var title=Ui.Text(app,"网络纯净度",14,true);
-        var left=new StackPanel{Orientation=Orientation.Horizontal,Spacing=6,Children={back,title}};
-        var header=new Border{Height=48,Margin=new Thickness(16,0,22,0),Child=left};left.VerticalAlignment=VerticalAlignment.Center;return header;
-    }
+    Control PurityHeader()=>Ui.BackHeader(app,"网络纯净度",Ui.IconButton(app,Icons.Back,"purity-back","返回额度页（Esc）",ClosePurity),16);
 
     Control PurityBody(){
         var purity=M.Purity;var state=purity.State;var result=purity.Result;var previous=purity.ResultIsPrevious;var current=result is not null&&!previous;
@@ -87,7 +85,7 @@ sealed partial class MeterWindow {
         var actions=new StackPanel{Spacing=8,Margin=new Thickness(0,4,0,0)};
         void Recheck(){showAddress=false;_ =M.CheckPurityAsync();}
         var needsKey=state is PurityState.NeedsKey or PurityState.InvalidKey or PurityState.QuotaExhausted or PurityState.KeyUnreadable;
-        if(needsKey)actions.Children.Add(Ui.FilledAction(app,"去设置填写密钥","purity-settings",()=>app.ShowSettings(focusKey:true)));
+        if(needsKey)actions.Children.Add(Ui.FilledAction(app,"去设置填写密钥","purity-settings",()=>app.ShowSettings(focusKey:true,fromPanel:true)));
         var check=needsKey?Ui.ActionButton(app,"检测","purity-check",Recheck,primary:false):Ui.FilledAction(app,"检测","purity-check",Recheck);
         actions.Children.Add(check);body.Children.Add(actions);
         purityCheckButton=check;
