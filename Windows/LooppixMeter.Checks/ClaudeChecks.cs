@@ -17,6 +17,18 @@ static class ClaudeChecks {
             }catch(ReaderException e){check(e.State.ToString()==f.Get("error").Str(),name+" error");}
         }
         check(MeterState.Unavailable.Title(QuotaToolId.Claude)=="暂时读不到","Claude unavailable");
+        {
+            var at=DateTimeOffset.Now;QuotaWindow Week(string group,double left)=>new("claude:week:"+group,group,group,left,10080,null);
+            var mixed=new Snapshot([Week("Model A",20),Week("all models",60),new("claude:session","Claude","Claude",70,300,null)],at,false,null);
+            check(ClaudeGroups.Arrange(mixed).Select(ClaudeGroups.Title).SequenceEqual(["5 小时额度","每周额度","每周额度 · Model A"]),"Claude groups in order and named");
+            check(QuotaSummary.TrayText([new ClaudeService(mixed).Status])=="Claude：20.0% 剩余 · 每周额度 · Model A","Claude tray names the group");
+            foreach(var state in new[]{MeterState.Paused,MeterState.Login,MeterState.Missing,MeterState.Unavailable,MeterState.Stale,MeterState.Offline}){
+                var shown=new ClaudeService(null,demoState:state);await shown.Refresh(manual:true);
+                check(shown.State==state&&!shown.Busy&&shown.Status.StatusDetail.Length>0&&!shown.Status.StatusDetail.Contains("Codex"),"Claude simulated "+state);
+                shown.SetEnabled(false);check(shown.State==MeterState.Disabled,"Claude simulated off");shown.SetEnabled(true);check(shown.State==state,"Claude simulated on again");
+            }
+            check(MeterState.Paused.Detail(QuotaToolId.Claude) is var why&&why.Contains("可能会消耗额度")&&why.Contains("↻")&&why.Contains("关掉再打开"),"Claude pause gives reason and way back");
+        }
         var prior=JsonSerializer.Deserialize<Preferences>("{}")!;
         check(prior.ClaudeEnabled==null&&!prior.ClaudePaused&&prior.ClaudeConfigDir==null,"Claude old preferences");
         var home=Directory.CreateDirectory(Path.Combine(temp,"fake claude")).FullName;

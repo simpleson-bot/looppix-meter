@@ -42,7 +42,7 @@ sealed partial class SettingsWindow:Window {
         // Showing the real state is not a choice by the user, so it must not save anything.
         if(agyOn is not null){syncing=true;try{agyOn.IsChecked=app.Controller.Antigravity.Enabled;}finally{syncing=false;}}
         if(saveStatus is not null){saveStatus.Text=app.Controller.SaveError??"";saveStatus.IsVisible=app.Controller.SaveError is not null;}
-        ShowKeyStatus();ShowUpdates();
+        ShowAlerts();ShowClaude();ShowKeyStatus();ShowUpdates();
     }
     public void FocusKey()=>Avalonia.Threading.Dispatcher.UIThread.Post(()=>{keyInput?.BringIntoView();keyInput?.Focus();},Avalonia.Threading.DispatcherPriority.Loaded);
     string AgyStatus{get{var agy=app.Controller.Antigravity.Status;return "当前状态："+agy.StatusTitle+(agy.State==MeterState.Missing?"。"+agy.StatusDetail:"");}}
@@ -103,9 +103,9 @@ sealed partial class SettingsWindow:Window {
         AutomationProperties.SetAutomationId(show,"tray-percent");AutomationProperties.SetAutomationId(login,"login-start");
         body.Children.Add(Section("常用",new StackPanel{Margin=new Thickness(0,-4),Children={show,login}}));
         body.Children.Add(Section("外观",Appearance()));
-        body.Children.Add(CodexSection());body.Children.Add(AntigravitySection());body.Children.Add(PuritySection());body.Children.Add(UpdateSection());
+        body.Children.Add(AlertSection());body.Children.Add(CodexSection());body.Children.Add(ClaudeSection());body.Children.Add(AntigravitySection());body.Children.Add(PuritySection());body.Children.Add(UpdateSection());
         body.Children.Add(Wide(Ui.Outlined(app,"退出 Looppix Meter","app-exit",app.Exit)));
-        body.Children.Add(Ui.Wrapped(app,MeterVersion.Name+" Windows 测试版 · 非 OpenAI、Google 官方产品",10,Ui.Secondary(app.Dark)));
+        body.Children.Add(Ui.Wrapped(app,MeterVersion.Name+" Windows 测试版 · 非 OpenAI、Anthropic、Google 官方产品",10,Ui.Secondary(app.Dark)));
         if(!string.IsNullOrEmpty(typed))keyInput!.Text=typed;
         foreach(var f in new[]{codexMore!,agyMore!})SetOpen(f.Group,open.Contains(f.Group));OpenOnTrouble();
         scroll=new ScrollViewer{Content=body,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled};

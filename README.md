@@ -2,7 +2,7 @@
 
 **AI 额度还剩多少，看一眼就知道。**
 
-Looppix Meter 是一款中文桌面小工具，常驻 Windows 右下角托盘或 Mac 菜单栏。不用打开网页，就能看到 Codex 和 Antigravity 的剩余额度，还能随手检查当前网络的纯净度。
+Looppix Meter 是一款中文桌面小工具，常驻 Windows 右下角托盘或 Mac 菜单栏。不用打开网页，就能看到 Codex 和 Antigravity 的剩余额度（Windows 下一版会加上 Claude），还能随手检查当前网络的纯净度。
 
 > Windows 0.9.7 测试版，Mac 0.9.8 测试版 · Looppix Studio 出品 · 非 OpenAI、Google 官方产品
 
@@ -26,6 +26,8 @@ Looppix Meter 是一款中文桌面小工具，常驻 Windows 右下角托盘或
 |---|:---:|:---:|
 | Codex 额度与 Token 分布 | ✓ | ✓ |
 | Antigravity 额度 | ✓ | ✓ 未实测真实额度 |
+| Claude 额度 | 开发中，随 0.9.9 提供 | 还没有 |
+| 预计用完时间、额度提醒 | 开发中，随 0.9.9 提供，提醒默认关闭 | 还没有 |
 | 网络纯净度 | ✓ | ✓ 未实测真实网络 |
 | 软件内更新 | ✓ | 只提醒，不下载安装，已在 Mac 上用模拟数据验证 |
 | 可下载的安装包 | ✓ 测试版 | 测试版，从 0.9.8 起提供 |
@@ -44,6 +46,7 @@ Windows 版推荐 Windows 11。Windows 10 和 ARM64 还没有实机测试。Mac 
 ## 隐私
 
 - 不读取密码和登录凭据，不上传对话。额度通过本机已登录的 Codex 和 Antigravity 命令行程序读取。
+- 开发中的 Windows 0.9.9 会运行本机 Claude Code 的 `/usage` 命令读取 Claude 额度，不读登录资料。Mac 版还没有这项功能。
 - Token 统计只在本机处理。
 - 启动后和每天各检查一次新版本，会访问 GitHub，可以关闭。GitHub 能看到你的 IP 地址，请求不带账号或设备标识。
 - 网络纯净度只在你点“检测”时联网，结果不保存。软件同时访问 `api.anthropic.com`、`claude.ai`、`platform.claude.com`、`anthropic.auth0.com`、`challenges.cloudflare.com`、`chatgpt.com`，把最常出现的公网 IPv4 或 IPv6 发给 `proxycheck.io`。六站都没有有效出口时跳过查询。两端都已停用 ipify.org。

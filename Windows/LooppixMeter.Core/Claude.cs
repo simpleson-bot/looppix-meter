@@ -47,6 +47,14 @@ public static class ClaudeLocator {
     static Version? VersionOf(string name)=>Regex.IsMatch(name,@"^[0-9]+(?:\.[0-9]+){1,3}$")&&Version.TryParse(name,out var v)?v:null;
 }
 
+public static class ClaudeGroups {
+    // The limit across all models is simply the weekly one; every other group is named.
+    public static string? Name(QuotaWindow w)=>w.Minutes!=10080||w.Bucket=="all models"?null:w.Bucket;
+    public static string Title(QuotaWindow w)=>w.Period+(Name(w) is {} name?" · "+name:"");
+    // Session first, then the limit across all models, then the others in the order Claude Code reported.
+    public static IReadOnlyList<QuotaWindow> Arrange(Snapshot snapshot)=>snapshot.Windows.OrderBy(w=>w.Minutes??double.MaxValue).ThenBy(w=>Name(w) is not null).ToList();
+}
+
 public static class ClaudeQuotaParser {
     static ReaderException Failed()=>new(MeterState.Unavailable);
     // Conservative fallback until a real signed-out sample is available.
@@ -117,5 +125,5 @@ public sealed class ClaudeClient {
 public sealed class ClaudeService:CliQuotaService {
     public ClaudeService(Func<CancellationToken,Task<string?>> resolver,Func<string,CancellationToken,Task<Snapshot>> fetcher,
         bool enabled=true,Func<DateTimeOffset>? clock=null,bool paused=false):base(QuotaToolId.Claude,resolver,fetcher,enabled,clock,paused){}
-    public ClaudeService(Snapshot? demo,bool enabled=true):base(QuotaToolId.Claude,demo,enabled){}
+    public ClaudeService(Snapshot? demo,bool enabled=true,MeterState? demoState=null):base(QuotaToolId.Claude,demo,enabled,demoState){}
 }

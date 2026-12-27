@@ -86,7 +86,7 @@ static class Ui {
     public static Window Dialog(MeterApp app,string title,Control body){var close=Button(app,"知道了",()=>{});var w=new Window{Title=title,Width=400,SizeToContent=SizeToContent.Height,CanResize=false,WindowStartupLocation=WindowStartupLocation.CenterScreen,Background=Brush(Surface(app.Dark))};var heading=Text(app,title,18,true);w.ActualThemeVariantChanged+=(_,_)=>{w.Background=Brush(Surface(app.Dark));heading.Foreground=Brush(Ink(app.Dark));if(body is TextBlock text)text.Foreground=Brush(Ink(app.Dark));if(close.Content is TextBlock label)label.Foreground=Brush(Ink(app.Dark));};close.Click+=(_,_)=>w.Close();w.Content=new StackPanel{Margin=new Thickness(22),Spacing=16,Children={heading,body,close}};return w;}
     public static void Fit(Window w){w.Opened+=(_,_)=>{if(w.Screens.Primary is {} screen){w.MaxHeight=Math.Max(240,screen.WorkingArea.Height/screen.Scaling-24);w.MaxWidth=Math.Max(300,screen.WorkingArea.Width/screen.Scaling-24);}};}
     public static void OpenUrl(string url){if(Program.Preview)return;try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url){UseShellExecute=true});}catch{}}
-    public static string Reset(DateTimeOffset? time)=>time is null?"重置时间未提供":time<=DateTimeOffset.Now?"重置时间已到 · 等待服务器更新":time.Value.ToLocalTime().ToString("M月d日 HH:mm")+" 重置";
+    public static string Reset(DateTimeOffset? time)=>time is null?"重置时间未提供":time<=DateTimeOffset.Now?"重置时间已到 · 等待服务器更新":time.Value.ToLocalTime().ToString(time.Value.LocalDateTime.Date==DateTime.Today?"今天 HH:mm":"M月d日 HH:mm")+" 重置";
 }
 // Several texts that belong together, read out as one sentence.
 sealed class Spoken:Decorator {

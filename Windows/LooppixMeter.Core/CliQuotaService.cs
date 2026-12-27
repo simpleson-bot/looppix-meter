@@ -118,13 +118,15 @@ public abstract class CliQuotaService:IAsyncDisposable {
         state=enabled?MeterState.Loading:MeterState.Disabled;
     }
 
-    // Preview/testing constructor: never launches a CLI.
-    protected CliQuotaService(QuotaToolId tool,Snapshot? demo,bool enabled=true) {
+    // Preview/testing constructor: never launches a CLI. A given state is shown as it is.
+    readonly MeterState demoState;
+    protected CliQuotaService(QuotaToolId tool,Snapshot? demo,bool enabled=true,MeterState? shown=null) {
         this.tool=tool;
         this.clock=()=>DateTimeOffset.Now;
         this.enabled=enabled;
         Snapshot=demo;
-        state=!enabled?MeterState.Disabled:demo?.State??MeterState.Missing;
+        demoState=shown??demo?.State??MeterState.Missing;
+        state=!enabled?MeterState.Disabled:demoState;
     }
 
     public QuotaToolStatus Status {
@@ -207,7 +209,7 @@ public abstract class CliQuotaService:IAsyncDisposable {
             }else {
                 CancelLocked();
                 consecutiveFailures=0;
-                state=resolver is null?Snapshot?.State??MeterState.Missing:online?MeterState.Loading:MeterState.Offline;
+                state=resolver is null?demoState:online?MeterState.Loading:MeterState.Offline;
                 trigger=resolver is not null&&online&&!sleeping;
             }
         }

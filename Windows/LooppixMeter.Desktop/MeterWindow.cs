@@ -10,13 +10,18 @@ using LooppixMeter.Core;
 namespace LooppixMeter.Desktop;
 sealed partial class MeterWindow:Window {
     readonly MeterApp app;MeterController M=>app.Controller;bool tasks;
-    // Without a usable second tool the panel stays exactly the Codex panel it always was.
-    internal bool TabsVisible=>M.Antigravity.Enabled&&M.Antigravity.State!=MeterState.Missing;
-    internal QuotaToolId Tool=>TabsVisible&&M.Prefs.SelectedTool=="antigravity"?QuotaToolId.Antigravity:QuotaToolId.Codex;
-    bool Codex=>Tool==QuotaToolId.Codex;
-    bool ToolBusy=>Codex?M.Service.Busy:M.Antigravity.Busy;
-    Task RefreshTool()=>Codex?M.Service.Refresh(manual:true):M.Antigravity.Refresh(manual:true);
-    internal void SelectTool(QuotaToolId tool){M.Prefs.SelectedTool=tool==QuotaToolId.Antigravity?"antigravity":"codex";M.Save();Refresh();if(IsVisible)PositionAtTray();}
+    // Without another usable tool the panel stays exactly the Codex panel it always was.
+    // The controller already leaves out Claude while it has no page of its own.
+    QuotaToolStatus[] Pages()=>M.Tools.Where(t=>t.Id!=QuotaToolId.Antigravity||t.Enabled&&t.State!=MeterState.Missing).ToArray();
+    internal bool TabsVisible=>Pages().Length>1;
+    internal QuotaToolId Tool{get{
+        var chosen=M.Prefs.SelectedTool switch{"antigravity"=>QuotaToolId.Antigravity,"claude"=>QuotaToolId.Claude,_=>QuotaToolId.Codex};
+        return Pages().Any(t=>t.Id==chosen)?chosen:QuotaToolId.Codex;
+    }}
+    bool ToolBusy=>M.Tools.First(t=>t.Id==Tool).Busy;
+    // Only the tool on show: a manual read is also what lifts Claude's pause.
+    Task RefreshTool()=>Tool switch{QuotaToolId.Claude=>M.Claude.Refresh(manual:true),QuotaToolId.Antigravity=>M.Antigravity.Refresh(manual:true),_=>M.Service.Refresh(manual:true)};
+    internal void SelectTool(QuotaToolId tool){M.Prefs.SelectedTool=tool switch{QuotaToolId.Antigravity=>"antigravity",QuotaToolId.Claude=>"claude",_=>"codex"};M.Save();Refresh();if(IsVisible)PositionAtTray();}
     public MeterWindow(MeterApp app){this.app=app;Title="Looppix Meter";Width=340;SizeToContent=SizeToContent.Height;CanResize=false;ShowInTaskbar=false;Topmost=true;WindowDecorations=Avalonia.Controls.WindowDecorations.None;Background=Brushes.Transparent;Ui.Fit(this);
         var purity=M.Purity;purity.Progressed+=PurityProgressed;Closed+=(_,_)=>purity.Progressed-=PurityProgressed;
         Deactivated+=(_,_)=>Blurred();KeyDown+=(_,e)=>{if(e.Key==Key.Escape){e.Handled=true;if(purityPage)ClosePurity();else Hide();}else if(e.Key==Key.R&&e.KeyModifiers.HasFlag(KeyModifiers.Control)&&!purityPage)_ =RefreshTool();else if(purityPage&&!e.Handled)e.Handled=ScrollByKey(e.Key);};
@@ -41,7 +46,7 @@ sealed partial class MeterWindow:Window {
         var root=new StackPanel();if(purityPage){root.Children.Add(PurityHeader());root.Children.Add(PurityBody());Present(root,background);return;}
         purityCheckButton=null;progressView=null;
         var brand=new StackPanel{Orientation=Orientation.Horizontal,Spacing=9,Children={Brand.Mark(Ui.Brush(Ui.Ink(app.Dark))),Ui.Column(Ui.Text(app,"L O O P P I X",10.5,true),Ui.Text(app,"Meter",10,color:Ui.Secondary(app.Dark)))}};
-        var refresh=Ui.Button(app,"↻",()=>_ =RefreshTool(),15,"刷新 "+Tool.DisplayName()+" 额度（最短间隔 15 秒）");refresh.IsEnabled=!ToolBusy;AutomationProperties.SetName(refresh,"刷新额度");AutomationProperties.SetAutomationId(refresh,"refresh");
+        var refresh=Ui.Button(app,"↻",()=>_ =RefreshTool(),15,"刷新 "+Tool.DisplayName()+" 额度（最短间隔 15 秒）");refresh.IsEnabled=!ToolBusy;AutomationProperties.SetName(refresh,"刷新 "+Tool.DisplayName()+" 额度");AutomationProperties.SetAutomationId(refresh,"refresh");
         var shield=Ui.Button(app,"",OpenPurity,help:"网络纯净度");shield.Content=new StackPanel{Orientation=Orientation.Horizontal,Spacing=5,Children={Ui.Icon(app,Icons.Shield,14),Ui.Text(app,"网络",11)}};shield.Padding=new Thickness(7,2);shield.VerticalContentAlignment=VerticalAlignment.Center;shield.Background=Ui.Brush(app.Dark?"#2B2C30":"#ECECE9");AutomationProperties.SetName(shield,"网络纯净度");AutomationProperties.SetAutomationId(shield,"purity-open");
         var right=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8,Children={shield,refresh}};if(!TabsVisible)right.Children.Insert(0,Ui.Text(app,"CODEX",9.5,true,color:Ui.Secondary(app.Dark)));
         brand.VerticalAlignment=VerticalAlignment.Center;right.VerticalAlignment=VerticalAlignment.Center;var header=Ui.Row(brand,right);header.Height=48;header.Margin=new Thickness(22,0);root.Children.Add(header);if(TabsVisible)root.Children.Add(Tabs());
@@ -55,35 +60,40 @@ sealed partial class MeterWindow:Window {
         var label=(Control)b.Content!;b.Content=null;var dot=Ui.Dot(Ui.Good(app.Dark));AutomationProperties.SetAutomationId(dot,"update-dot");
         b.Content=new StackPanel{Orientation=Orientation.Horizontal,Spacing=6,Children={label,dot}};AutomationProperties.SetName(b,"设置，有新版本");ToolTip.SetTip(b,notice);return b;
     }
-    // Both tools get the height of the taller one, shared out between the sections, so switching never moves the panel.
+    // All tools get the height of the tallest one, shared out between the sections, so switching never moves the panel.
+    // Claude has the least to show, so its limits stay below the headline and the room is left at the bottom.
     // Sign-in, missing and error pages carry different content and keep their own height.
     Control Body(){
         var (sections,reserve)=Sections(Tool);double Natural(List<Control> parts,double extra)=>parts.Sum(c=>{c.Measure(new Size(296,double.PositiveInfinity));return c.DesiredSize.Height;})+extra;
         var own=Natural(sections,0);var target=own+reserve;
-        if(TabsVisible&&M.Service.State.IsQuota()&&M.Antigravity.State.IsQuota()){var (other,otherReserve)=Sections(Codex?QuotaToolId.Antigravity:QuotaToolId.Codex);target=Math.Max(target,Natural(other,otherReserve));}
+        var pages=Pages();if(pages.First(t=>t.Id==Tool).State.IsQuota())foreach(var t in pages.Where(t=>t.Id!=Tool&&t.State.IsQuota())){var (other,otherReserve)=Sections(t.Id);target=Math.Max(target,Natural(other,otherReserve));}
         var body=new StackPanel{Margin=new Thickness(22,0,22,10)};var left=Math.Round(target-own);
-        for(var i=0;i<sections.Count;i++){if(i>0){var share=Math.Round(left/(sections.Count-i));left-=share;var m=sections[i].Margin;sections[i].Margin=new Thickness(m.Left,m.Top+share,m.Right,m.Bottom);}body.Children.Add(sections[i]);}
+        for(var i=0;i<sections.Count;i++){if(i>0){var share=Math.Round(left/(sections.Count-i));if(Tool==QuotaToolId.Claude&&i<sections.Count-1)share=Math.Min(share,14);left-=share;var m=sections[i].Margin;sections[i].Margin=new Thickness(m.Left,m.Top+share,m.Right,m.Bottom);}body.Children.Add(sections[i]);}
         return body;
     }
     (List<Control> Parts,double Reserve) Sections(QuotaToolId tool){
-        var codex=tool==QuotaToolId.Codex;var p=M.Prefs;var state=codex?M.Service.State:M.Antigravity.State;var snapshot=codex?M.Service.Snapshot:M.Antigravity.Snapshot;var color=Palette.Status(p,state,app.Dark);var secondary=Ui.Secondary(app.Dark);var parts=new List<Control>();double reserve=0;
+        var codex=tool==QuotaToolId.Codex;var claude=tool==QuotaToolId.Claude;var p=M.Prefs;var status=M.Tools.First(t=>t.Id==tool);var state=status.State;var snapshot=status.Snapshot;var color=Palette.Status(p,state,app.Dark);var secondary=Ui.Secondary(app.Dark);var parts=new List<Control>();double reserve=0;
         if(state.IsQuota()&&snapshot?.Tightest is {} quota){
             var chip=Ui.Card(app,Ui.Text(app,"●  "+state.Title(),11,true,Palette.Readable(color,app.Dark)),6);chip.HorizontalAlignment=HorizontalAlignment.Left;chip.Height=25;chip.Padding=new Thickness(6,0);
             var number=Ui.Text(app,quota.Percentage[..^1],62);number.FontWeight=FontWeight.Light;number.FontSize=Math.Min(74,62*p.FontScale);
-            var hero=Ui.Column(chip,Ui.Baseline(72,5,number,Ui.Text(app,"%",25,color:secondary),Ui.Text(app,"剩余",14,color:secondary)),Ui.Text(app,(codex?"当前关注 · "+quota.Label:AntigravityGroups.DisplayName(quota.Bucket))+" · "+quota.Period,11,color:secondary));hero.Height=118;parts.Add(hero);
+            var hero=Ui.Column(chip,Ui.Baseline(72,5,number,Ui.Text(app,"%",25,color:secondary),Ui.Text(app,"剩余",14,color:secondary)),Full(Ui.Text(app,claude?"当前关注 · Claude · "+ClaudeGroups.Title(quota):(codex?"当前关注 · "+quota.Label:AntigravityGroups.DisplayName(quota.Bucket))+" · "+quota.Period,11,color:secondary)));hero.Height=118;parts.Add(hero);
         }else{
-            var empty=new StackPanel{Height=144,Spacing=8,Children={Ui.Text(app,state.Title(tool),22,true),new TextBlock{Text=state.Detail(tool),TextWrapping=TextWrapping.Wrap,FontSize=12*p.FontScale,Foreground=Ui.Brush(secondary)}}};
-            if(!codex){if(state is MeterState.Login or MeterState.UpdateRequired)empty.Children.Add(Ui.Button(app,"安装与登录说明 ↗",()=>Ui.OpenUrl("https://antigravity.google/docs/install/")));}else if(state is MeterState.Missing or MeterState.Login)empty.Children.Add(Ui.Button(app,"打开 Codex／安装指引 ↗",()=>_ =M.OpenCodex()));parts.Add(empty);
+            var empty=new StackPanel{MinHeight=144,Spacing=8,Children={Ui.Text(app,status.StatusTitle,22,true),new TextBlock{Text=status.StatusDetail,TextWrapping=TextWrapping.Wrap,FontSize=12*p.FontScale,Foreground=Ui.Brush(secondary)}}};
+            if(claude){
+                if(state==MeterState.Missing)empty.Children.Add(Ui.Button(app,"打开设置",()=>app.ShowSettings(fromPanel:true)));
+                if(state is MeterState.Missing or MeterState.Login)empty.Children.Add(Ui.Button(app,"安装与登录说明 ↗",()=>Ui.OpenUrl("https://code.claude.com/docs/zh-CN/setup")));
+            }else if(!codex){if(state is MeterState.Login or MeterState.UpdateRequired)empty.Children.Add(Ui.Button(app,"安装与登录说明 ↗",()=>Ui.OpenUrl("https://antigravity.google/docs/install/")));}else if(state is MeterState.Missing or MeterState.Login)empty.Children.Add(Ui.Button(app,"打开 Codex／安装指引 ↗",()=>_ =M.OpenCodex()));parts.Add(empty);
         }
-        if(!codex){if(snapshot is not null&&snapshot.Windows.Count>0)parts.AddRange(Groups(snapshot,state.IsQuota()||state==MeterState.Incomplete));}
+        if(claude){if(snapshot is not null&&snapshot.Windows.Count>0)parts.Add(ClaudeCard(snapshot,state.IsQuota()||state==MeterState.Incomplete));}
+        else if(!codex){if(snapshot is not null&&snapshot.Windows.Count>0)parts.AddRange(Groups(snapshot,state.IsQuota()||state==MeterState.Incomplete));}
         else if(snapshot is not null&&snapshot.Windows.Count>0){var heading=Ui.Row(Ui.Text(app,state.IsQuota()?"额度明细":"上次读取 · 仅供参考",10,color:secondary),Ui.Text(app,"剩余",10,color:secondary));heading.Margin=new Thickness(0,8,0,6);heading.Height=18;
-            var rows=new StackPanel{Spacing=12};foreach(var w in snapshot.Windows){rows.Children.Add(QuotaRow(w,w.Period+(w.Bucket=="codex"?"":" · "+w.Label),Ui.Reset(w.ResetsAt),state.IsQuota()));}
+            var rows=new StackPanel{Spacing=12};foreach(var w in snapshot.Windows){rows.Children.Add(QuotaRow(w,w.Period+(w.Bucket=="codex"?"":" · "+w.Label),Ui.Reset(w.ResetsAt),state.IsQuota(),tool));}
             parts.Add(Ui.Column(heading,Ui.Card(app,new ScrollViewer{Content=rows,Height=Math.Min(3,snapshot.Windows.Count)*56-12,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled})));
             var count=Ui.Text(app,snapshot.Resets?.Count is {} n?n.ToString():"—",26,true);var reset=Ui.Button(app,"",()=>{});reset.Content=Ui.Row(Ui.Text(app,"重置机会",11,color:secondary),new StackPanel{Orientation=Orientation.Horizontal,Spacing=5,Children={count,Ui.Text(app,"次",11,color:secondary)}});reset.HorizontalContentAlignment=HorizontalAlignment.Stretch;reset.Height=38;reset.Margin=new Thickness(0,6,0,0);
             AutomationProperties.SetName(reset,"重置机会");var expirations=ResetText(snapshot.Resets);ToolTip.SetTip(reset,expirations);reset.Click+=(_,_)=>{var flyout=new Flyout{Content=new TextBlock{Text=expirations,FontSize=11*p.FontScale,TextWrapping=TextWrapping.Wrap,MaxWidth=280},Placement=PlacementMode.Top};flyout.ShowAt(reset);};parts.Add(reset);
         }
         if(codex){var (distribution,spare)=Distribution();parts.Add(distribution);reserve=spare;}
-        var update=snapshot is null?"尚未获取额度":(state.IsQuota()||state==MeterState.Incomplete?"更新于 ":"上次更新 ")+snapshot.FetchedAt.ToLocalTime().ToString("HH:mm");var status=Ui.Row(Ui.Text(app,codex?"用量 · 近 7 天":"只读额度，不统计 Token",10,color:secondary),Ui.Text(app,update,10,color:secondary));status.Height=18;status.Margin=new Thickness(0,6,0,0);parts.Add(status);
+        var update=snapshot is null?"尚未获取额度":(state.IsQuota()||state==MeterState.Incomplete?"更新于 ":"上次更新 ")+snapshot.FetchedAt.ToLocalTime().ToString("HH:mm");var line=Ui.Row(Ui.Text(app,codex?"用量 · 近 7 天":claude&&state.IsQuota()&&snapshot?.Incomplete==true?"有一部分额度没读到":"只读额度，不统计 Token",10,color:secondary),Ui.Text(app,update,10,color:secondary));line.Height=18;line.Margin=new Thickness(0,6,0,0);parts.Add(line);
         return (parts,reserve);
     }
     void Present(Control root,IBrush background){
@@ -94,26 +104,41 @@ sealed partial class MeterWindow:Window {
         RestoreFocus();
     }
     Control Tabs(){
-        var grid=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*")};
-        foreach(var tool in M.Tools.Where(t=>t.Id!=QuotaToolId.Claude)){
+        // With three tools the long name gets the wider column, so that none is shortened at the largest text.
+        var pages=Pages();var grid=new Grid();
+        foreach(var tool in pages){
+            grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(pages.Length>2&&tool.Id==QuotaToolId.Antigravity?1.25:1,GridUnitType.Star)));
             var selected=tool.Id==Tool;var state=tool.State;var dot=Ui.Dot(Palette.Status(M.Prefs,state,app.Dark));
             var label=Ui.Text(app,tool.Name,11,selected,selected?Ui.Ink(app.Dark):Ui.Secondary(app.Dark));
             var b=Ui.Button(app,"",()=>SelectTool(tool.Id));b.Content=new StackPanel{Orientation=Orientation.Horizontal,Spacing=7,Children={dot,label}};b.HorizontalContentAlignment=HorizontalAlignment.Center;b.VerticalContentAlignment=VerticalAlignment.Center;b.CornerRadius=new CornerRadius(6);
             if(selected)b.Background=Ui.Brush(app.Dark?"#45474D":"#FFFFFF");
             var status=state.IsQuota()&&tool.Snapshot?.Tightest is {} w?tool.StatusTitle+"，最低剩余 "+w.Percentage:tool.StatusTitle;
             AutomationProperties.SetName(b,tool.Name+"，"+status+(selected?"，已选中":""));AutomationProperties.SetAutomationId(b,"tool-"+tool.Id);ToolTip.SetTip(b,tool.Name+"："+status);
-            Grid.SetColumn(b,tool.Id==QuotaToolId.Codex?0:1);grid.Children.Add(b);
+            Grid.SetColumn(b,grid.Children.Count);grid.Children.Add(b);
         }
         return new Border{Background=Ui.Brush(app.Dark?"#252629":"#E6E6E3"),CornerRadius=new CornerRadius(8),Padding=new Thickness(2),Margin=new Thickness(22,0,22,10),Child=grid};
     }
     // Fixed height keeps the panel the same size at every font size; the largest text gives up a little line spacing.
-    Control QuotaRow(QuotaWindow w,string title,string reset,bool live)=>new StackPanel{Height=44,Spacing=M.Prefs.FontScale>1.2?1:4,Children={Ui.Row(Ui.Text(app,title,11,true),Ui.Text(app,w.Percentage,11,true)),Ui.Bar(app,w.Remaining,live?Palette.Status(M.Prefs,States.FromRemaining(w.Remaining),app.Dark):"#888888"),Ui.Text(app,reset,10,color:Ui.Secondary(app.Dark))}};
+    // The forecast shares the line with the reset time and takes no room when there is none.
+    Control QuotaRow(QuotaWindow w,string title,string reset,bool live,QuotaToolId tool)=>new StackPanel{Height=44,Spacing=M.Prefs.FontScale>1.2?1:4,Children={Ui.Row(Full(Ui.Text(app,title,11,true)),Ui.Text(app,w.Percentage,11,true)),Ui.Bar(app,w.Remaining,live?Palette.Status(M.Prefs,States.FromRemaining(w.Remaining),app.Dark):"#888888"),Ui.Row(Ui.Text(app,reset,10,color:Ui.Secondary(app.Dark)),Forecast(w,live,tool))}};
+    Control Forecast(QuotaWindow w,bool live,QuotaToolId tool){
+        if(!live||M.Estimate(tool,w.Id) is not {} e)return new Panel();var now=DateTimeOffset.Now;if(e.RunsOutAt<=now)return new Panel();
+        var text=Ui.Text(app,QuotaNotice.RunsOut(e.RunsOutAt,now),10,color:Palette.Readable(Palette.Status(M.Prefs,States.FromRemaining(w.Remaining),app.Dark),app.Dark));
+        text.Margin=new Thickness(8,0,0,0);AutomationProperties.SetAutomationId(text,"estimate-"+w.Id);ToolTip.SetTip(text,"按最近半小时的消耗速度估算");return text;
+    }
+    // Names from outside may be too long for the line; the tooltip has them in full.
+    static TextBlock Full(TextBlock t){ToolTip.SetTip(t,t.Text);return t;}
+    Control ClaudeCard(Snapshot snapshot,bool live){
+        var heading=Ui.Row(Ui.Text(app,"额度明细",10.5,true,Ui.Secondary(app.Dark)),Ui.Text(app,live?"剩余":"上次读取 · 仅供参考",10,color:Ui.Secondary(app.Dark)));heading.Height=19;heading.Margin=new Thickness(0,0,0,6);
+        var list=ClaudeGroups.Arrange(snapshot);var roomy=list.Count<4;var rows=new StackPanel{Spacing=roomy?12:8};foreach(var w in list){if(roomy&&rows.Children.Count>0)rows.Children.Add(new Border{Height=1,Background=Ui.Brush(app.Dark?"#3A3B3E":"#E5E5E7")});rows.Children.Add(QuotaRow(w,ClaudeGroups.Title(w),Ui.Reset(w.ResetsAt),live,QuotaToolId.Claude));}
+        var card=Ui.Column(heading,Ui.Card(app,rows,roomy?13:10));card.Margin=new Thickness(0,8,0,0);return card;
+    }
     IEnumerable<Control> Groups(Snapshot snapshot,bool live){
         bool first=true;
         foreach(var (title,windows) in AntigravityGroups.Arrange(snapshot)){
             var heading=Ui.Row(Ui.Text(app,title,10.5,true,Ui.Secondary(app.Dark)),Ui.Text(app,!first?"":live?"剩余":"上次读取 · 仅供参考",10,color:Ui.Secondary(app.Dark)));heading.Height=19;heading.Margin=new Thickness(0,0,0,6);
             var rows=new StackPanel{Spacing=8};
-            foreach(var w in windows)rows.Children.Add(QuotaRow(w,w.Period,w.ResetsAt is null?"尚未开始计时":Ui.Reset(w.ResetsAt),live));
+            foreach(var w in windows)rows.Children.Add(QuotaRow(w,w.Period,w.ResetsAt is null?"尚未开始计时":Ui.Reset(w.ResetsAt),live,QuotaToolId.Antigravity));
             var group=Ui.Column(heading,Ui.Card(app,rows));group.Margin=new Thickness(0,first?8:6,0,0);first=false;yield return group;
         }
     }

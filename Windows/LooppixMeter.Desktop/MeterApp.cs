@@ -55,7 +55,7 @@ public sealed class MeterApp:Application {
         if(exiting||UpdateNotice==shownNotice)return;
         shownNotice=UpdateNotice;if(tray is not null)tray.Menu=TrayMenu();panel?.Refresh();
     }
-    internal void PrepareVisualCheck(AntigravityService? antigravity=null,IPurityKeyStore? keyStore=null,Action<Preferences>? saveAction=null,MeterService? codex=null){Controller=new MeterController(true,antigravity,saveAction:saveAction,purityKeyStore:keyStore,codexService:codex);Controller.Changed+=()=>settings?.RefreshStatus();Controller.StartAsync().GetAwaiter().GetResult();ApplyTheme();}
+    internal void PrepareVisualCheck(AntigravityService? antigravity=null,IPurityKeyStore? keyStore=null,Action<Preferences>? saveAction=null,MeterService? codex=null,ClaudeService? claude=null){Controller=new MeterController(true,antigravity,saveAction:saveAction,purityKeyStore:keyStore,codexService:codex,simulatedClaude:claude);Controller.Changed+=()=>settings?.RefreshStatus();Controller.StartAsync().GetAwaiter().GetResult();ApplyTheme();}
     public bool Dark=>ActualThemeVariant==ThemeVariant.Dark;
     public void ApplyTheme(){RequestedThemeVariant=Controller.Prefs.Theme switch{"light"=>ThemeVariant.Light,"dark"=>ThemeVariant.Dark,_=>ThemeVariant.Default};}
     void Changed(){if(exiting)return;Dispatcher.UIThread.Post(()=>{if(exiting)return;ApplyTheme();panel?.Refresh();if(panel?.IsVisible==true)panel.PositionAtTray();analysis?.Refresh();settings?.RefreshStatus();UpdateTray();});}
@@ -127,7 +127,7 @@ public sealed class MeterApp:Application {
         });
     }
     public async void ShowAbout(){var w=Ui.Dialog(this,"关于 Looppix Meter",new TextBlock{Text=AboutText,TextWrapping=TextWrapping.Wrap,Foreground=Ui.Brush(Ui.Ink(Dark))});w.Show();await Task.CompletedTask;}
-    internal static readonly string AboutText=MeterVersion.Name+" Windows 测试版 · LOOPPIX STUDIO\n\n读取 Codex 和 Antigravity 两个工具的剩余额度，平时每五分钟更新一次。Antigravity 可在设置里关闭。\nToken 分布只统计本机 Codex 的输入＋输出（含缓存），不等于会员额度扣减。\n网络纯净度只在你点“检测”时联网，先访问 6 个 AI 相关网站，再把出口地址发给 proxycheck.io 查询，结果不保存。\n不上传对话，不读取登录凭据，不使用重置机会。\n\n非 OpenAI、Google 官方产品。\n当前版本未进行 Windows 代码签名。";
+    internal static readonly string AboutText=MeterVersion.Name+" Windows 测试版 · LOOPPIX STUDIO\n\n读取 Codex、Claude 和 Antigravity 的剩余额度，平时每五分钟更新一次。Claude 和 Antigravity 可在设置里关闭。\nClaude 额度通过本机 Claude Code 的 /usage 命令读取。\nToken 分布只统计本机 Codex 的输入＋输出（含缓存），不等于会员额度扣减。\n网络纯净度只在你点“检测”时联网，先访问 6 个 AI 相关网站，再把出口地址发给 proxycheck.io 查询，结果不保存。\n不上传对话，不读取登录凭据，不使用重置机会。\n\n非 OpenAI、Anthropic、Google 官方产品。\n当前版本未进行 Windows 代码签名。";
     bool exiting;internal bool Exiting=>exiting;
     public async void Exit(){if(exiting)return;exiting=true;wait?.Unregister(null);showEvent?.Dispose();Controller.QuotaAlerts-=OnQuotaAlerts;notifications?.Dispose();tray?.Dispose();await Controller.DisposeAsync();if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime d)d.Shutdown();}
 }
@@ -139,7 +139,9 @@ public sealed class MeterController: IAsyncDisposable {
     public AntigravityService Antigravity {get;}
     readonly QuotaMonitor monitor=new();
     internal event Func<IReadOnlyList<QuotaAlert>,bool>? QuotaAlerts;
-    public QuotaEstimate? Estimate(QuotaToolId tool,string windowId)=>monitor.Estimate(tool,windowId);
+    public QuotaEstimate? Estimate(QuotaToolId tool,string windowId)=>preview?DemoEstimate?.Invoke(tool,windowId):monitor.Estimate(tool,windowId);
+    // The preview takes no samples, so its forecasts are made up.
+    internal Func<QuotaToolId,string,QuotaEstimate?>? DemoEstimate;
     public void SetQuotaAlerts(bool low,bool recovery){
         Prefs.LowQuotaAlerts=low;Prefs.RecoveryAlerts=recovery;
         monitor.Configure(low,recovery);Save();
@@ -152,8 +154,8 @@ public sealed class MeterController: IAsyncDisposable {
     public DateTimeOffset? IndexedAt {get;private set;}
     public IReadOnlyList<QuotaToolStatus> Tools=>[
         new(QuotaToolId.Codex,QuotaToolId.Codex.DisplayName(),true,Service.Busy,Service.State,Service.Snapshot,Service.State.Title(QuotaToolId.Codex),Service.State.Detail(QuotaToolId.Codex)),
-        Antigravity.Status,
-        ..ClaudeVisible?[Claude.Status]:Array.Empty<QuotaToolStatus>()
+        ..ClaudeVisible?[Claude.Status]:Array.Empty<QuotaToolStatus>(),
+        Antigravity.Status
     ];
     public QuotaToolStatus? TrayTool=>QuotaSummary.SelectTrayTool(Tools);
     public MeterState TrayState=>QuotaSummary.TrayState(Tools);
@@ -212,9 +214,11 @@ public sealed class MeterController: IAsyncDisposable {
             Purity=new PurityService(new PurityClient(),purityKeyStore??new DpapiPurityKeyStore());
         }
         var client=new ClaudeClient();
-        Claude=simulatedClaude??(preview?new ClaudeService(demo:null,enabled:false):
+        Claude=simulatedClaude??(preview?(Program.PreviewClaude is {} scene?Demo.Claude(scene):new ClaudeService(demo:null,enabled:false)):
             new ClaudeService(ct=>Task.FromResult(ClaudeLocator.Find(Prefs.ClaudePath)),
                 (path,ct)=>client.FetchAsync(path,Prefs.ClaudeConfigDir,ct),Prefs.ClaudeEnabled==true,paused:Prefs.ClaudePaused));
+        if(preview&&simulatedClaude is null&&Program.PreviewClaude is {} shown){Prefs.SelectedTool="claude";if(shown=="missing")Prefs.ClaudePath=Demo.ClaudePath;}
+        if(preview&&Program.PreviewEstimate is {} minutes)DemoEstimate=Demo.Estimate(minutes);
         Claude.Changed+=ClaudeChanged;
         Service.Changed+=QuotaChanged;
         Antigravity.Changed+=QuotaChanged;
@@ -269,7 +273,14 @@ public sealed class MeterController: IAsyncDisposable {
         else _ =Antigravity.Refresh();
         await Service.Refresh();}
     internal Task ProbeAntigravityAsync(string? customPath)=>ProbeAsync(customPath,Antigravity,agyProbe,Interlocked.Increment(ref agyProbeGeneration));
-    internal Task ProbeClaudeAsync(string? customPath)=>ProbeAsync(customPath,Claude,(path,_)=>ClaudeLocator.Find(path),Interlocked.Increment(ref claudeProbeGeneration));
+    // Settings must not say "not found" while the first lookup is still running.
+    internal bool ClaudeSearching {get;private set;}
+    internal async Task ProbeClaudeAsync(string? customPath){
+        var gen=Interlocked.Increment(ref claudeProbeGeneration);ClaudeSearching=true;
+        await ProbeAsync(customPath,Claude,(path,_)=>ClaudeLocator.Find(path),gen);
+        if(Volatile.Read(ref claudeProbeGeneration)!=gen||stopping.IsCancellationRequested)return;
+        ClaudeSearching=false;Notify();
+    }
     async Task ProbeAsync(string? customPath,CliQuotaService service,Func<string?,CancellationToken,string?> probe,int gen){
         using var cts=CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
         cts.CancelAfter(probeTimeout);
@@ -321,8 +332,10 @@ public sealed class MeterController: IAsyncDisposable {
         Save();
         if(automatic&&!preview)_=ProbeClaudeAsync(Prefs.ClaudePath);
     }
+    // Pictures of a chosen folder use made-up paths that do not exist.
+    internal Func<string?,bool> ConfigDirValid=ClaudeLocator.ValidConfigDir;
     public bool SetClaudeConfigDir(string? path){
-        if(!ClaudeLocator.ValidConfigDir(path))return false;
+        if(!ConfigDirValid(path))return false;
         monitor.Forget(QuotaToolId.Claude);
         Prefs.ClaudeConfigDir=string.IsNullOrWhiteSpace(path)?null:path;
         if(!preview)Claude.Reconnect();
@@ -369,6 +382,31 @@ static class Demo {
             case "cancelled":u.Simulate(UpdateState.Cancelled,"已取消。",r,install:true,checkedAt:at);break;
         }
     }
+    internal const string ClaudePath=@"D:\示例\Claude Code\claude.exe";
+    internal static readonly string[] ClaudeScenes=["ready","groups","paused","login","missing","unavailable","stale","incomplete","loading","offline"];
+    // Made-up pages in every state. No command line program is ever started for them.
+    internal static ClaudeService Claude(string scene){
+        var now=DateTimeOffset.Now;
+        var session=new QuotaWindow("claude:session","Claude","Claude",38,300,now.AddMinutes(130));
+        QuotaWindow Week(string group,double left,int days)=>new("claude:week:"+group,group,group,left,10080,now.AddDays(days));
+        Snapshot Quota(params QuotaWindow[] windows)=>new([..windows],now,false,null);
+        var ready=Quota(session,Week("all models",88,5));
+        return scene switch {
+            "ready"=>new(ready),
+            "groups"=>new(Quota(session with{Remaining=64},Week("all models",71,5),Week("Model A",42.5,5))),
+            "paused"=>new(null,demoState:MeterState.Paused),
+            "login"=>new(null,demoState:MeterState.Login),
+            "missing"=>new(null,demoState:MeterState.Missing),
+            "unavailable"=>new(null,demoState:MeterState.Unavailable),
+            "stale"=>new(ready with{FetchedAt=now.AddMinutes(-25)},demoState:MeterState.Stale),
+            "incomplete"=>new(Quota(session with{Remaining=82}) with{Incomplete=true}),
+            "loading"=>new(null,demoState:MeterState.Loading),
+            "offline"=>new(ready,demoState:MeterState.Offline),
+            _=>throw new ArgumentException("Unknown Claude scene "+scene)
+        };
+    }
+    internal static Func<QuotaToolId,string,QuotaEstimate?> Estimate(double minutes)=>(_,id)=>
+        id is "claude:session" or "codex:primary" or "3p-5h"?new(DateTimeOffset.Now,DateTimeOffset.Now.AddMinutes(minutes),.5):null;
     public static IndexResult Tasks(){var now=DateTimeOffset.Now;var names=new[]{"修复 Codex 识别","制作品牌首页","调整磨砂透明度","检查断网恢复","修改字体大小","整理设计资源"};var amounts=new[]{420000,200000,180000,120000,100000,80000};return new(names.Select((n,i)=>new SettledTask("sample"+i,"demo",i%2==0?@"C:\Projects\Looppix Meter":@"C:\Projects\品牌官网",now.AddHours(-i-2),now.AddHours(-i-1),new(amounts[i]*9/10,amounts[i]/2,amounts[i]/10),Instruction:Instruction.From("请"+n+"，完成后检查结果。"))).ToList(),3,1,0,0,0);}
     public static Snapshot Antigravity()=>new([
         new("gemini-weekly","Gemini Models","Gemini Models",88,10080,DateTimeOffset.Now.AddDays(5)),new("gemini-5h","Gemini Models","Gemini Models",100,300,null),

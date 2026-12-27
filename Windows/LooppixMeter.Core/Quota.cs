@@ -9,7 +9,7 @@ public static class QuotaSummary {
     // One line per tool; the tray icon itself follows SelectTrayTool.
     public static string TrayText(IEnumerable<QuotaToolStatus> tools)=>string.Join("\n",tools.Select(t=>t.Name+"："+(
         t.Enabled&&t.State.IsQuota()&&t.Snapshot?.Tightest is {} w
-            ?w.Percentage+" 剩余 · "+(t.Id==QuotaToolId.Antigravity?AntigravityGroups.DisplayName(w.Bucket)+" · ":"")+w.Period
+            ?w.Percentage+" 剩余 · "+(t.Id==QuotaToolId.Antigravity?AntigravityGroups.DisplayName(w.Bucket)+" · ":"")+(t.Id==QuotaToolId.Claude?ClaudeGroups.Title(w):w.Period)
             :t.StatusTitle)));
     public static QuotaToolStatus? SelectTrayTool(IEnumerable<QuotaToolStatus> tools)=>
         tools.Where(t=>t.Enabled&&t.State.IsQuota()&&t.Snapshot?.Tightest is not null).MinBy(t=>t.Snapshot!.Tightest!.Remaining);
@@ -32,10 +32,11 @@ public static class States {
     public static string Detail(this MeterState state,QuotaToolId tool) {
         if(tool==QuotaToolId.Claude)return state switch {
             MeterState.Login=>"请先在 Claude Code 登录，再刷新。",
-            MeterState.Missing=>"请在设置里选择 Claude Code 的 claude.exe。",
+            MeterState.Missing=>"没有找到 Claude Code。请到设置里重新选择 claude.exe，或恢复自动查找。",
             MeterState.Disabled=>"已关闭 Claude 额度读取。",
             MeterState.Loading=>"正在读取本机 Claude 的额度。",
-            MeterState.Paused=>"Claude Code 报告了对话轮次或费用，可能消耗额度。确认后手动刷新或重新打开开关才能继续。",
+            MeterState.Paused=>"上次读取时，Claude Code 报告了对话轮次或费用，可能会消耗额度，所以先停了。要恢复，点面板右上角的 ↻，或到设置里把“读取 Claude 额度”关掉再打开。",
+            MeterState.Incomplete=>"只读到一部分额度，下面是已读到的。请稍后刷新核对。",
             MeterState.Unavailable=>"请检查 Claude Code 和登录资料文件夹，稍后再刷新。",
             _=>Detail(state,QuotaToolId.Codex) };
         if(tool==QuotaToolId.Antigravity) return state switch {

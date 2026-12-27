@@ -14,7 +14,19 @@
 
 本机装有 Antigravity 命令行工具（`agy.exe` 1.5.22 及以上）时，面板顶栏下方出现“Codex／Antigravity”切换条，软件会记住上次的选择。Antigravity 页按“Gemini 模型”和“Claude 与 GPT 模型”两组列出 5 小时和每周额度。尚未用过的窗口没有重置时间，显示“尚未开始计时”。重置机会和 Token 分布只属于 Codex。未登录时先在终端运行 `agy login`。可在设置里关闭，或手动选择 `agy.exe`。关闭或未找到时，切换条隐藏。
 
-托盘仍是一个图标，按两个工具中剩余最少的一项判色和显示数字，悬停可看两个工具各自的状态。
+### Claude 额度（0.9.9 开发中，Mac 版还没有）
+
+本机装有 Claude Code 时，面板多一个 Claude 标签，标签按 Codex、Claude、Antigravity 排列。软件运行 Claude Code 自带的 `/usage` 命令，列出 5 小时和每周额度，不读登录资料。所有模型共用的一组写作“每周额度”，其他组带组名。
+
+- 找不到 Claude Code 时没有 Claude 标签。设置里的 Claude 一组始终都在，可以手动选择 `claude.exe` 和登录资料文件夹，也可以恢复自动查找和默认位置。请选命令行程序，不要选 Claude 桌面版。
+- Claude Code 报告了对话轮次或费用时，软件会停止自动读取，并显示“已暂停自动读取”。要恢复，在 Claude 页点刷新，或在设置里把“读取 Claude 额度”关掉再打开。在别的页刷新不会恢复读取。
+
+### 预计用完时间和额度提醒（0.9.9 开发中，Mac 版还没有）
+
+- 5 小时额度的重置时间旁会写“约 40 分钟后用完”，满一小时改写成“约 1.5 小时后用完”。这是按最近半小时的消耗估算的。读数太少、用得很慢或重置前用不完时不显示。三个工具都适用。
+- 设置里的“额度提醒”默认关闭。打开后，额度剩 20% 和 5% 时各发一次无声的系统通知，还可以选择恢复时也提醒。点通知会打开面板。
+
+托盘仍是一个图标，按各工具中剩余最少的一项判色和显示数字，悬停可看每个工具的状态。
 
 ### 网络纯净度
 
@@ -44,7 +56,7 @@
 
 ## 界面与设置
 
-设置分为常用、外观、Codex、Antigravity、网络纯净度、软件更新六组。选择程序、恢复自动查找和任务记录目录收在 Codex、Antigravity 各自的“高级”里，平时收起，找不到程序或所选目录没有记录时自动展开。从面板打开时，设置窗口出现在面板所在的位置，右边和底边对齐，之后可以随意拖动。从托盘菜单打开时在屏幕中间。左上角的返回箭头一直可见，点它会关闭设置并显示面板。从面板进入设置时，按 Esc 也会回到原来的页面。从托盘菜单进入时，按 Esc 只关闭设置。窗口右上角的 X 始终只关闭设置。“外观”集中提供四档字号、充足状态色、Token 分布色板、系统／浅色／深色、三种背景及透明度滑块。字号不改变主面板宽度，透明度只影响背景。背景磨砂采用操作系统材质，系统关闭透明或不支持材质时回退实色，无法与 macOS 像素完全相同。
+设置分为常用、外观、额度提醒、Codex、Claude、Antigravity、网络纯净度、软件更新八组。选择程序、恢复自动查找和任务记录目录收在 Codex、Antigravity 各自的“高级”里，平时收起，找不到程序或所选目录没有记录时自动展开。从面板打开时，设置窗口出现在面板所在的位置，右边和底边对齐，之后可以随意拖动。从托盘菜单打开时在屏幕中间。左上角的返回箭头一直可见，点它会关闭设置并显示面板。从面板进入设置时，按 Esc 也会回到原来的页面。从托盘菜单进入时，按 Esc 只关闭设置。窗口右上角的 X 始终只关闭设置。“外观”集中提供四档字号、充足状态色、Token 分布色板、系统／浅色／深色、三种背景及透明度滑块。字号不改变主面板宽度，透明度只影响背景。背景磨砂采用操作系统材质，系统关闭透明或不支持材质时回退实色，无法与 macOS 像素完全相同。
 
 托盘区域与 Mac 菜单栏不同：常显数值绘制在图标内（最多一位小数，省略 % 以适应固定图标槽），悬停可读完整百分比、状态及额度周期。登录时启动默认关闭。
 
@@ -62,7 +74,7 @@ Windows 与 WSL 的登录／历史目录可能不同，本版默认当前 Window
 
 ## 验证与发布状态
 
-这是未经 Windows 代码签名的测试版，并非 OpenAI、Google 官方产品。自包含运行时，不要求安装 Node.js 或 .NET。已在一台 Windows 11（x64）电脑上实测安装、升级、启动和额度读取；Windows 10、ARM64、高 DPI 和卸载尚待实机验证。进度见 [PROGRESS.md](../PROGRESS.md)。
+这是未经 Windows 代码签名的测试版，并非 OpenAI、Anthropic、Google 官方产品。自包含运行时，不要求安装 Node.js 或 .NET。已在一台 Windows 11（x64）电脑上实测安装、升级、启动和额度读取；Windows 10、ARM64、高 DPI 和卸载尚待实机验证。进度见 [PROGRESS.md](../PROGRESS.md)。
 
 ## 开发与重新构建
 
@@ -74,5 +86,6 @@ Windows 与 WSL 的登录／历史目录可能不同，本版默认当前 Window
 - 离屏界面检查：`dotnet run --project Windows/LooppixMeter.VisualChecks -c Release -- .build/visual-checks`。此检查不连接真实账号、不保存偏好，不代表 Windows 实机通过。
 - 离屏检查可拆开并行：先编译，再分别加 `--theme light` 或 `--theme dark`，还可以加 `--size small`、`standard`、`large`、`extraLarge` 只跑一档字号。加 `--purity-shots <目录>` 只导出纯净度各状态和设置页的图，再加 `--only purity-city,settings-tools` 可只导出名称以这些开头的场景。加 `--owner .build/owner-preview` 只导出 2 倍清晰度的评审图。
 - 更新界面的模拟状态：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --update available`，不联网、不保存设置。可选状态见 `MeterApp.cs` 里的 `UpdateScenes`。离屏检查加 `--update-shots <目录>` 只导出这些状态的图。
+- Claude 页的模拟状态：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --claude paused`，加 `--estimate 40` 会显示“约 40 分钟后用完”（可填 1 到 300）。全部使用虚构数据，不运行任何命令行程序，不发系统通知。可选状态见 `MeterApp.cs` 里的 `ClaudeScenes`。离屏检查加 `--claude-shots <目录>` 只导出 Claude 页、用完时间和两组设置的图。
 - 纯净度的模拟结果：`dotnet run --project Windows/LooppixMeter.Desktop -c Release -- --preview --purity two-exits`，点“检测”后会逐个模拟网站返回，再显示结果，不联网。可选状态见 `MeterApp.cs` 里的 `PurityScenes`。
 - 包检查：`python3 Windows/Scripts/verify-packages.py`（需要 7-Zip）。
