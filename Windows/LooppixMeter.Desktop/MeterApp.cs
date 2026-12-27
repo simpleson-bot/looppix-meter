@@ -127,7 +127,7 @@ public sealed class MeterApp:Application {
         });
     }
     public async void ShowAbout(){var w=Ui.Dialog(this,"关于 Looppix Meter",new TextBlock{Text=AboutText,TextWrapping=TextWrapping.Wrap,Foreground=Ui.Brush(Ui.Ink(Dark))});w.Show();await Task.CompletedTask;}
-    internal static readonly string AboutText=MeterVersion.Name+" Windows 测试版 · LOOPPIX STUDIO\n\n读取 Codex、Claude 和 Antigravity 的剩余额度，平时每五分钟更新一次。Claude 和 Antigravity 可在设置里关闭。\nClaude 额度通过本机 Claude Code 的 /usage 命令读取。\nToken 分布只统计本机 Codex 的输入＋输出（含缓存），不等于会员额度扣减。\n网络纯净度只在你点“检测”时联网，先访问 6 个 AI 相关网站，再把出口地址发给 proxycheck.io 查询，结果不保存。\n不上传对话，不读取登录凭据，不使用重置机会。\n\n非 OpenAI、Anthropic、Google 官方产品。\n当前版本未进行 Windows 代码签名。";
+    internal static readonly string AboutText=MeterVersion.Name+" Windows 测试版 · LOOPPIX STUDIO\n\n读取 Claude、Antigravity 和 Codex 的剩余额度，平时每五分钟更新一次。Claude 和 Antigravity 可在设置里关闭。\nClaude 额度通过本机 Claude Code 的 /usage 命令读取。\nToken 分布只统计本机 Codex 的输入＋输出（含缓存），不等于会员额度扣减。\n网络纯净度只在你点“检测”时联网，先访问 6 个 AI 相关网站，再把出口地址发给 proxycheck.io 查询，结果不保存。\n不上传对话，不读取登录凭据，不使用重置机会。\n\n非 OpenAI、Anthropic、Google 官方产品。\n当前版本未进行 Windows 代码签名。";
     bool exiting;internal bool Exiting=>exiting;
     public async void Exit(){if(exiting)return;exiting=true;wait?.Unregister(null);showEvent?.Dispose();Controller.QuotaAlerts-=OnQuotaAlerts;notifications?.Dispose();tray?.Dispose();await Controller.DisposeAsync();if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime d)d.Shutdown();}
 }
@@ -152,10 +152,11 @@ public sealed class MeterController: IAsyncDisposable {
     public IndexResult Usage {get;private set;}=new([],0,0,0,0,0);
     public Dictionary<string,string> Titles {get;private set;}=[];
     public DateTimeOffset? IndexedAt {get;private set;}
+    // The order shown everywhere: tabs, tray text and settings.
     public IReadOnlyList<QuotaToolStatus> Tools=>[
-        new(QuotaToolId.Codex,QuotaToolId.Codex.DisplayName(),true,Service.Busy,Service.State,Service.Snapshot,Service.State.Title(QuotaToolId.Codex),Service.State.Detail(QuotaToolId.Codex)),
         ..ClaudeVisible?[Claude.Status]:Array.Empty<QuotaToolStatus>(),
-        Antigravity.Status
+        Antigravity.Status,
+        new(QuotaToolId.Codex,QuotaToolId.Codex.DisplayName(),true,Service.Busy,Service.State,Service.Snapshot,Service.State.Title(QuotaToolId.Codex),Service.State.Detail(QuotaToolId.Codex))
     ];
     public QuotaToolStatus? TrayTool=>QuotaSummary.SelectTrayTool(Tools);
     public MeterState TrayState=>QuotaSummary.TrayState(Tools);

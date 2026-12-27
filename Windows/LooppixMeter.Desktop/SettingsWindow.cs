@@ -21,20 +21,20 @@ sealed partial class SettingsWindow:Window {
     TextBlock? agyStatus,keyStatus,keyNotice,saveStatus;TextBox? keyInput;Button? keyClear;string? keyError;CheckBox? agyOn;bool syncing;
     // Less-used choices, folded away until asked for or until the program they point to cannot be found.
     sealed record Fold(Button Toggle,Control Content,string Group);
-    Fold? codexMore,agyMore;TextBlock? codexStatus;ScrollViewer? scroll;bool codexTrouble,agyTrouble;readonly HashSet<string> open=[];
+    Fold? codexMore,agyMore,claudeMore;TextBlock? codexStatus;ScrollViewer? scroll;bool codexTrouble,agyTrouble,claudeTrouble;readonly HashSet<string> open=[];
     bool CodexTrouble{get{var c=app.Controller;return c.Service.State==MeterState.Missing||P.RecordsPath is not null&&c.IndexedAt is not null&&c.Usage.Files==0;}}
     bool AgyTrouble{get{var agy=app.Controller.Antigravity;return agy.State==MeterState.Missing||!agy.Enabled&&P.AntigravityEnabled is null&&P.AntigravityPath is not null;}}
     internal bool IsOpen(string group)=>open.Contains(group);
-    internal void SetOpen(string group,bool value){if(value)open.Add(group);else open.Remove(group);foreach(var f in new[]{codexMore,agyMore})if(f?.Group==group){f.Content.IsVisible=value;Ui.SetDisclosure(app,f.Toggle,"高级",group+" 高级选项",value);}}
+    internal void SetOpen(string group,bool value){if(value)open.Add(group);else open.Remove(group);foreach(var f in new[]{codexMore,agyMore,claudeMore})if(f?.Group==group){f.Content.IsVisible=value;Ui.SetDisclosure(app,f.Toggle,"高级",group+" 高级选项",value);}}
     // Opens once when trouble starts; after that the user may fold it again.
-    void OpenOnTrouble(){var (codex,agy)=(CodexTrouble,AgyTrouble);if(codex&&!codexTrouble)SetOpen("Codex",true);if(agy&&!agyTrouble)SetOpen("Antigravity",true);(codexTrouble,agyTrouble)=(codex,agy);}
+    void OpenOnTrouble(){var (codex,agy,claude)=(CodexTrouble,AgyTrouble,ClaudeTrouble);if(codex&&!codexTrouble)SetOpen("Codex",true);if(agy&&!agyTrouble)SetOpen("Antigravity",true);if(claude&&!claudeTrouble)SetOpen("Claude",true);(codexTrouble,agyTrouble,claudeTrouble)=(codex,agy,claude);}
     Fold More(string group,params Control[] children){
         var content=Stack(8,children);var toggle=Ui.Disclosure(app,"more-"+group,()=>SetOpen(group,!open.Contains(group)));return new(toggle,content,group);
     }
     static StackPanel Stack(double spacing,params Control[] children){var s=new StackPanel{Spacing=spacing};s.Children.AddRange(children);return s;}
     static Grid Pair(Control a,Control b){var g=new Grid{ColumnDefinitions=new ColumnDefinitions("*,8,*")};a.HorizontalAlignment=b.HorizontalAlignment=HorizontalAlignment.Stretch;Grid.SetColumn(b,2);g.Children.Add(a);g.Children.Add(b);return g;}
     TextBlock Note(string text)=>Ui.Wrapped(app,text,11,Ui.Secondary(app.Dark));
-    string CodexStatus{get{var codex=app.Controller.Tools[0];return "当前状态："+codex.StatusTitle+(codex.State==MeterState.Missing?"。已安装的话，请在下面选择 codex.exe。":"")+(P.RecordsPath is not null&&app.Controller.IndexedAt is not null&&app.Controller.Usage.Files==0?"。所选目录里没有找到任务记录。":"");}}
+    string CodexStatus{get{var codex=app.Controller.Tools.First(t=>t.Id==QuotaToolId.Codex);return "当前状态："+codex.StatusTitle+(codex.State==MeterState.Missing?"。已安装的话，请在下面选择 codex.exe。":"")+(P.RecordsPath is not null&&app.Controller.IndexedAt is not null&&app.Controller.Usage.Files==0?"。所选目录里没有找到任务记录。":"");}}
     public void RefreshStatus(){
         if(codexStatus is not null)codexStatus.Text=CodexStatus;
         OpenOnTrouble();
@@ -103,11 +103,11 @@ sealed partial class SettingsWindow:Window {
         AutomationProperties.SetAutomationId(show,"tray-percent");AutomationProperties.SetAutomationId(login,"login-start");
         body.Children.Add(Section("常用",new StackPanel{Margin=new Thickness(0,-4),Children={show,login}}));
         body.Children.Add(Section("外观",Appearance()));
-        body.Children.Add(AlertSection());body.Children.Add(CodexSection());body.Children.Add(ClaudeSection());body.Children.Add(AntigravitySection());body.Children.Add(PuritySection());body.Children.Add(UpdateSection());
+        body.Children.Add(AlertSection());body.Children.Add(ClaudeSection());body.Children.Add(AntigravitySection());body.Children.Add(CodexSection());body.Children.Add(PuritySection());body.Children.Add(UpdateSection());
         body.Children.Add(Wide(Ui.Outlined(app,"退出 Looppix Meter","app-exit",app.Exit)));
         body.Children.Add(Ui.Wrapped(app,MeterVersion.Name+" Windows 测试版 · 非 OpenAI、Anthropic、Google 官方产品",10,Ui.Secondary(app.Dark)));
         if(!string.IsNullOrEmpty(typed))keyInput!.Text=typed;
-        foreach(var f in new[]{codexMore!,agyMore!})SetOpen(f.Group,open.Contains(f.Group));OpenOnTrouble();
+        foreach(var f in new[]{codexMore!,agyMore!,claudeMore!})SetOpen(f.Group,open.Contains(f.Group));OpenOnTrouble();
         scroll=new ScrollViewer{Content=body,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled};
         root=new Border{Background=Ui.Brush(Ui.Surface(app.Dark)),Child=new DockPanel{Children={header,saveStatus,scroll}}};Content=root;Background=Ui.Brush(Ui.Surface(app.Dark));
         if(!IsVisible)return;UpdateLayout();scroll.Offset=offset;

@@ -50,9 +50,9 @@ sealed partial class SettingsWindow {
         var auto=Ui.Outlined(app,"恢复自动查找","claude-auto",()=>PickClaude(null),"让软件自己查找 Claude Code");
         var folder=Ui.Outlined(app,"选择文件夹…","claude-folder-pick",async()=>{var items=await StorageProvider.OpenFolderPickerAsync(new(){Title="选择 Claude Code 登录资料文件夹（通常为用户目录下 .claude）",AllowMultiple=false});if(items.Count>0)PickClaudeFolder(items[0].TryGetLocalPath()??"");},"Claude Code 换过登录资料位置时才需要选");
         var standard=Ui.Outlined(app,"恢复默认位置","claude-folder-auto",()=>PickClaudeFolder(null),"改回 Claude Code 默认的登录资料位置");
+        claudeMore=More("Claude",claudeProgram.Row,claudeProgram.Problem,Pair(pick,auto),claudeFolder.Row,claudeFolder.Problem,Pair(folder,standard));
         ShowClaude();
-        return Section("Claude",claudeOn,Hint(claudeOn,"通过 Claude Code 读取，不读登录信息，不消耗额度。"),claudeStatus,
-            claudeProgram.Row,claudeProgram.Problem,Pair(pick,auto),claudeFolder.Row,claudeFolder.Problem,Pair(folder,standard));
+        return Section("Claude",claudeOn,Hint(claudeOn,"通过 Claude Code 读取，不读登录信息，不消耗额度。"),claudeStatus,claudeMore.Toggle,claudeMore.Content);
     }
     // Null goes back to looking for it. A file that cannot be used changes nothing.
     internal void PickClaude(string? path){
@@ -62,13 +62,19 @@ sealed partial class SettingsWindow {
     internal void PickClaudeFolder(string? path){
         folderError=path!=""&&app.Controller.SetClaudeConfigDir(path)?null:"这个文件夹不能用，设置没有改。请选本机磁盘上的文件夹，不能是网络位置或链接。";ShowClaude();
     }
+    // What the choices under "高级" may help with. Switched off by the user, nothing is wrong.
+    bool ClaudeTrouble{get{
+        var c=app.Controller;if(P.ClaudeEnabled==false)return false;
+        if(!c.Claude.Enabled)return P.ClaudeEnabled is null&&!c.ClaudeSearching;
+        return c.Claude.State is MeterState.Missing or MeterState.Login or MeterState.Unavailable||!c.ConfigDirValid(P.ClaudeConfigDir);
+    }}
     string ClaudeStatus{get{
         var claude=app.Controller.Claude.Status;
         if(!claude.Enabled&&P.ClaudeEnabled is null){
             if(app.Controller.ClaudeSearching)return "当前状态：正在查找 Claude Code";
-            return "当前状态：没有找到 Claude Code。已安装的话，请在下面选择 claude.exe。";
+            return "当前状态：没有找到 Claude Code。已安装的话，请在“高级”里选择 claude.exe。";
         }
-        if(claude.State==MeterState.Missing)return "当前状态：没有找到 Claude Code。"+(P.ClaudePath is null?"已安装的话，请在下面选择 claude.exe。":"");
+        if(claude.State==MeterState.Missing)return "当前状态：没有找到 Claude Code。"+(P.ClaudePath is null?"已安装的话，请在“高级”里选择 claude.exe。":"请在“高级”里重新选择。");
         return "当前状态："+claude.StatusTitle+(claude.State is MeterState.Paused or MeterState.Login or MeterState.Unavailable?"。"+claude.StatusDetail:"");
     }}
     void ShowClaude(){

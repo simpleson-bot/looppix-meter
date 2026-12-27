@@ -13,7 +13,7 @@
 | 网络纯净度 | 六站检测、新评分、新版界面、逐站进度和出口城市已完成，未实测真实网络 | 六站检测、评分、逐站进度和城市显示已用模拟数据检查，未实测真实网络 |
 | 应用内更新 | 已配置主备公钥，0.9.7 更新清单已签名发布 | 只提醒，不下载安装。已在 Mac 上编译并用模拟数据实测，更新清单未发布 |
 
-- **Windows**：.NET 10 + Avalonia 12。核心检查 1007 项通过（含 Mac 签名工具和清单隔离检查），离屏检查深浅色分跑各 9019 项通过（各 363 个窗口）。以上使用模拟数据。此前 0.9.7 的安装、升级、启动和额度读取在一台 Windows 11（x64）电脑上实测过。
+- **Windows**：.NET 10 + Avalonia 12。核心检查 1008 项通过（含 Mac 签名工具和清单隔离检查），离屏检查深浅色分跑各 9069 项通过（各 371 个窗口）。以上使用模拟数据。此前 0.9.7 的安装、升级、启动和额度读取在一台 Windows 11（x64）电脑上实测过。
 - **Mac**：SwiftUI + AppKit，Apple 芯片、macOS 14 起。0.9.8（构建号 19）在 Apple 芯片 Mac 上通过核心检查（48 个场景、1375 条断言）、591 项应用模型检查、发布版构建、包内城市译名和布局检查。生成 228 张预览图，含 30 张更新提醒图。
   - 0.9.7（构建号 18）在 Apple 芯片 Mac 上通过核心检查（41 个场景、1073 条断言）、557 项应用模型检查、发布版构建和包内城市译名检查。模拟数据生成 198 张预览图，深浅色四档字号的布局检查通过。实机预览中设置窗口与面板右上角对齐，点返回箭头或按 Esc 均可回到面板。关闭窗口动画并在关闭设置前显示面板后，复测未再采样到两个窗口同时消失的空档。
 
@@ -34,7 +34,7 @@
 ### 0.9.9 额度底层（构建号 20）
 
 - Claude 只取 `/usage` 的当前会话和分组周额度。未登录暂按英文明确错误开头判断，其余格式异常显示“暂时读不到”。报告了对话轮次或费用时暂停自动读取。假程序和共享样例覆盖解析、费用保护、超时和进程树退出。真机用 `ClaudeClient` 读到了 5 小时和每周两项额度。
-- 面板标签按 Codex、Claude、Antigravity 排列，数量随可用工具变化，各页同高。只有在 Claude 页手动刷新才会解除 Claude 暂停。预估和通知共用 `QuotaNotice.RunsOut`：不足 60 分钟写分钟，之后取整到半小时。两组新设置在 `Windows/LooppixMeter.Desktop/QuotaSettings.cs`。关闭第一项提醒会同时关闭恢复提醒。
+- 面板标签、托盘文字和设置分组按 Claude、Antigravity、Codex 排列，默认页仍是 Codex。剩余相同时，托盘图标依次取 Codex、Claude、Antigravity，与显示顺序无关。标签数量随可用工具变化，各页同高。只有在 Claude 页手动刷新才会解除 Claude 暂停。预估和通知共用 `QuotaNotice.RunsOut`：不足 60 分钟写分钟，之后取整到半小时。两组新设置在 `Windows/LooppixMeter.Desktop/QuotaSettings.cs`。关闭第一项提醒会同时关闭恢复提醒。
 - 用 `--preview --claude <状态>` 和 `--estimate <分钟>` 预览，状态名见 `MeterApp.cs` 的 `ClaudeScenes`。`--claude-shots <目录>` 导出深浅色检查图。都不启动命令行程序，不发通知。
 - 三个工具共用内存采样和提醒。重置时间前后抖动 2 分钟内沿用原周期，较低点回升至少 10 个百分点视为明显恢复。默认不提醒。5 小时窗口在近半小时有至少 3 次读数、跨度至少 15 分钟、净消耗至少 3 个百分点时才预估。
 - 使用 [Shell_NotifyIconW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shell_notifyiconw) 的 NIM_MODIFY 和 [NIIF_NOSOUND](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ns-shellapi-notifyicondataw)，复用现有托盘图标。相比需要处理 [AUMID 和开始菜单快捷方式的传统桌面 Toast](https://learn.microsoft.com/en-us/windows/win32/shell/enable-desktop-toast-with-appusermodelid)，安装版和便携版都无需新增身份注册、快捷方式、依赖或更换目标框架。通过 [SetWindowSubclass](https://learn.microsoft.com/en-us/windows/win32/api/commctrl/nf-commctrl-setwindowsubclass) 接收点击。依赖 [Avalonia 12.1.4 的内部托盘实现](https://github.com/AvaloniaUI/Avalonia/blob/12.1.4/src/Windows/Avalonia.Win32/TrayIconImpl.cs)，升级时须重新验证。获取失败时跳过通知。

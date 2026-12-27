@@ -11,8 +11,10 @@ public static class QuotaSummary {
         t.Enabled&&t.State.IsQuota()&&t.Snapshot?.Tightest is {} w
             ?w.Percentage+" 剩余 · "+(t.Id==QuotaToolId.Antigravity?AntigravityGroups.DisplayName(w.Bucket)+" · ":"")+(t.Id==QuotaToolId.Claude?ClaudeGroups.Title(w):w.Period)
             :t.StatusTitle)));
+    // Equal remainders are settled by this fixed order, not by the order the tools are shown in.
+    static int TieRank(QuotaToolId tool)=>tool switch{QuotaToolId.Codex=>0,QuotaToolId.Claude=>1,_=>2};
     public static QuotaToolStatus? SelectTrayTool(IEnumerable<QuotaToolStatus> tools)=>
-        tools.Where(t=>t.Enabled&&t.State.IsQuota()&&t.Snapshot?.Tightest is not null).MinBy(t=>t.Snapshot!.Tightest!.Remaining);
+        tools.Where(t=>t.Enabled&&t.State.IsQuota()&&t.Snapshot?.Tightest is not null).OrderBy(t=>t.Snapshot!.Tightest!.Remaining).ThenBy(t=>TieRank(t.Id)).FirstOrDefault();
     public static MeterState TrayState(IEnumerable<QuotaToolStatus> tools)=>SelectTrayTool(tools)?.State??MeterState.Unavailable;
 }
 public static class States {

@@ -264,7 +264,7 @@ void ThreeTools(string tag){
   foreach(var minutes in new double?[]{null,40,299})foreach(var tool in new[]{QuotaToolId.Codex,QuotaToolId.Claude,QuotaToolId.Antigravity}){
    c.DemoEstimate=minutes is {} m?Demo.Estimate(m):null;w.SelectTool(tool);Settle();heights.Add(w.Bounds.Height);
    var tabs=w.GetVisualDescendants().OfType<Button>().Where(b=>AutomationProperties.GetAutomationId(b)?.StartsWith("tool-")==true).OrderBy(b=>Box(b).X).ToArray();
-   Expect(tabs.Select(b=>AutomationProperties.GetAutomationId(b)).SequenceEqual(["tool-Codex","tool-Claude","tool-Antigravity"]),"tab order");
+   Expect(tabs.Select(b=>AutomationProperties.GetAutomationId(b)).SequenceEqual(["tool-Claude","tool-Antigravity","tool-Codex"]),"tab order");
    foreach(var b in tabs){
     var name=b.GetVisualDescendants().OfType<TextBlock>().Single();var probe=new TextBlock{Text=name.Text,FontSize=name.FontSize,FontWeight=name.FontWeight,FontFamily=name.FontFamily};probe.Measure(Size.Infinity);
     Expect(name.Bounds.Width>=probe.DesiredSize.Width-.5&&Box(b).Contains(Box(name))&&Box(name).Right<=Box(b).Right-2&&name.Text==AutomationProperties.GetAutomationId(b)![5..],$"tab {name.Text} whole, {name.Bounds.Width:F1} of {probe.DesiredSize.Width:F1} in {b.Bounds.Width:F1}");
@@ -378,7 +378,7 @@ void Interactions(){
  Check(FocusId(w)=="tool-Antigravity","keyboard focus survives rebuild");
  // The first Tab after the shield must reach refresh, then the two tools.
  Find(w,"purity-open").Focus();var order=new List<string?>();for(int i=0;i<3;i++){w.KeyPress(Key.Tab,RawInputModifiers.None,PhysicalKey.Tab,null);Jobs();order.Add(FocusId(w));}
- Check(order.SequenceEqual(["refresh","tool-Codex","tool-Antigravity"]),"tab order "+string.Join(",",order));
+ Check(order.SequenceEqual(["refresh","tool-Antigravity","tool-Codex"]),"tab order "+string.Join(",",order));
  Press(w,"purity-open");Check(w.PurityOpen&&c.Purity.State==PurityState.Idle&&Texts(w).Any(t=>t.Contains("6 个 AI 相关网站")&&t.Contains("proxycheck.io")&&t.Contains("结果不保存")),"purity explains before first check");
  c.DemoCheck=()=>Task.FromResult<(PurityState,PurityResult?)>((PurityState.Ready,Demo.Purity(PurityGrade.F)));
  Press(w,"purity-check");Scenes.Until(()=>!c.Purity.Busy);w.Refresh();Jobs();
@@ -576,19 +576,21 @@ void ClaudePages(){
  Button Find(Window w,string id)=>w.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetAutomationId(b)==id);
  void Press(Window w,string id){Find(w,id).Focus(NavigationMethod.Tab);w.KeyPress(Key.Enter,RawInputModifiers.None,PhysicalKey.Enter,null);w.KeyRelease(Key.Enter,RawInputModifiers.None,PhysicalKey.Enter,null);Jobs();}
  MeterWindow Open(){var w=new MeterWindow(app);w.Refresh();w.Show();Jobs();return w;}
- Scenes.Claude(app,"ready");var w=Open();
+ Scenes.Claude(app,"ready");app.Controller.Prefs.SelectedTool=new Preferences().SelectedTool;var w=Open();Check(w.Tool==QuotaToolId.Codex&&Tabs(w).Length==3,"Codex stays the first page although its tab is last");w.Close();
+ Check(MeterApp.AboutText.Contains("Claude、Antigravity 和 Codex"),"about lists the tools in order");
+ Scenes.Claude(app,"ready");w=Open();
  Check(w.Tool==QuotaToolId.Claude&&Texts(w).Contains("38.0")&&Texts(w).Contains("当前关注 · Claude · 5 小时额度")&&Texts(w).Contains("5 小时额度")&&Texts(w).Contains("每周额度")&&Texts(w).Contains("88.0%"),"claude page shows both limits");
  Check(!Texts(w).Any(t=>t.Contains("all models")||t.Contains("重置机会")||t.Contains("Token 分布")||t.Contains("后用完")),"claude page has nothing of the other tools and no forecast without data");
  Check(AutomationProperties.GetName(Find(w,"tool-Claude"))=="Claude，留意用量，最低剩余 38.0%，已选中"&&AutomationProperties.GetName(Find(w,"refresh"))=="刷新 Claude 额度"&&(ToolTip.GetTip(Find(w,"refresh")) as string)!.Contains("Claude"),"claude tab and refresh are spoken");
  Find(w,"purity-open").Focus();var order=new List<string?>();for(var i=0;i<4;i++){w.KeyPress(Key.Tab,RawInputModifiers.None,PhysicalKey.Tab,null);Jobs();order.Add(AutomationProperties.GetAutomationId((Control)w.FocusManager!.GetFocusedElement()!));}
- Check(order.SequenceEqual(["refresh","tool-Codex","tool-Claude","tool-Antigravity"]),"tab order with three tools "+string.Join(",",order));
+ Check(order.SequenceEqual(["refresh","tool-Claude","tool-Antigravity","tool-Codex"]),"tab order with three tools "+string.Join(",",order));
  Press(w,"tool-Codex");Check(w.Tool==QuotaToolId.Codex&&app.Controller.Prefs.SelectedTool=="codex"&&Texts(w).Contains("重置机会"),"to Codex");
  Press(w,"tool-Claude");Check(w.Tool==QuotaToolId.Claude&&app.Controller.Prefs.SelectedTool=="claude","to Claude, remembered");
- Check(app.TrayTip=="Looppix Meter\nCodex：72.0% 剩余 · 每周额度\nClaude：38.0% 剩余 · 5 小时额度\nAntigravity：46.0% 剩余 · Claude 与 GPT 模型 · 5 小时额度"&&app.Controller.TrayTool?.Id==QuotaToolId.Claude,"tray lists three tools: "+app.TrayTip);
+ Check(app.TrayTip=="Looppix Meter\nClaude：38.0% 剩余 · 5 小时额度\nAntigravity：46.0% 剩余 · Claude 与 GPT 模型 · 5 小时额度\nCodex：72.0% 剩余 · 每周额度"&&app.Controller.TrayTool?.Id==QuotaToolId.Claude,"tray lists three tools: "+app.TrayTip);
  // Which tools have a tab.
- app.Controller.SetAntigravityEnabled(false);w.Refresh();Jobs();Check(Tabs(w).SequenceEqual(["tool-Codex","tool-Claude"])&&w.Tool==QuotaToolId.Claude,"two tabs without Antigravity");
+ app.Controller.SetAntigravityEnabled(false);w.Refresh();Jobs();Check(Tabs(w).SequenceEqual(["tool-Claude","tool-Codex"])&&w.Tool==QuotaToolId.Claude,"two tabs without Antigravity");
  app.Controller.SetClaudeEnabled(false);w.Refresh();Jobs();Check(!w.TabsVisible&&Tabs(w).Length==0&&w.Tool==QuotaToolId.Codex&&Texts(w).Contains("CODEX"),"Codex alone keeps the old header");w.Close();
- Scenes.Claude(app,"missing");app.Controller.Prefs.ClaudePath=null;w=Open();Check(Tabs(w).SequenceEqual(["tool-Codex","tool-Antigravity"])&&w.Tool==QuotaToolId.Codex,"no tab while Claude cannot be found");w.Close();
+ Scenes.Claude(app,"missing");app.Controller.Prefs.ClaudePath=null;w=Open();Check(Tabs(w).SequenceEqual(["tool-Antigravity","tool-Codex"])&&w.Tool==QuotaToolId.Codex,"no tab while Claude cannot be found");w.Close();
  // Other weekly groups are named and follow the common one; a very long name is cut but complete in the tooltip.
  Scenes.Claude(app,"groups");w=Open();var all=Texts(w).ToList();Check(all.IndexOf("5 小时额度")<all.IndexOf("每周额度")&&all.IndexOf("每周额度")<all.IndexOf("每周额度 · Model A")&&all.Contains("当前关注 · Claude · 每周额度 · Model A"),"weekly groups in order and named");w.Close();
  // Every state has its own words, and none of them shows a number as if it were current.
@@ -633,7 +635,7 @@ void QuotaSettings(){
  s.RefreshColors();s.RefreshStatus();Jobs();Check(By<CheckBox>(s,"alert-low").IsChecked==true&&By<CheckBox>(s,"alert-recovery") is {IsChecked:true,IsEnabled:true}&&saves==2,"rebuild keeps the choices without saving");
  Toggle(s,"alert-low");Check(p is {LowQuotaAlerts:false,RecoveryAlerts:false}&&By<CheckBox>(s,"alert-recovery") is {IsChecked:false,IsEnabled:false}&&saves==3,"no first notice, no second one");
  // Claude cannot be found: no tab in the panel, but the group with everything needed is here.
- Check(!app.Controller.ClaudeVisible&&By<CheckBox>(s,"claude-on").IsChecked==false&&Says(s,"claude-status")=="当前状态：没有找到 Claude Code。已安装的话，请在下面选择 claude.exe。"&&By<Button>(s,"claude-pick").IsEffectivelyVisible&&By<Button>(s,"claude-folder-pick").IsEffectivelyVisible,"claude group is there without Claude");
+ Check(!app.Controller.ClaudeVisible&&By<CheckBox>(s,"claude-on").IsChecked==false&&Says(s,"claude-status")=="当前状态：没有找到 Claude Code。已安装的话，请在“高级”里选择 claude.exe。"&&s.IsOpen("Claude")&&By<Button>(s,"claude-pick").IsEffectivelyVisible&&By<Button>(s,"claude-folder-pick").IsEffectivelyVisible,"claude group is there without Claude");
  Check(AutomationProperties.GetHelpText(By<CheckBox>(s,"claude-on"))=="通过 Claude Code 读取，不读登录信息，不消耗额度。"&&Says(s,"claude-path")=="自动查找"&&Says(s,"claude-folder")=="默认位置"&&Spoken(s,"claude-path")=="Claude Code 程序，自动查找"&&Says(s,"claude-path-problem") is null&&Says(s,"claude-folder-problem") is null,"claude group by default");
  Toggle(s,"claude-on");Check(p.ClaudeEnabled==true&&saves==4&&Says(s,"claude-status")!.StartsWith("当前状态：没有找到 Claude Code"),"switched on by hand, still not found");
  // Real files and folders of this check, then ones that cannot be used.
@@ -651,8 +653,24 @@ void QuotaSettings(){
  // Pictures of the other states, and a background change ticks the box without counting as a choice.
  foreach(var (scene,part) in new[]{("ready","当前状态：留意用量"),("paused","关掉再打开"),("login","请先在 Claude Code 登录"),("unavailable","暂时读不到")}){
   saves=0;Scenes.Claude(app,scene,_=>saves++);s=new SettingsWindow(app);s.Show();Jobs();Check(By<CheckBox>(s,"claude-on").IsChecked==true&&Says(s,"claude-status")!.Contains(part)&&saves==0,"claude settings "+scene+": "+Says(s,"claude-status"));
-  app.Controller.Claude.SetEnabled(false,userAction:false);s.RefreshStatus();Jobs();Check(By<CheckBox>(s,"claude-on").IsChecked==false&&saves==0&&app.Controller.Prefs.ClaudeEnabled is null,"background change is not a choice");
-  Toggle(s,"claude-on");Toggle(s,"claude-on");s.RefreshStatus();Check(saves==2&&app.Controller.Prefs.ClaudeEnabled==false&&Says(s,"claude-status")=="当前状态：已关闭","switched off by hand");s.Close();
+  // Trouble that the folded choices may help with opens them; otherwise they stay away. The user may fold them again.
+  var trouble=scene is "login" or "unavailable";Check(s.IsOpen("Claude")==trouble&&By<Button>(s,"claude-pick").IsEffectivelyVisible==trouble&&By<Button>(s,"claude-folder-auto").IsEffectivelyVisible==trouble&&AutomationProperties.GetName(By<Button>(s,"more-Claude"))=="Claude 高级选项，"+(trouble?"已展开":"已收起"),"claude choices with "+scene);
+  Check(!s.IsOpen("Codex")&&!s.IsOpen("Antigravity"),"claude "+scene+" leaves the other groups folded");
+  Press(s,"more-Claude");s.RefreshStatus();s.RefreshColors();Jobs();Check(s.IsOpen("Claude")!=trouble&&By<Button>(s,"claude-pick").IsEffectivelyVisible!=trouble&&saves==0,"the user's folding stays with "+scene);
+  s.SetOpen("Claude",false);app.Controller.Claude.SetEnabled(false,userAction:false);s.RefreshStatus();Jobs();Check(By<CheckBox>(s,"claude-on").IsChecked==false&&saves==0&&app.Controller.Prefs.ClaudeEnabled is null,"background change is not a choice");
+  Check(s.IsOpen("Claude")!=trouble,"not found opens the choices, unless the user folded them during the trouble before");
+  Toggle(s,"claude-on");Toggle(s,"claude-on");s.SetOpen("Claude",false);s.RefreshStatus();Jobs();Check(!s.IsOpen("Claude"),"switched off by hand stays folded");Check(saves==2&&app.Controller.Prefs.ClaudeEnabled==false&&Says(s,"claude-status")=="当前状态：已关闭","switched off by hand");s.Close();
+  s=new SettingsWindow(app);s.Show();Jobs();Check(!s.IsOpen("Claude")&&!By<Button>(s,"claude-pick").IsEffectivelyVisible,"settings opened with Claude switched off stay folded");s.Close();
+ }
+ // The same from an open window: a chosen program or folder that goes missing, but not while Claude is switched off.
+ foreach(var lost in new[]{"program","folder"}){
+  Scenes.Claude(app,lost=="program"?"missing":"ready");var c=app.Controller;var gone=false;c.ConfigDirValid=_=>!gone;
+  if(lost=="program"){c.SetClaudeEnabled(false);}else c.Prefs.ClaudeConfigDir=@"D:\示例\登录资料";
+  s=new SettingsWindow(app);s.Show();Jobs();Check(!s.IsOpen("Claude"),"folded before the "+lost+" is lost");
+  if(lost=="program")c.SetClaudeEnabled(true);else gone=true;
+  s.RefreshStatus();Jobs();Check(s.IsOpen("Claude")&&Says(s,lost=="program"?"claude-path-problem":"claude-folder-problem") is not null,"lost "+lost+" opens the choices and is explained");
+  Check(lost!="program"||Says(s,"claude-status")=="当前状态：没有找到 Claude Code。请在“高级”里重新选择。","status points to the folded part");
+  c.SetClaudeEnabled(false);s.SetOpen("Claude",false);s.RefreshStatus();Jobs();Check(!s.IsOpen("Claude"),"lost "+lost+" is no trouble once switched off");s.Close();
  }
  app.PrepareVisualCheck();
 }
@@ -664,7 +682,7 @@ void SettingsPage(){
  void Key1(Window w,Control c,Key key,PhysicalKey physical){c.Focus(NavigationMethod.Tab);w.KeyPress(key,RawInputModifiers.None,physical,null);w.KeyRelease(key,RawInputModifiers.None,physical,null);Jobs();}
  app.PrepareVisualCheck();var s=new SettingsWindow(app);s.Show();Jobs();
  var titles=s.GetVisualDescendants().OfType<Border>().Select(b=>AutomationProperties.GetAutomationId(b)).Where(x=>x?.StartsWith("group-")==true).ToArray();
- Check(titles.SequenceEqual(["group-常用","group-外观","group-额度提醒","group-Codex","group-Claude","group-Antigravity","group-网络纯净度","group-软件更新"]),"settings groups "+string.Join(",",titles));
+ Check(titles.SequenceEqual(["group-常用","group-外观","group-额度提醒","group-Claude","group-Antigravity","group-Codex","group-网络纯净度","group-软件更新"]),"settings groups "+string.Join(",",titles));
  Check(!s.IsOpen("Codex")&&!s.IsOpen("Antigravity")&&!By<Button>(s,"codex-pick").IsEffectivelyVisible&&!By<Button>(s,"records-pick").IsEffectivelyVisible&&!By<Button>(s,"agy-pick").IsEffectivelyVisible,"advanced choices start folded");
  var more=By<Button>(s,"more-Codex");Check(AutomationProperties.GetName(more)=="Codex 高级选项，已收起","folded state is spoken");
  Key1(s,more,Key.Enter,PhysicalKey.Enter);Check(s.IsOpen("Codex")&&new[]{"codex-pick","codex-auto","records-pick","records-auto"}.All(id=>By<Button>(s,id).IsEffectivelyVisible)&&AutomationProperties.GetName(more)=="Codex 高级选项，已展开"&&more.IsFocused,"advanced opens by keyboard and keeps focus");
@@ -971,11 +989,11 @@ static class Scenes {
  static MeterWindow ClaudePanel(MeterApp app,string scene,double? minutes=null,string tool="claude"){Claude(app,scene);if(minutes is {} m)app.Controller.DemoEstimate=Demo.Estimate(m);return After(app,Panel(app,tool:tool));}
  // Longer than any line, to show how names and paths are shortened.
  static MeterWindow LongGroup(MeterApp app){var s=Demo.Claude("groups").Snapshot!;Fresh(app,claude:new ClaudeService(s with{Windows=s.Windows.Select(w=>w.Bucket=="Model A"?w with{Bucket="A model family with an unusually long display name"}:w).ToList()}));return After(app,Panel(app,tool:"claude"));}
- public static SettingsWindow ClaudeSettings(MeterApp app,string scene,bool chosen,bool alerts){
+ public static SettingsWindow ClaudeSettings(MeterApp app,string scene,bool chosen,bool alerts,bool open=false){
   Claude(app,scene);var c=app.Controller;
   if(chosen){c.ConfigDirValid=_=>true;c.Prefs.ClaudePath=@"D:\示例软件\命令行工具\Claude Code\versions\2.1.0\claude.exe";c.Prefs.ClaudeConfigDir=@"D:\示例资料\工作账号\Claude Code\一个名字很长的登录资料文件夹\.claude";}
   if(alerts)c.SetQuotaAlerts(true,true);
-  return After(app,new SettingsWindow(app));
+  var w=new SettingsWindow(app);if(open)w.SetOpen("Claude",true);return After(app,w);
  }
  // Shows the whole page at once, so nothing is skipped for being below the fold.
  public static void Stretch(Window w){w.MaxHeight=double.PositiveInfinity;var view=w.GetVisualDescendants().OfType<ScrollViewer>().First();w.Height=view.TranslatePoint(default,w)!.Value.Y+((Control)view.Content!).DesiredSize.Height;Dispatcher.UIThread.RunJobs();}
@@ -1038,7 +1056,9 @@ static class Scenes {
   ("codex-estimate",()=>ClaudePanel(app,"ready",95,"codex")),
   ("antigravity-estimate",()=>ClaudePanel(app,"ready",95,"antigravity")),
   ("settings-full-claude",()=>ClaudeSettings(app,"ready",false,false)),
-  ("settings-full-claude-chosen",()=>ClaudeSettings(app,"ready",true,true)),
+  ("settings-full-claude-chosen",()=>ClaudeSettings(app,"ready",true,true,open:true)),
+  ("settings-full-claude-open",()=>ClaudeSettings(app,"ready",false,false,open:true)),
+  ("settings-full-claude-none",()=>{Fresh(app);return new SettingsWindow(app);}),
   ("settings-full-claude-missing",()=>ClaudeSettings(app,"missing",true,false)),
   ("settings-full-claude-paused",()=>ClaudeSettings(app,"paused",false,true)),
   ..Demo.UpdateScenes.Select(scene=>("settings-full-update-"+scene,(Func<Window>)(()=>Update(app,scene))))
@@ -1119,8 +1139,8 @@ static class OwnerPreview {
   foreach(var theme in new[]{"dark","light"})foreach(var (file,scene,size,group) in new[]{
    ("1-Claude页带用完时间","claude-estimate","standard",""),("2-Claude多组每周额度","claude-groups","standard",""),("3-Claude已暂停","claude-paused","standard",""),("4-Claude未登录","claude-login","standard",""),("5-Claude找不到","claude-missing","standard",""),
    ("6-三标签最大字号","claude-estimate","extraLarge",""),("7-Codex页带用完时间","codex-estimate","standard",""),("8-Antigravity页带用完时间","antigravity-estimate","standard",""),
-   ("9-设置-额度提醒-默认","settings-claude","standard","额度提醒"),("10-设置-额度提醒-打开","settings-claude-chosen","standard","额度提醒"),("11-设置-Claude-默认","settings-claude","standard","Claude"),("12-设置-Claude-已选路径","settings-claude-chosen","standard","Claude"),
-   ("13-设置-Claude-找不到","settings-claude-missing","standard","Claude"),("14-Claude暂时读不到","claude-unavailable","standard",""),("15-Claude已过期","claude-stale","standard",""),("16-Claude不完整","claude-incomplete","standard",""),("17-最大字号-已暂停","claude-paused","extraLarge",""),("18-最大字号-设置-Claude-已选路径","settings-claude-chosen","extraLarge","Claude")}){
+   ("9-设置-额度提醒-默认","settings-claude","standard","额度提醒"),("10-设置-额度提醒-打开","settings-claude-chosen","standard","额度提醒"),("11-设置-Claude-收起","settings-claude","standard","Claude"),("19-设置-Claude-展开","settings-claude-open","standard","Claude"),("20-设置-Claude-没有自动找到","settings-claude-none","standard","Claude"),("12-设置-Claude-展开已选路径","settings-claude-chosen","standard","Claude"),
+   ("13-设置-Claude-所选程序找不到自动展开","settings-claude-missing","standard","Claude"),("14-Claude暂时读不到","claude-unavailable","standard",""),("15-Claude已过期","claude-stale","standard",""),("16-Claude不完整","claude-incomplete","standard",""),("17-最大字号-已暂停","claude-paused","extraLarge",""),("18-最大字号-设置-Claude-已选路径","settings-claude-chosen","extraLarge","Claude")}){
    var p=app.Controller.Prefs;p.Theme=theme;p.FontSize=size;p.Background="solid";app.ApplyTheme();Dispatcher.UIThread.RunJobs();
    var window=Scenes.All(app).First(x=>x.Name==(group==""?scene:scene.Replace("settings-","settings-full-"))).Open();window.SetRenderScaling(2);window.Show();Dispatcher.UIThread.RunJobs();
    if(group!=""){var view=window.GetVisualDescendants().OfType<ScrollViewer>().First();var target=window.GetVisualDescendants().OfType<Border>().First(b=>AutomationProperties.GetAutomationId(b)=="group-"+group);view.Offset=new Vector(0,target.TranslatePoint(default,window)!.Value.Y-90);Dispatcher.UIThread.RunJobs();}

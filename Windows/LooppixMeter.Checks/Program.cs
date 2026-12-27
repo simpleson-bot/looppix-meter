@@ -357,6 +357,10 @@ if mode=='tree':
   var tDisabled=new QuotaToolStatus(QuotaToolId.Antigravity,"Antigravity",false,false,MeterState.Red,snap10,"已关闭","");
   var tOffline=new QuotaToolStatus(QuotaToolId.Codex,"Codex",true,false,MeterState.Offline,snap80,"当前没有网络","");
   Check(QuotaSummary.SelectTrayTool([tCodex,tAgy])?.Id==QuotaToolId.Antigravity&&QuotaSummary.TrayState([tCodex,tAgy])==MeterState.Yellow,"tray picks lowest enabled valid tool");
+  {
+   QuotaToolStatus Same(QuotaToolId id)=>tCodex with{Id=id};var three=new[]{Same(QuotaToolId.Claude),Same(QuotaToolId.Antigravity),Same(QuotaToolId.Codex)};
+   Check(QuotaSummary.SelectTrayTool(three)?.Id==QuotaToolId.Codex&&QuotaSummary.SelectTrayTool(three.Reverse())?.Id==QuotaToolId.Codex&&QuotaSummary.SelectTrayTool(three[..2])?.Id==QuotaToolId.Claude&&QuotaSummary.SelectTrayTool([three[1],three[0]])?.Id==QuotaToolId.Claude,"equal tools: tray choice does not depend on the order shown");
+  }
   Check(QuotaSummary.SelectTrayTool([tCodex,tDisabled])?.Id==QuotaToolId.Codex,"tray ignores disabled tool");
   Check(QuotaSummary.SelectTrayTool([tOffline,tDisabled]) is null&&QuotaSummary.TrayState([tOffline,tDisabled])==MeterState.Unavailable,"tray uses grey when no valid enabled tool");
   var oldJson="{\"Theme\":\"dark\",\"FontSize\":\"large\",\"ShowPercentage\":true}";
