@@ -9,6 +9,10 @@ for theme in ['light', 'dark']:
     assert all(bound == bounds[0] for bound in bounds), (theme, bounds)
     assert bounds[0]['width'] == 340, (theme, bounds)
     print(theme, 'all four font sizes:', bounds[0])
+    tasks = [metrics[theme+'-tasks-font-'+size] for size in ['small', 'standard', 'large', 'extraLarge']]
+    assert tasks[0]['width'] == 340 and all(item == tasks[0] for item in tasks), (theme, tasks)
+    assert metrics[theme+'-summary-tasks-full'] == metrics[theme+'-summary-full'], 'single task leaves an empty row'
+    print(theme, 'task titles at all four font sizes:', tasks[0])
     controlNames = [theme+'-controls-'+size for size in ['small','standard','large','extraLarge']]
     if all(name in metrics for name in controlNames):
         controls = [metrics[name] for name in controlNames]

@@ -271,7 +271,7 @@ struct SettingsPlace: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(label).font(.system(size: model.scaled(11), weight: .medium))
                 Text(verbatim: shown).font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme))
-                    .lineLimit(1).truncationMode(.middle).help(shown)
+                    .lineLimit(3).fixedSize(horizontal: false, vertical: true).help(shown)
             }.accessibilityElement(children: .ignore).accessibilityLabel(label + "，" + shown)
             if let problem { SettingsProblem(model: model, text: problem) }
         }

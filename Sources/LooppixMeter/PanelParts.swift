@@ -153,8 +153,9 @@ struct DistributionCard: View {
                         ForEach(Array(parts.enumerated()), id: \.element.id) { index, part in row(part, index: index) }
                     }
                 } else { empty }
-            }.padding(.horizontal, 8).padding(.vertical, 6).frame(height: 55, alignment: .top)
+            }.padding(.horizontal, 8).padding(.vertical, 6).frame(height: cardHeight, alignment: .top)
              .background(UsagePalette.surface(scheme)).clipShape(RoundedRectangle(cornerRadius: 10))
+             .onChange(of: cardHeight) { _, _ in model.onChange?() }
              .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(MeterInk.separator(scheme).opacity(0.6), lineWidth: 0.5))
         }
     }
@@ -204,6 +205,9 @@ struct DistributionCard: View {
                 .font(.system(size: model.scaled(10.5))).buttonStyle(.plain).fixedSize()
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
+    // Reserve two lines for task titles without changing height between text sizes.
+    private var rowHeight: CGFloat { grouping == .tasks ? 36 : 18 }
+    private var cardHeight: CGFloat { 19 + max(36, rowHeight * (parts.count > 2 ? 2 : 1)) }
     private func row(_ part: UsageDistribution.Part, index: Int) -> some View {
         let percentage = UsageAnalysisModel.percentage(part.tokens, of: distribution.total)
         let name = TaskUsageSummary.shortPaths(in: part.title)
@@ -212,9 +216,12 @@ struct DistributionCard: View {
             HStack(spacing: 4) {
                 RoundedRectangle(cornerRadius: 1.5).fill(ink(index)).frame(width: 6, height: 6)
                     .overlay(RoundedRectangle(cornerRadius: 1.5).strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.5)).accessibilityHidden(true)
-                Text(part.title).font(.system(size: model.scaled(10.5))).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                Text(part.title).font(.system(size: model.scaled(10.5)))
+                    .lineLimit(grouping == .tasks ? 2 : 1).allowsTightening(true)
+                    .minimumScaleFactor(min(1, 9.5 / model.scaled(10.5)))
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Text(percentage).font(.system(size: model.scaled(12), weight: .semibold)).monospacedDigit().fixedSize().foregroundStyle(ink(index, text: true))
-            }.frame(height: 18).contentShape(Rectangle())
+            }.frame(height: rowHeight).contentShape(Rectangle())
         }.buttonStyle(.plain).modifier(MeterHover())
          .help(details.joined(separator: "\n"))
          .accessibilityLabel(name + "，" + percentage)

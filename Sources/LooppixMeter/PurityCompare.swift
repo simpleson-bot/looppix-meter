@@ -91,19 +91,21 @@ struct PurityCompareSection: View {
                 if !model.comparisonOpen { folded(items) }
                 Text(model.comparisonOpen ? "收起" : "展开").font(.system(size: model.scaled(11))).fixedSize()
                 Image(systemName: model.comparisonOpen ? "chevron.up" : "chevron.down").font(.system(size: model.scaled(9), weight: .semibold))
-            }.padding(.horizontal, 12).frame(height: 36)
+            }.padding(.horizontal, 12).frame(minHeight: 36)
              .background(UsagePalette.surface(scheme)).clipShape(RoundedRectangle(cornerRadius: 10)).contentShape(Rectangle())
         }.buttonStyle(.plain)
          .accessibilityLabel(CompareText.summary(items, open: model.comparisonOpen))
          .accessibilityAddTraits(.isHeader)
     }
-    // The best of them. The name gives way first, then the score stands alone.
+    // Give the name the width above the score when the summary is folded.
     @ViewBuilder private func folded(_ items: [PurityComparisonItem]) -> some View {
         if let best = CompareText.best(items), let score = best.score {
-            Text(best.displayName).font(.system(size: model.scaled(10.5))).foregroundStyle(MeterInk.secondary(scheme))
-                .lineLimit(1).truncationMode(.tail)
-            Text((items.count > 1 ? "最干净 " : "") + String(score)).font(.system(size: model.scaled(10.5), weight: .semibold))
-                .monospacedDigit().foregroundStyle(ink(best.grade)).fixedSize()
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(best.displayName).font(.system(size: model.scaled(10.5))).foregroundStyle(MeterInk.secondary(scheme))
+                    .lineLimit(3).multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                Text((items.count > 1 ? "最干净 " : "") + String(score)).font(.system(size: model.scaled(10.5), weight: .semibold))
+                    .monospacedDigit().foregroundStyle(ink(best.grade)).fixedSize()
+            }.padding(.vertical, 4)
         }
     }
     private func list(_ items: [PurityComparisonItem]) -> some View {
@@ -152,10 +154,13 @@ private struct PurityCompareRow: View {
         HStack(alignment: .center, spacing: 4) {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
-                    if editing { nameField } else { heading }
+                    // Keep the label's footprint while editing a multi-line name.
+                    heading.opacity(editing ? 0 : 1).accessibilityHidden(editing)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .overlay { if editing { nameField } }
                     Spacer(minLength: 2)
                     result
-                }.frame(height: 26)
+                }.frame(minHeight: 26)
                 facts
             }.modifier(CompareSpoken(text: editing ? nil : CompareText.spoken(item)))
             tools
@@ -163,7 +168,8 @@ private struct PurityCompareRow: View {
     }
     private var heading: some View {
         HStack(spacing: 6) {
-            Text(item.displayName).font(.system(size: model.scaled(12), weight: .semibold)).lineLimit(1).help(item.displayName)
+            Text(item.displayName).font(.system(size: model.scaled(12), weight: .semibold))
+                .lineLimit(3).fixedSize(horizontal: false, vertical: true).help(item.displayName)
             if item.isCleanest {
                 Text("最干净").font(.system(size: model.scaled(10), weight: .semibold)).foregroundStyle(ink(.aPlus)).fixedSize()
                     .padding(.horizontal, 6).padding(.vertical, 1).background(ink(.aPlus).opacity(0.14)).clipShape(Capsule())

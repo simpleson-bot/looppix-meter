@@ -30,7 +30,8 @@ struct ProjectRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(name).font(.system(size: meter.scaled(12), weight: .medium)).lineLimit(1)
+                Text(name).font(.system(size: meter.scaled(12), weight: .medium))
+                    .lineLimit(4).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 if let share { Text(share).monospacedDigit().font(.system(size: meter.scaled(10.5))).fixedSize() }
             }
