@@ -33,7 +33,7 @@ public sealed class MeterApp:Application {
         if(Program.Preview&&Program.PreviewUpdate is {} scene)Demo.Update(Controller.Updates,scene);
         if(Program.Preview&&Program.PreviewOpen=="settings")ShowSettings();
         if(Program.Preview&&Program.PreviewOpen?.StartsWith("weekly")==true)ShowWeekly();
-        if(Program.Preview&&Program.PreviewOpen=="compare"){Demo.Compare(Controller,5);panel?.OpenPurity();}
+        if(Program.Preview&&Program.PreviewOpen=="compare"){Demo.Compare(Controller,5);Controller.CompareOpen=true;panel?.OpenPurity();}
     }base.OnFrameworkInitializationCompleted();}
     bool OnQuotaAlerts(IReadOnlyList<QuotaAlert> alerts){
         if(exiting||Program.Preview||alerts.Count==0)return false;
@@ -81,7 +81,7 @@ public sealed class MeterApp:Application {
     internal SettingsWindow? Settings=>settings;
     // The latest way in counts, also when the window is already open. From the panel, settings take its place on the
     // screen; afterwards only the user moves them. From the tray they open in the middle.
-    public void ShowSettings(bool focusKey=false,bool fromPanel=false){
+    public void ShowSettings(bool focusKey=false,bool fromPanel=false,string? group=null){
         FinishSwitch();
         if(settings is null){
             var created=settings=new SettingsWindow(this);
@@ -96,7 +96,7 @@ public sealed class MeterApp:Application {
         }
         window.Show();if(window.WindowState==WindowState.Minimized)window.WindowState=WindowState.Normal;
         if(place is not null)Placement.Beside(window,Placement.Visible(place),SettingsWindow.FullSize);
-        window.Activate();if(focusKey)window.FocusKey();
+        window.Activate();if(focusKey)window.FocusKey();if(group is not null)window.FocusGroup(group);
         if(!covered)return;
         // Drawn first, then shown below the panel, and only then the panel goes: the desktop never shows through.
         var turn=++switchTurn;
@@ -177,6 +177,8 @@ public sealed partial class MeterController: IAsyncDisposable {
     public bool HasPurityKey=>Purity.HasKey;
     public bool CanClearPurityKey=>Purity.CanClearKey;
     public PurityKeyState PurityKeyState=>Purity.KeyState;
+    // Folded at every start; kept here, so it outlives the page and the panel, and never written to the settings.
+    internal bool CompareOpen;
     public IReadOnlyList<PurityComparisonItem> PurityComparisons=>Purity.Comparison.Items;
     public string? SaveError {get;private set;}
     public event Action? Changed;

@@ -86,7 +86,7 @@ sealed partial class MeterWindow:Window {
             if(claude){
                 if(state==MeterState.Missing)empty.Children.Add(Ui.Button(app,"打开设置",()=>app.ShowSettings(fromPanel:true)));
                 if(state is MeterState.Missing or MeterState.Login)empty.Children.Add(Ui.Button(app,"安装与登录说明 ↗",()=>Ui.OpenUrl("https://code.claude.com/docs/zh-CN/setup")));
-            }else if(!codex){if(state is MeterState.Login or MeterState.UpdateRequired)empty.Children.Add(Ui.Button(app,"安装与登录说明 ↗",()=>Ui.OpenUrl("https://antigravity.google/docs/install/")));}else if(state is MeterState.Missing or MeterState.Login)empty.Children.Add(Ui.Button(app,"打开 Codex／安装指引 ↗",()=>_ =M.OpenCodex()));foreach(var b in empty.Children.OfType<Button>())b.Margin=Out(left:5);parts.Add(empty);
+            }else if(!codex){if(state is MeterState.Login or MeterState.UpdateRequired)empty.Children.Add(Ui.Button(app,"安装与登录说明 ↗",()=>Ui.OpenUrl("https://antigravity.google/docs/install/")));}else if(state is MeterState.Missing or MeterState.Login){if(state==MeterState.Missing)empty.Children.Add(Ui.Button(app,"打开设置",()=>app.ShowSettings(fromPanel:true,group:"Codex")));empty.Children.Add(Ui.Button(app,"打开 Codex／安装指引 ↗",()=>_ =M.OpenCodex()));}foreach(var b in empty.Children.OfType<Button>())b.Margin=Out(left:5);parts.Add(empty);
         }
         if(claude){if(snapshot is not null&&snapshot.Windows.Count>0)parts.Add(ClaudeCard(snapshot,state.IsQuota()||state==MeterState.Incomplete));}
         else if(!codex){if(snapshot is not null&&snapshot.Windows.Count>0)parts.AddRange(Groups(snapshot,state.IsQuota()||state==MeterState.Incomplete));}
@@ -98,7 +98,13 @@ sealed partial class MeterWindow:Window {
         }
         if(claude)parts.Add(ClaudeDistribution());
         if(codex){var (distribution,spare)=Distribution();parts.Add(distribution);reserve=spare;}
-        var update=snapshot is null?"尚未获取额度":(state.IsQuota()||state==MeterState.Incomplete?"更新于 ":"上次更新 ")+snapshot.FetchedAt.ToLocalTime().ToString("HH:mm");var line=Ui.Row(Ui.Text(app,codex?"用量 · 近 7 天":claude?state.IsQuota()&&snapshot?.Incomplete==true?"有一部分额度没读到":"":"只读额度，不统计 Token",10,color:secondary),Ui.Text(app,update,10,color:secondary));line.Height=18;line.Margin=new Thickness(0,6,0,0);parts.Add(line);
+        var update=Ui.Text(app,snapshot is null?"尚未获取额度":(state.IsQuota()||state==MeterState.Incomplete?"更新于 ":"上次更新 ")+snapshot.FetchedAt.ToLocalTime().ToString("HH:mm"),10,color:secondary);update.HorizontalAlignment=HorizontalAlignment.Right;
+        var note=Ui.Text(app,codex?"用量 · 近 7 天":!claude?"只读额度，不统计 Token":M.ClaudeUsage.Incomplete?"部分记录读不到，只统计了已知用量":"本机 Claude Code 记录，不等于会员额度",10,color:secondary);if(claude)AutomationProperties.SetAutomationId(note,"token-note");
+        // One line where both fit; at the larger sizes the time goes below.
+        note.Measure(Size.Infinity);update.Measure(Size.Infinity);var together=note.DesiredSize.Width+10+update.DesiredSize.Width<=296;note.Height=update.Height=18;
+        var line=together?(Control)Ui.Row(note,update):Ui.Column(note,update);
+        if(claude&&state.IsQuota()&&snapshot?.Incomplete==true){var missing=Ui.Text(app,"有一部分额度没读到",10,color:secondary);missing.Height=18;line=Ui.Column(missing,line);}
+        line.Margin=new Thickness(0,6,0,0);parts.Add(line);
         return (parts,reserve);
     }
     void Present(Control root,IBrush background){
@@ -150,9 +156,7 @@ sealed partial class MeterWindow:Window {
     string ResetText(ResetCredits? credits){if(credits is null)return "当前账号暂未提供重置机会信息。";var text=credits.Count is {} n?$"可用 {n} 次\n":"可用次数未提供\n";if(credits.Expirations.Count==0)return text+"到期时间未提供。";return text+string.Join("\n",credits.Expirations.Take(8).Select((d,i)=>$"第{i+1}次 · "+(d?.ToLocalTime().ToString("M月d日 HH:mm")??"到期时间未提供")+(d is not null?(d<=DateTimeOffset.Now?" 已到期，请刷新核对":" 到期"):"")));}
     // Spare is the room the other list (projects or tasks) would need, so that switch does not move the panel either.
     (Control Section,double Spare) Distribution(){var recent=UsageSummary.Filter(M.Usage.Tasks,7,DateTimeOffset.Now).Where(x=>x.Tokens.Total>0).ToList();long total=recent.Sum(x=>x.Tokens.Total);List<UsagePart> Parts(bool byTask)=>UsageSummary.Compact(byTask?recent.OrderByDescending(x=>x.Tokens.Total).ThenBy(x=>x.Id,StringComparer.Ordinal).Select(x=>new UsagePart(x.Id,x.Title,x.Tokens.Total,x.Instruction?.Text??"这条旧记录没有可靠关联的指令。")).ToList():UsageSummary.Projects(recent)).ToList();var parts=Parts(tasks);int Rows(int count)=>Math.Max(1,(count+1)/2);var rows=Rows(parts.Count);var spare=(Math.Max(rows,Rows(Parts(!tasks).Count))-rows)*18;
-        var switches=new StackPanel{Orientation=Orientation.Horizontal,Children={Ui.Button(app,tasks?"项目":"✓ 项目",()=>{tasks=false;Refresh();},10.5),Ui.Button(app,tasks?"✓ 任务":"任务",()=>{tasks=true;Refresh();},10.5)}};
-        // The tick moves with the choice; the ids do not, so the keyboard stays on the button.
-        switches.Margin=Out(right:5);foreach(var (i,id,name) in new[]{(0,"by-project","项目"),(1,"by-task","任务")}){AutomationProperties.SetAutomationId(switches.Children[i],id);AutomationProperties.SetName(switches.Children[i],name+(tasks==(i==1)?"，已选中":""));}
+        var switches=Ui.Segments(app,24,10.5,8,("by-project","项目",!tasks,()=>{tasks=false;Refresh();}),("by-task","任务",tasks,()=>{tasks=true;Refresh();}));
         var section=new StackPanel{Margin=new Thickness(0,6,0,0),Children={Ui.Row(ToAnalysis(QuotaToolId.Codex),switches)}};
         section.Children.Add(Shares(parts,total,rows,M.IndexedAt is null?"正在整理本机任务记录…":M.Usage.Files==0?"暂未找到可读取的任务记录":"近 7 天暂无已结算用量",
             "近 7 天 · 本机输入＋输出 Token（含缓存），不等于会员额度扣减。",part=>app.ShowAnalysis(!tasks&&!part.Other?part.Id:null,tasks&&!part.Other?part.Id:null,QuotaToolId.Codex)));
@@ -165,8 +169,7 @@ sealed partial class MeterWindow:Window {
         if(gap is null)parts=UsageSummary.Compact(ClaudeUsageSummary.Projects(ClaudeUsageSummary.Filter(M.ClaudeUsage.Result!.Rows,7,now)));
         var card=Shares(parts,parts.Sum(x=>x.Total),Math.Max(1,(parts.Count+1)/2),gap??"","近 7 天 · 本机 Claude Code 记录，不等于会员额度。\n总量＝输入＋缓存写入＋缓存读取＋输出，网页版和其他电脑不算。",
             part=>app.ShowAnalysis(part.Other?null:part.Id,tool:QuotaToolId.Claude));
-        var note=Ui.Text(app,M.ClaudeUsage.Incomplete?"部分记录读不到，只统计了已知用量":"本机 Claude Code 记录，不等于会员额度",10,color:secondary);note.Margin=new Thickness(0,5,0,0);AutomationProperties.SetAutomationId(note,"token-note");
-        var section=Ui.Column(Ui.Row(ToAnalysis(QuotaToolId.Claude),Ui.Text(app,"近 7 天",10,color:secondary)),card,note);section.Margin=new Thickness(0,6,0,0);return section;
+        var section=Ui.Column(Ui.Row(ToAnalysis(QuotaToolId.Claude),Ui.Text(app,"近 7 天",10,color:secondary)),card);section.Margin=new Thickness(0,6,0,0);return section;
     }
     // One bar for all, then up to four parts in two columns, for either tool.
     Control Shares(List<UsagePart> parts,long total,int rows,string nothing,string help,Action<UsagePart> open){

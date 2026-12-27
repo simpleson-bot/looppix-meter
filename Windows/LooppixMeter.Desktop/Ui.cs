@@ -44,6 +44,16 @@ static class Ui {
         var (fill,edge,hover,pressed)=app.Dark?("#34363A","#5F6167","#45484E","#2C2E31"):("#F3F3F0","#BDBEC3","#E6E7E3","#DADBD7");
         b.Background=Brush(fill);b.BorderBrush=Brush(edge);States(b,Brush(hover),Brush(pressed),Brush(edge));AutomationProperties.SetAutomationId(b,id);return b;
     }
+    // One of a few, all in view: the chosen one is raised. The ids stay the same, so a rebuild can find the button again.
+    public static Border Segments(MeterApp app,double height,double size,double side,params (string Id,string Text,bool On,Action Choose)[] choices){
+        var row=new StackPanel{Orientation=Orientation.Horizontal};
+        foreach(var (id,text,on,choose) in choices){
+            var b=Button(app,text,choose,size);b.Height=height-4;b.Padding=new Thickness(side,0);b.CornerRadius=new CornerRadius(6);b.VerticalContentAlignment=VerticalAlignment.Center;
+            b.Content=Text(app,text,size,on,on?Ink(app.Dark):Secondary(app.Dark));if(on)b.Background=Brush(app.Dark?"#45474D":"#FFFFFF");
+            AutomationProperties.SetName(b,text+(on?"，已选中":""));AutomationProperties.SetAutomationId(b,id);row.Children.Add(b);
+        }
+        return new(){Background=Brush(app.Dark?"#252629":"#E6E6E3"),CornerRadius=new CornerRadius(8),Padding=new Thickness(2),Height=height,Child=row,VerticalAlignment=VerticalAlignment.Top};
+    }
     // The edge and rounded corners of the windows that have no title bar.
     public static Border Frame(MeterApp app,IBrush background,Control child)=>new(){Background=background,CornerRadius=new CornerRadius(14),BorderBrush=Brush(app.Dark?"#55565A":"#CCCCCF"),BorderThickness=new Thickness(.5),Child=child,ClipToBounds=true};
     // Marks that stand for "good" or "new", readable on both surfaces.

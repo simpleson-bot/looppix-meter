@@ -26,15 +26,7 @@ sealed class AnalysisWindow:Window {
     }
     void Switch(QuotaToolId next){if(next==tool)return;tool=next;project=detail=null;resetScroll=true;Refresh();}
     // Same look as the tabs in the panel, in the same order.
-    Control Tools(){
-        var row=new StackPanel{Orientation=Orientation.Horizontal};
-        foreach(var id in new[]{QuotaToolId.Claude,QuotaToolId.Codex}){
-            var on=id==tool;var b=Ui.Button(app,id.DisplayName(),()=>Switch(id));b.Padding=new Thickness(12,2);b.CornerRadius=new CornerRadius(6);b.VerticalContentAlignment=VerticalAlignment.Center;
-            b.Content=Ui.Text(app,id.DisplayName(),11,on,on?Ui.Ink(app.Dark):Ui.Secondary(app.Dark));if(on)b.Background=Ui.Brush(app.Dark?"#45474D":"#FFFFFF");
-            Avalonia.Automation.AutomationProperties.SetName(b,id.DisplayName()+(on?"，已选中":""));Avalonia.Automation.AutomationProperties.SetAutomationId(b,"usage-"+id);row.Children.Add(b);
-        }
-        return new Border{Background=Ui.Brush(app.Dark?"#252629":"#E6E6E3"),CornerRadius=new CornerRadius(8),Padding=new Thickness(2),Height=30,Child=row,VerticalAlignment=VerticalAlignment.Top};
-    }
+    Control Tools()=>Ui.Segments(app,30,11,12,new[]{QuotaToolId.Claude,QuotaToolId.Codex}.Select(id=>("usage-"+id,id.DisplayName(),id==tool,(Action)(()=>Switch(id)))).ToArray());
     void Rebuild(){var previousOffset=resetScroll?Vector.Zero:RankScroll?.Offset??Vector.Zero;resetScroll=false;var m=app.Controller;Background=Ui.Brush(Ui.Surface(app.Dark));var recent=UsageSummary.Filter(m.Usage.Tasks,days,DateTimeOffset.Now);var all=recent.Sum(x=>x.Tokens.Total);var selected=recent.Where(x=>project is null||x.Project==project).ToList();var total=selected.Sum(x=>x.Tokens.Total);
         var root=new Grid{RowDefinitions=new RowDefinitions("78,*,Auto")};
         var filter=new ComboBox{ItemsSource=new[]{"今天","近 7 天","近 30 天","全部"},SelectedIndex=days switch{1=>0,30=>2,0=>3,_=>1},Width=112,Height=30,MinHeight=0,FontSize=11*m.Prefs.FontScale};
@@ -50,8 +42,8 @@ sealed class AnalysisWindow:Window {
         foreach(var part in UsageSummary.Projects(recent))projects.Children.Add(ProjectButton(part.Title,part.Id,part.Total,UsageSummary.Percentage(part.Total,all),recent.Count(x=>x.Project==part.Id)+" 次任务"));
         split.Children.Add(new ScrollViewer{Content=projects,Background=Ui.Brush(app.Dark?"#242528":"#EEEEF0")});
         var right=new Grid{RowDefinitions=new RowDefinitions("76,22,*,Auto")};Grid.SetColumn(right,1);split.Children.Add(right);
-        var modes=new StackPanel{Orientation=Orientation.Horizontal,Children={Ui.Button(app,conversations?"按任务":"✓ 按任务",()=>{conversations=false;resetScroll=true;detail=null;Refresh();}),Ui.Button(app,conversations?"✓ 按对话":"按对话",()=>{conversations=true;resetScroll=true;detail=null;Refresh();})}};
-        modes.Margin=new Thickness(0,0,-5,0);foreach(var (mode,id,name) in new[]{(0,"usage-by-task","按任务"),(1,"usage-by-conversation","按对话")}){Avalonia.Automation.AutomationProperties.SetAutomationId(modes.Children[mode],id);Avalonia.Automation.AutomationProperties.SetName(modes.Children[mode],name+(conversations==(mode==1)?"，已选中":""));}
+        void Mode(bool by){conversations=by;resetScroll=true;detail=null;Refresh();}
+        var modes=Ui.Segments(app,28,11,10,("usage-by-task","按任务",!conversations,()=>Mode(false)),("usage-by-conversation","按对话",conversations,()=>Mode(true)));
         var summary=Ui.Row(Ui.Column(Ui.Text(app,project is null?"全部项目":UsageSummary.ProjectName(project),17,true),Ui.Text(app,selected.Count==0?"":total.ToString("N0")+" Token · "+selected.Count+" 次任务已结算",11,color:Ui.Secondary(app.Dark))),modes);summary.Margin=new Thickness(20,12);right.Children.Add(summary);
         var denominator=Ui.Row(Ui.Text(app,"按用量从高到低",10,color:Ui.Secondary(app.Dark)),Ui.Text(app,project is null?"占全部项目 Token":"占当前项目 Token",10,color:Ui.Secondary(app.Dark)));denominator.Margin=new Thickness(20,0,20,4);Grid.SetRow(denominator,1);right.Children.Add(denominator);
         denominator.IsVisible=selected.Count>0;

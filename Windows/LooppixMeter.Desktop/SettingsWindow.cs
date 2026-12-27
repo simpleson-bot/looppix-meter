@@ -46,6 +46,15 @@ sealed partial class SettingsWindow:Window {
         if(saveStatus is not null){saveStatus.Text=app.Controller.SaveError??"";saveStatus.IsVisible=app.Controller.SaveError is not null;}
         ShowAlerts();ShowClaude();ShowKeyStatus();ShowUpdates();
     }
+    // Opened to choose a program: its folded choices are open and in view, the keyboard on the arrow that folds them.
+    internal void FocusGroup(string group){
+        SetOpen(group,true);
+        Avalonia.Threading.Dispatcher.UIThread.Post(()=>{
+            if(!IsVisible||scroll is null||root.GetVisualDescendants().OfType<Control>().FirstOrDefault(c=>AutomationProperties.GetAutomationId(c)=="group-"+group) is not {} card)return;
+            UpdateLayout();(group=="Codex"?codexMore:group=="Claude"?claudeMore:agyMore)?.Toggle.Focus();
+            if(card.TranslatePoint(default,(Visual)scroll.Content!) is {} at)scroll.Offset=new Vector(0,Math.Min(Math.Max(0,at.Y-36),Math.Max(0,scroll.Extent.Height-scroll.Viewport.Height)));
+        },Avalonia.Threading.DispatcherPriority.Loaded);
+    }
     public void FocusKey()=>Avalonia.Threading.Dispatcher.UIThread.Post(()=>{keyInput?.BringIntoView();keyInput?.Focus();},Avalonia.Threading.DispatcherPriority.Loaded);
     string AgyStatus{get{var agy=app.Controller.Antigravity.Status;return "当前状态："+agy.StatusTitle+(agy.State==MeterState.Missing?"。"+agy.StatusDetail:"");}}
     string KeyStatus=>app.Controller.PurityKeyState switch {PurityKeyState.Ready=>"已保存",PurityKeyState.Unreadable=>"无法读取",_=>"未填写"};

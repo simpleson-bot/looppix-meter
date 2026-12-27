@@ -6,9 +6,10 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using LooppixMeter.Core;
 namespace LooppixMeter.Desktop;
-// The exits checked since the program started, right below the button. Addresses are never shown here, not even masked.
+// The exits checked since the program started, at the end of the page, folded until asked for. Addresses are never shown here, not even masked.
 sealed partial class MeterWindow {
     // While a name is being typed the page is not rebuilt: that would take the text box away together with unfinished
     // Chinese input. The rebuild waits until the name is done, and until a click that ended it has reached its button.
@@ -42,16 +43,49 @@ sealed partial class MeterWindow {
     Control? Comparison(){
         var items=M.PurityComparisons;if(renaming is not null&&items.All(x=>x.Id!=renaming)){renaming=null;nameBox=null;}
         if(items.Count==0)return null;
-        var secondary=Ui.Secondary(app.Dark);
-        var clear=Ui.Button(app,"清空",()=>{M.ClearPurityComparisons();Refresh();FocusById("purity-check");if(IsVisible)PositionAtTray();},11,"删掉下面全部记录");clear.Margin=new Thickness(0,0,-5,0);AutomationProperties.SetName(clear,"清空本次检测对比");AutomationProperties.SetAutomationId(clear,"compare-clear");
-        var title=Ui.Text(app,"本次检测对比",12,true);AutomationProperties.SetHeadingLevel(title,2);
+        var secondary=Ui.Secondary(app.Dark);var open=M.CompareOpen;
+        var all=new StackPanel{Spacing=6,Margin=new Thickness(0,4,0,2),Children={CompareToggle(items,open)}};AutomationProperties.SetAutomationId(all,"compare");
+        // Folded away means not there at all, so Tab cannot get into it.
+        if(!open)return all;
+        var clear=Ui.Button(app,"清空",()=>{M.ClearPurityComparisons();Refresh();FocusById("purity-check");if(IsVisible)PositionAtTray();},11,"删掉下面全部记录");clear.Margin=Out(right:5);AutomationProperties.SetName(clear,"清空本次检测对比");AutomationProperties.SetAutomationId(clear,"compare-clear");
         var rows=new StackPanel{Spacing=5};
         foreach(var item in items){if(rows.Children.Count>0)rows.Children.Add(new Border{Height=1,Background=Ui.Brush(app.Dark?"#3A3B3E":"#E5E5E7")});rows.Children.Add(CompareRow(item));}
         var card=Ui.Card(app,rows);card.Padding=new Thickness(12,6);
-        var all=new StackPanel{Spacing=6,Margin=new Thickness(0,4,0,2),Children={
-            Ui.Column(Ui.Row(title,clear),Ui.Wrapped(app,"换节点后再检测一次，就会加到这里",10.5,secondary)),
-            card,Ui.Wrapped(app,"只留最近 5 条，不写入电脑，退出软件就清空",10,secondary)}};
-        AutomationProperties.SetAutomationId(all,"compare");return all;
+        all.Children.Add(Ui.Row(Ui.Text(app,"换节点后再检测一次，就会加到这里",10.5,color:secondary),clear));all.Children.Add(card);all.Children.Add(Ui.Wrapped(app,"只留最近 5 条，不写入电脑，退出软件就清空",10,secondary));
+        return all;
+    }
+    // One line, all of it a button: how many exits there are, the best of them while folded, and which way it goes.
+    Button CompareToggle(IReadOnlyList<PurityComparisonItem> items,bool open){
+        var secondary=Ui.Secondary(app.Dark);var font=M.Prefs.FontScale;double Wide(Control c){c.Measure(Size.Infinity);return c.DesiredSize.Width;}
+        var title=Ui.Text(app,"本次检测对比",12,true);var count=Ui.Text(app,$"{items.Count} 条",10.5,color:secondary);count.Margin=new Thickness(6,0,0,0);
+        var way=new StackPanel{Orientation=Orientation.Horizontal,Spacing=5,Margin=new Thickness(10,0,0,0),Children={Ui.Text(app,open?"收起":"展开",11),Ui.Icon(app,open?Icons.Up:Icons.Down,9)}};
+        var line=new Grid{ColumnDefinitions=new ColumnDefinitions("Auto,Auto,*,Auto")};void Put(Control c,int at){Grid.SetColumn(c,at);line.Children.Add(c);}Put(title,0);Put(count,1);Put(way,3);
+        var b=Ui.Button(app,"",ToggleCompare);b.Height=36;b.Padding=new Thickness(12,0);b.CornerRadius=new CornerRadius(10);b.Background=Ui.Brush(app.Dark?"#252629":"#FFFFFF");b.HorizontalContentAlignment=HorizontalAlignment.Stretch;b.VerticalContentAlignment=VerticalAlignment.Center;b.Content=line;
+        // Between equals, or with nothing scored, there is no best one to name; a single exit simply is the one.
+        var best=items.FirstOrDefault(x=>x.IsCleanest)??(items.Count==1&&items[0].Score is not null?items[0]:null);var words="";
+        if(best?.Score is {} score){
+            var name=ShownName(best);var label=items.Count>1?"最干净 ":"";words="，"+(label==""?"":"最干净的是 ")+$"{name}，{score} 分";
+            if(!open){
+                var tag=Ui.Text(app,label+score,10.5,true,GradeColor(best.Grade,app.Dark));var who=Ui.Text(app,name,10.5,color:secondary);who.Margin=new Thickness(0,0,6,0);
+                var room=Width-44-24-Wide(title)-Wide(count)-Wide(way)-Wide(tag)-10;var fits=Wide(who)<=room;
+                // Fewer than three characters of a name say nothing; then the score stands alone.
+                var pair=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};if(fits||room>=6+42*font){who.MaxWidth=Math.Max(0,room-6);pair.Children.Add(who);}pair.Children.Add(tag);Put(pair,2);
+                ToolTip.SetTip(b,name+$"，{score} 分"+(label==""?"":"，最干净"));
+            }
+        }
+        AutomationProperties.SetName(b,$"本次检测对比，{items.Count} 条{words}，{(open?"已展开":"已收起")}");AutomationProperties.SetAutomationId(b,"compare-toggle");AutomationProperties.SetHeadingLevel(b,2);return b;
+    }
+    internal void ToggleCompare(){
+        if(Renaming)EndRename(true);
+        M.CompareOpen=!M.CompareOpen;Refresh();FocusById("compare-toggle");if(IsVisible)PositionAtTray();
+        if(!M.CompareOpen)return;
+        // The list opens below the fold: show as much of it as there is room for, its own line at the top at most.
+        Dispatcher.UIThread.Post(()=>{
+            if(!IsVisible||!M.CompareOpen||page?.Content is not Visual content)return;UpdateLayout();
+            if(this.GetVisualDescendants().OfType<Control>().FirstOrDefault(c=>AutomationProperties.GetAutomationId(c)=="compare") is not {} all||all.TranslatePoint(default,content) is not {} top)return;
+            var end=top.Y+all.Bounds.Height+8-page.Viewport.Height;
+            page.Offset=new Vector(0,Math.Max(0,Math.Min(top.Y-8,Math.Max(page.Offset.Y,end))));
+        },DispatcherPriority.Loaded);
     }
     // A line is two rows of text high; its two buttons stand at the right and use that whole height.
     const double ToolWidth=28,ToolHeight=32,ToolsWidth=2*ToolWidth-4;

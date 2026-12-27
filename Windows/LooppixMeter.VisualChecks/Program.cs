@@ -559,6 +559,8 @@ void Interactions(){
  WeeklyPicture();
  WeeklySources();
  Keyboard();
+ Folding();
+ CodexSettings();
  Comparing();
  SettingsPlace();
  Updates();
@@ -663,7 +665,7 @@ void ClaudeTokens(){
  // Other ranges and the other tool. Codex is as before.
  a.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex=0;Jobs();Check(Texts(a).Contains("3,050,000 Token · 70 条回复 · 含缓存 82%"),"today only");
  a.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex=3;Jobs();Check(a.GetVisualDescendants().OfType<Spoken>().Count()==18,"all days");
- Click(By<Button>(a,"usage-Codex")!);Check(a.Tool==QuotaToolId.Codex&&Texts(a).Contains("按每次具体任务查看 Token")&&Texts(a).Contains("✓ 按任务")&&Texts(a).Contains("按 Codex 工作目录")&&Texts(a).Any(t=>t.Contains("次任务已结算")),"over to Codex");
+ Click(By<Button>(a,"usage-Codex")!);Check(a.Tool==QuotaToolId.Codex&&Texts(a).Contains("按每次具体任务查看 Token")&&AutomationProperties.GetName(By<Button>(a,"usage-by-task")!)=="按任务，已选中"&&AutomationProperties.GetName(By<Button>(a,"usage-by-conversation")!)=="按对话"&&!Texts(a).Any(t=>t.Contains("✓"))&&Texts(a).Contains("按 Codex 工作目录")&&Texts(a).Any(t=>t.Contains("次任务已结算")),"over to Codex");
  Click(By<Button>(a,"usage-Claude")!);Check(a.Tool==QuotaToolId.Claude&&AutomationProperties.GetName(By<Button>(a,"usage-Claude")!)=="Claude，已选中"&&AutomationProperties.GetName(By<Button>(a,"usage-Codex")!)=="Codex","and back, spoken");
  foreach(var (scene,says) in new[]{("busy","正在整理本机 Claude Code 记录…"),("none","没有找到 Claude Code 记录"),("unreadable","Claude Code 记录暂时读不到")}){c.DemoClaudeUsage=Demo.ClaudeUse(scene);a.Refresh();Jobs();Check(Texts(a).Contains(says)&&!Texts(a).Any(t=>t.StartsWith("0 Token")),"claude analysis "+scene+" shows no zero");}
  c.DemoClaudeUsage=Demo.ClaudeUse("ready");c.SetClaudeEnabled(false);a.Refresh();Jobs();Check(Texts(a).Contains("已关闭 Claude 读取")&&!Texts(a).Contains("41.0%")&&By<Button>(a,"usage-settings") is not null,"switched off: nothing left on show, and the way to settings");a.Close();Jobs();
@@ -922,7 +924,7 @@ void SettingsBack(){
 // The comparison on the network page: what a line says, and typing a name while everything around it goes on.
 void Comparing(){
  void Jobs(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}
- app.PrepareVisualCheck();var c=app.Controller;Scenes.Run(app,PurityState.Ready,Demo.Purity(PurityGrade.A) with{Ip="203.0.113.99",CountryCode=null,Region=null,City=null,Provider=null});
+ app.PrepareVisualCheck();var c=app.Controller;c.CompareOpen=true;Scenes.Run(app,PurityState.Ready,Demo.Purity(PurityGrade.A) with{Ip="203.0.113.99",CountryCode=null,Region=null,City=null,Provider=null});
  var w=new MeterWindow(app);w.OpenPurity();w.Show();Jobs();
  void Changed(){w.Refresh();}c.Changed+=Changed;
  Control[] Part()=>w.GetVisualDescendants().OfType<Control>().Where(x=>Scenes.Compared(x)&&x.IsEffectivelyVisible).ToArray();
@@ -976,20 +978,75 @@ void Comparing(){
  var last=c.PurityComparisons[^1].Id;var next=c.PurityComparisons[^2].Id;By<Button>("compare-remove-"+last).Focus(NavigationMethod.Tab);Hit(Key.Enter,PhysicalKey.Enter);Check(c.PurityComparisons.All(x=>x.Id!=last)&&Focus()=="compare-remove-"+next,"delete moves on to the next line, focus "+Focus());
  c.DemoClock+=TimeSpan.FromMinutes(5);w.Refresh();Jobs();By<Button>("compare-clear").Focus(NavigationMethod.Tab);Hit(Key.Enter,PhysicalKey.Enter);Check(c.PurityComparisons.Count==0&&Part().Length==0&&c.Purity.Result is not null&&Focus()=="purity-check","clear leaves the result, focus "+Focus());
  Hit(Key.Escape,PhysicalKey.Escape);Check(!w.PurityOpen&&w.IsVisible,"esc leaves the page as before");c.Changed-=Changed;w.Close();app.PrepareVisualCheck();
- // Always right below the button, or below the progress that follows it; the result comes after, the disclaimer last.
- foreach(var (scene,lines) in new[]{("one",1),("five",5),("running",5),("failed",5),("previous",5)}){
+ // Always the last part, with only the disclaimer below it where there is one; folded or not makes no difference.
+ foreach(var (scene,lines) in new[]{("one",1),("five",5),("running",5),("failed",5),("previous",5),("folded-one",0),("folded",0),("folded-running",0),("folded-failed",0),("folded-previous",0)}){
   w=(MeterWindow)Scenes.All(app).First(x=>x.Name=="purity-compare-"+scene).Open();w.Show();Jobs();
   var body=(StackPanel)w.GetVisualDescendants().OfType<StackPanel>().First(p=>AutomationProperties.GetAutomationId(p)=="compare").Parent!;var parts=body.Children.ToList();
   var at0=parts.FindIndex(p=>AutomationProperties.GetAutomationId(p)=="compare");var button=parts.FindIndex(p=>p.GetSelfAndVisualDescendants().Any(b=>b is Button&&AutomationProperties.GetAutomationId((Button)b)=="purity-check"));
-  Check(at0==button+(scene=="running"?2:1)&&Math.Abs(parts[at0].Bounds.Top-parts[at0-1].Bounds.Bottom-12)<=.5,$"comparison place while {scene}: {button} {at0} {parts[at0].Bounds.Top-parts[at0-1].Bounds.Bottom:F1}");
-  Check(scene is "running" or "failed"?at0==parts.Count-1:parts.Count>at0+2&&parts[^1] is TextBlock{Text:{} end}&&end.StartsWith("结果仅供参考"),"what follows the comparison while "+scene);
+  var bare=scene.EndsWith("running")||scene.EndsWith("failed");
+  Check((!bare||at0==button+(scene.EndsWith("running")?2:1))&&Math.Abs(parts[at0].Bounds.Top-parts[at0-1].Bounds.Bottom-12)<=.5,$"comparison place while {scene}: {button} {at0} {parts[at0].Bounds.Top-parts[at0-1].Bounds.Bottom:F1}");
+  Check(bare?at0==parts.Count-1:at0==parts.Count-2&&at0>button+2&&parts[at0-1] is TextBlock{Text:{} fine}&&fine.StartsWith("运营商")&&parts[^1] is TextBlock{Text:{} end}&&end.StartsWith("结果仅供参考"),"what is around the comparison while "+scene);
   var tools=w.GetVisualDescendants().OfType<Button>().Where(b=>AutomationProperties.GetAutomationId(b) is {} id&&(id.StartsWith("compare-rename-")||id.StartsWith("compare-remove-"))).ToArray();
   Rect At(Visual v)=>new Rect(v.Bounds.Size).TransformToAABB(v.TransformToVisual(w)!.Value);
   Check(tools.Length==lines*2&&tools.All(b=>b.Bounds.Width>=28&&b.Bounds.Height>=32)&&tools.Zip(tools.Skip(1)).All(p=>!At(p.First).Inflate(-.1).Intersects(At(p.Second))),"every line shown, its buttons large and apart: "+scene);
-  // By keyboard: button, clear, then line by line, and only then the result. A running check has its button off.
-  w.FocusById(scene=="running"?"purity-back":"purity-check");var order=new List<string>();for(var i=0;i<lines*2+1;i++){Hit(Key.Tab,PhysicalKey.Tab);order.Add(Focus()??"");}
-  Check(order.SequenceEqual(app.Controller.PurityComparisons.SelectMany(x=>new[]{"compare-rename-"+x.Id,"compare-remove-"+x.Id}).Prepend("compare-clear")),"keyboard order while "+scene+": "+string.Join(' ',order.Take(4)));
+  // By keyboard: the line itself, clear, then line by line. Folded, Tab goes on to the start of the page.
+  w.FocusById("compare-toggle");var order=new List<string>();for(var i=0;i<(lines==0?1:lines*2+1);i++){Hit(Key.Tab,PhysicalKey.Tab);order.Add(Focus()??"");}
+  Check(lines==0?!order[0].StartsWith("compare-"):order.SequenceEqual(app.Controller.PurityComparisons.SelectMany(x=>new[]{"compare-rename-"+x.Id,"compare-remove-"+x.Id}).Prepend("compare-clear")),"keyboard order while "+scene+": "+string.Join(' ',order.Take(4)));
   w.Close();Jobs();
+ }
+ app.PrepareVisualCheck();
+}
+// The comparison folds into one line, remembered while the program runs and nowhere else.
+void Folding(){
+ void Jobs(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}
+ var saves=0;app.PrepareVisualCheck(saveAction:_=>saves++);var c=app.Controller;Scenes.Run(app,PurityState.Ready,Demo.PurityScene("partial").Result! with{Ip="203.0.113.11"});c.ClearPurityComparisons();
+ var w=new MeterWindow(app);w.OpenPurity();w.Show();w.MaxHeight=420;Jobs();void Changed()=>w.Refresh();c.Changed+=Changed;
+ Control? Find(string id)=>w.GetVisualDescendants().OfType<Control>().FirstOrDefault(x=>AutomationProperties.GetAutomationId(x)==id);
+ string? Focus()=>w.FocusManager?.GetFocusedElement() is Control f?AutomationProperties.GetAutomationId(f):null;string Said()=>AutomationProperties.GetName(Find("compare-toggle")!)!;
+ string[] Texts()=>Find("compare")!.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsEffectivelyVisible).Select(t=>t.Text??"").ToArray();
+ void Hit(Key key,PhysicalKey physical){w.KeyPress(key,RawInputModifiers.None,physical,null);w.KeyRelease(key,RawInputModifiers.None,physical,null);Jobs();}
+ ScrollViewer View()=>w.GetVisualDescendants().OfType<ScrollViewer>().First();Rect At(Control x)=>new Rect(x.Bounds.Size).TransformToAABB(x.TransformToVisual(w)!.Value);
+ void Click(Control x){var at=At(x).Center;w.MouseDown(at,MouseButton.Left);w.MouseUp(at,MouseButton.Left);Jobs();}
+ Check(Find("compare") is null,"nothing compared, no line");Demo.Compare(c,1);Jobs();
+ Check(!c.CompareOpen&&Texts().SequenceEqual(["本次检测对比","1 条","展开","日本 1","96"])&&Said()=="本次检测对比，1 条，日本 1，96 分，已收起","one exit: "+Said()+" "+string.Join('|',Texts()));
+ c.ClearPurityComparisons();Demo.Compare(c,5);Jobs();var best=c.PurityComparisons.First(x=>x.IsCleanest);
+ Check(Texts().SequenceEqual(["本次检测对比","5 条","展开","日本 1","最干净 96"])&&Said()=="本次检测对比，5 条，最干净的是 日本 1，96 分，已收起"&&Find("compare-clear") is null&&Find("compare-rename-"+best.Id) is null,"folded: "+Said()+" "+string.Join('|',Texts()));
+ // The whole line is the button, also by Enter and Space; the list comes into view and the line stays there.
+ Check(Math.Abs(Find("compare-toggle")!.Bounds.Width-296)<=.5&&Find("compare-toggle")!.Bounds.Height>=32,"the whole line can be pressed");
+ foreach(var (key,physical) in new[]{(Key.Enter,PhysicalKey.Enter),(Key.Space,PhysicalKey.Space)}){
+  View().Offset=default;Jobs();((Button)Find("compare-toggle")!).Focus(NavigationMethod.Tab);Hit(key,physical);
+  Check(c.CompareOpen&&Focus()=="compare-toggle"&&Said().EndsWith("，已展开")&&Texts().Contains("收起")&&Find("compare-clear") is not null,key+" opens, "+Focus()+" "+Said());
+  var line=At(Find("compare-toggle")!);var row=At(Find("compare-rename-"+best.Id)!);var whole=At(Find("compare")!);Check(line.Top>=0&&row.Bottom<=w.Bounds.Height&&(whole.Bottom<=w.Bounds.Height||line.Top<=12),$"{key}: the list is in view, {line.Top:F0} {row.Bottom:F0} {whole.Bottom:F0}/{w.Bounds.Height:F0}");
+  Hit(key,physical);Check(!c.CompareOpen&&Focus()=="compare-toggle"&&Find("compare-clear") is null&&At(Find("compare-toggle")!).Bottom<=w.Bounds.Height,key+" folds again");}
+ // By mouse, and with room for everything the page does not scroll.
+ Find("compare-toggle")!.BringIntoView();Jobs();Click(Find("compare-toggle")!);Check(c.CompareOpen,"a click opens");
+ // Remembered over the page, the panel, a new panel and a new check; the settings hear nothing of it.
+ w.ClosePurity();Jobs();w.OpenPurity();Jobs();Check(Find("compare-clear") is not null,"open after leaving the page");w.Hide();Jobs();w.Show();Jobs();Check(Find("compare-clear") is not null,"open after hiding the panel");
+ c.DemoClock+=TimeSpan.FromMinutes(5);c.DemoCheck=()=>Task.FromResult(Demo.PurityScene("two-exits"));_=c.CheckPurityAsync();Scenes.Until(()=>!c.Purity.Busy);Jobs();Check(Find("compare-clear") is not null,"open after another check");
+ var other=new MeterWindow(app);other.OpenPurity();other.Show();Jobs();Check(other.GetVisualDescendants().OfType<Button>().Any(b=>AutomationProperties.GetAutomationId(b)=="compare-clear"),"open in a new panel");other.Close();Jobs();Check(saves==0&&!System.Text.Json.JsonSerializer.Serialize(c.Prefs).Contains("ompare"),"not written down");
+ // Folding while a name is typed keeps the name, by mouse as by code.
+ w.MaxHeight=2000;Jobs();var id=c.PurityComparisons[1].Id;w.BeginRename(c.PurityComparisons[1]);Jobs();w.KeyTextInput("收起前");Jobs();Click(Find("compare-toggle")!);
+ Check(!c.CompareOpen&&!w.Renaming&&c.PurityComparisons.Single(x=>x.Id==id).DisplayName=="收起前"&&Find("compare-name") is null&&Focus()=="compare-toggle","folding saves the name, focus "+Focus());
+ // A name that does not fit is left out or shortened, the score never; the tooltip has it whole.
+ c.RenamePurityComparison(c.PurityComparisons.First(x=>x.IsCleanest).Id,"名字特别特别长的一条备用线路甲");Jobs();
+ Check(Texts().Any(t=>t.StartsWith("最干净 "))&&(ToolTip.GetTip(Find("compare-toggle")!) as string)!.StartsWith("名字特别特别长的一条备用线路甲，"),"long name: "+ToolTip.GetTip(Find("compare-toggle")!));
+ Check(!Said().Contains("203.")&&!Texts().Any(t=>t.Contains("203.")),"no address in the line");
+ c.Changed-=Changed;w.Close();app.PrepareVisualCheck();Check(!app.Controller.CompareOpen,"folded at the next start");
+}
+// Codex not found: from the page straight to where its program is chosen.
+void CodexSettings(){
+ void Jobs(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}
+ foreach(var state in new[]{MeterState.Missing,MeterState.Login}){
+  var m=new MeterService(_=>throw new ReaderException(state));m.Refresh();Scenes.Until(()=>!m.Busy);app.PrepareVisualCheck(codex:m);app.Controller.Prefs.SelectedTool="codex";
+  app.ShowPanel();Jobs();if(app.Panel?.IsVisible!=true){app.ShowPanel();Jobs();}
+  var open=app.Panel!.GetVisualDescendants().OfType<Button>().FirstOrDefault(b=>AutomationProperties.GetName(b)=="打开设置");Check((open is not null)==(state==MeterState.Missing),"way to settings when Codex is "+state);
+  if(open is not null){
+   open.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));Jobs();var s=app.Settings!;
+   var pick=s.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetAutomationId(b)=="codex-pick");var at=new Rect(pick.Bounds.Size).TransformToAABB(pick.TransformToVisual(s)!.Value);
+   Check(s.IsOpen("Codex")&&pick.IsEffectivelyVisible&&new Rect(s.Bounds.Size).Contains(at)&&s.FocusManager?.GetFocusedElement() is Button f&&AutomationProperties.GetAutomationId(f)=="more-Codex","settings show the choice of codex.exe, "+at);
+   app.LeaveSettings();Jobs();Scenes.Until(()=>app.Settings is null);Jobs();
+  }
+  app.Panel?.Close();Jobs();
  }
  app.PrepareVisualCheck();
 }
@@ -1113,7 +1170,8 @@ void WeeklyPicture(){
  foreach(var (use,words) in new[]{(Demo.Weekly("weekly-none"),"近 7 天没有"),(new IndexResult([],0,0,0,0,0),"暂未找到可读取")}){
   c.Usage=use;w.Refresh();Jobs();Check(Reason()?.StartsWith(words)==true&&!By<Button>(w,"weekly-copy").IsEnabled&&!By<Button>(w,"weekly-save").IsEnabled&&!By<Image>(w,"weekly-picture").IsEffectivelyVisible,"no data: "+Reason());got=null;w.Copy();Check(got is null,"nothing to copy");}
  c.Usage=Demo.Weekly("weekly-partial");w.Refresh();Jobs();Check(Reason() is null&&Hint()!.StartsWith("部分任务记录不完整")&&Words(WeeklyCard.Build(Report(c.Usage),true)).Any(t=>t.Contains("不完整")),"incomplete week is marked in the window and on the picture");
- c.Usage=Demo.Tasks();w.Refresh();Jobs();Check(Hint()!.Contains("记录还比较少"),"few records");w.Close();Jobs();
+ // Two tasks are few at any hour; the six of the demo fall on two days when this runs before six in the morning.
+ c.Usage=Demo.Tasks() with{Tasks=Demo.Tasks().Tasks.Take(2).ToList()};w.Refresh();Jobs();Check(Hint()?.Contains("记录还比较少")==true,"few records: "+Hint());w.Close();Jobs();
  // The card itself, with ordinary and extreme contents: nothing cut, overlapping or faint.
  var noon=new DateTimeOffset(new DateTime(2026,1,3,12,0,0));SettledTask Task1(string project,long tokens,int ago=0)=>new(project+ago,"x",project,noon.AddDays(-ago).AddHours(-1),noon.AddDays(-ago),new(tokens));
  IndexResult Of(params SettledTask[] tasks)=>new([..tasks],1,0,0,0,0);
@@ -1295,8 +1353,8 @@ static class Scenes {
  static MeterWindow Tokens(MeterApp app,string scene){Claude(app,"ready");app.Controller.DemoClaudeUsage=Demo.ClaudeUse(scene);return After(app,Panel(app,tool:"claude"));}
  public static bool Compared(Visual v)=>v.GetSelfAndVisualAncestors().OfType<Control>().Any(c=>AutomationProperties.GetAutomationId(c)=="compare");
  // state: running, failed without any result, or previous, with the result from before.
- static MeterWindow Compare(MeterApp app,int count,bool rename=false,string state=""){
-  Fresh(app);Check(app,PurityState.Ready,Demo.PurityScene("partial").Result! with{Ip="203.0.113.11"});if(state=="failed")Fresh(app);var c=app.Controller;c.ClearPurityComparisons();Demo.Compare(c,count);
+ static MeterWindow Compare(MeterApp app,int count,bool rename=false,string state="",bool open=true){
+  Fresh(app);Check(app,PurityState.Ready,Demo.PurityScene("partial").Result! with{Ip="203.0.113.11"});if(state=="failed")Fresh(app);var c=app.Controller;c.ClearPurityComparisons();Demo.Compare(c,count);c.CompareOpen=open;
   if(state is "failed" or "previous")Check(app,PurityState.Failed,null);
   if(state=="running"){c.DemoClock+=TimeSpan.FromMinutes(5);var never=new TaskCompletionSource<(PurityState,PurityResult?)>();c.DemoReport=null;c.DemoCheck=()=>never.Task;_=c.CheckPurityAsync();Until(()=>c.DemoReport is not null);foreach(var i in new[]{4,0,3})c.DemoReport!(Demo.Step(Demo.PurityScene("partial").Result!.Sites[i]));}
   var w=After(app,Panel(app,true));
@@ -1346,6 +1404,12 @@ static class Scenes {
   ("purity-compare-one",()=>Compare(app,1)),
   ("purity-compare-five",()=>Compare(app,5)),
   ("purity-compare-renaming",()=>Compare(app,5,rename:true)),
+  ("purity-compare-folded",()=>Compare(app,5,open:false)),
+  ("purity-compare-folded-one",()=>Compare(app,1,open:false)),
+  ("purity-compare-folded-long",()=>{var w=Compare(app,5,open:false);var c=app.Controller;c.RenamePurityComparison(c.PurityComparisons.First(x=>x.IsCleanest).Id,"名字特别特别长的一条备用线路甲");w.Refresh();return w;}),
+  ("purity-compare-folded-running",()=>Compare(app,5,state:"running",open:false)),
+  ("purity-compare-folded-failed",()=>Compare(app,5,state:"failed",open:false)),
+  ("purity-compare-folded-previous",()=>Compare(app,5,state:"previous",open:false)),
   ("purity-compare-running",()=>Compare(app,5,state:"running")),
   ("purity-compare-failed",()=>Compare(app,5,state:"failed")),
   ("purity-compare-previous",()=>Compare(app,5,state:"previous")),
@@ -1523,8 +1587,8 @@ static class OwnerPreview {
    Shoot("1-设置-顶部","settings-tools");Shoot("2-设置-滚动后","settings-tools",act:w=>w.GetVisualDescendants().OfType<ScrollViewer>().First().Offset=new Vector(0,520));
    Shoot("3-周报-隐藏项目名","weekly");Shoot("4-周报-显示项目名","weekly-names");Shoot("5-周报-没有数据","weekly-none");Shoot("6-周报-记录不完整","weekly-partial");Shoot("7-周报-最大字号","weekly-partial","extraLarge");Shoot("8-用量分析-分享周报按钮","analysis");
    void Below(Window w)=>w.GetVisualDescendants().OfType<ScrollViewer>().First().ScrollToEnd();
-   Shoot("11-网络页对比-1条","purity-compare-one");Shoot("12-网络页对比-5条","purity-compare-five");Shoot("13-网络页对比-改名中","purity-compare-renaming");
-   Shoot("14-网络页对比-最大字号","purity-compare-five","extraLarge");Shoot("15-网络页对比-矮屏","purity-compare-five",act:w=>{w.MaxHeight=420;Dispatcher.UIThread.RunJobs();});Shoot("16-网络页对比-矮屏-滚到底","purity-compare-five",act:w=>{w.MaxHeight=420;Dispatcher.UIThread.RunJobs();Below(w);});
+   Shoot("20-网络页对比-收起","purity-compare-folded");Shoot("21-网络页对比-收起-检测中","purity-compare-folded-running");Shoot("11-网络页对比-1条","purity-compare-one");Shoot("12-网络页对比-5条","purity-compare-five");Shoot("13-网络页对比-改名中","purity-compare-renaming");
+   Shoot("14-网络页对比-最大字号","purity-compare-five","extraLarge");Shoot("15-网络页对比-矮屏","purity-compare-five",act:w=>{w.MaxHeight=420;Dispatcher.UIThread.RunJobs();((MeterWindow)w).ToggleCompare();((MeterWindow)w).ToggleCompare();});Shoot("16-网络页对比-矮屏-滚到底","purity-compare-five",act:w=>{w.MaxHeight=420;Dispatcher.UIThread.RunJobs();Below(w);});
    Shoot("17-网络页对比-检测中","purity-compare-running");Shoot("18-网络页对比-检测失败","purity-compare-failed");Shoot("19-网络页对比-上次结果","purity-compare-previous");
    foreach(var (file,names) in new[]{("9-导出图-隐藏项目名",false),("10-导出图-显示项目名",true)})
     File.WriteAllBytes(Path.Combine(folder,file+(theme=="dark"?"-深色":"-浅色")+".png"),WeeklyCard.Png(WeeklyCard.Draw(WeeklyReportBuilder.Build(Demo.Weekly(),names).Report!,theme=="dark")));
