@@ -40,6 +40,17 @@ static class PurityComparisonChecks {
     public static async Task Run(Action<bool,string> check) {
         var t0=new DateTimeOffset(2026,12,27,10,0,0,TimeSpan.FromHours(8));
 
+        foreach(var (ip,echo) in new[]{(Ip1,Ip1),(Ip1,"::ffff:"+Ip1),(IpV6Short,IpV6Full.ToUpperInvariant()),(IpV6Full,IpV6Short)}){
+            var body=JsonSerializer.Serialize(new Dictionary<string,object>{
+                ["status"]="ok",[ip]=new{network=new{provider="示例 "+echo},location=new{country_code="JP",city_name="Tokyo "+echo,region_name="线路 "+echo}}
+            });
+            var parsed=PurityParser.ParseProxyCheck(ip,System.Net.HttpStatusCode.OK,body,t0).Result;
+            check(parsed is {Provider:"示例",City:"Tokyo",Region:"线路"},"redact exit in ordinary result");
+            var raw=Make(ip,t0,city:"Tokyo "+echo,provider:"示例 ["+echo+"]");
+            var cmp=new PurityComparison();
+            check(cmp.Record(raw)&&!JsonSerializer.Serialize(cmp.Items).Contains(echo,StringComparison.OrdinalIgnoreCase)&&
+                !PurityText.Region(raw).Contains(echo,StringComparison.OrdinalIgnoreCase),"redact exit in comparison and spoken region");
+        }
         // 1. Default naming (Chinese place, country verification, external text cleaning) & IP secrecy.
         {
             var cmp=new PurityComparison();

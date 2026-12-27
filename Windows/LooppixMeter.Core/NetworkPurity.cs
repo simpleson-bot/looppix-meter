@@ -45,6 +45,9 @@ public sealed record PurityResult(
     int ExitCount=1,
     uint? Asn=null,
     bool Attacked=false) {
+    public string? Provider {get=>PurityText.External(field,Ip);init;}=Provider;
+    public string? Region {get=>PurityText.External(field,Ip);init;}=Region;
+    public string? City {get=>PurityText.External(field,Ip);init;}=City;
     public IReadOnlyList<PuritySite> Sites {get;init;}=[];
     public string MaskedIp=>IpAddressValidator.Mask(Ip);
     public override string ToString()=>$"PurityResult ({MaskedIp}, {Grade})";
@@ -61,6 +64,26 @@ public sealed record PurityResult(
 }
 
 public static class PurityText {
+    // Bound the search to the display line. An address may be next to a label, brackets or a port.
+    internal static string? External(string? value,string? ip){
+        var text=PlaceNames.Clean(value);
+        if(text==null||!text.Contains(':')&&!text.Contains('.')||!IPAddress.TryParse(ip,out var exit))return text;
+        exit=exit.MapToIPv6();
+        for(int i=0;i<text.Length;i++){
+            if(!char.IsAsciiHexDigit(text[i])&&text[i]!=':')continue;
+            var end=i;
+            while(end<text.Length&&(char.IsAsciiHexDigit(text[end])||text[end] is ':' or '.'))end++;
+            for(int j=end;j>=i+2;j--){
+                var part=text.AsSpan(i,j-i);
+                if(!part.ContainsAny(':','.')||!IPAddress.TryParse(part,out var candidate)||!candidate.MapToIPv6().Equals(exit))continue;
+                text=text.Remove(i,j-i);
+                i--;
+                break;
+            }
+        }
+        return PlaceNames.Clean(text);
+    }
+
     public static string Title(PurityState state,PurityGrade? grade=null)=>state switch {
         PurityState.Idle=>"还没检测",
         PurityState.Checking=>"正在检测",
