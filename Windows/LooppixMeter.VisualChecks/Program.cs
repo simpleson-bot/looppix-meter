@@ -629,7 +629,9 @@ void QuotaSettings(){
  void Toggle(Window w,string id){var b=By<CheckBox>(w,id);b.Focus(NavigationMethod.Tab);w.KeyPress(Key.Space,RawInputModifiers.None,PhysicalKey.Space,null);w.KeyRelease(Key.Space,RawInputModifiers.None,PhysicalKey.Space,null);Jobs();}
  var saves=0;app.PrepareVisualCheck(saveAction:_=>saves++);var p=app.Controller.Prefs;var s=new SettingsWindow(app);s.Show();Jobs();
  var (low,recovery)=(By<CheckBox>(s,"alert-low"),By<CheckBox>(s,"alert-recovery"));
- Check(low is {IsChecked:false,IsEnabled:true,Content:"额度快用完时提醒我"}&&recovery is {IsChecked:false,IsEnabled:false,Content:"用完后恢复时也提醒我"}&&AutomationProperties.GetHelpText(low)=="剩 20% 和 5% 时各提醒一次。"&&saves==0,"notices are off by default");
+ Check(low is {IsChecked:true,IsEnabled:true,Content:"额度快用完时提醒我"}&&recovery is {IsChecked:true,IsEnabled:true,Content:"用完后恢复时也提醒我"}&&AutomationProperties.GetHelpText(low)=="剩 20% 和 5% 时各提醒一次。"&&saves==0,"notices are on by default");
+ Toggle(s,"alert-low");Check(!p.LowQuotaAlerts&&!p.RecoveryAlerts&&!recovery.IsEnabled&&saves==1,"disable default notices together");
+ saves=0;
  Toggle(s,"alert-low");Check(p is {LowQuotaAlerts:true,RecoveryAlerts:false}&&recovery is {IsEnabled:true,IsChecked:false}&&saves==1,"first notice on, second available");
  Toggle(s,"alert-recovery");Check(p is {LowQuotaAlerts:true,RecoveryAlerts:true}&&saves==2,"second notice on");
  s.RefreshColors();s.RefreshStatus();Jobs();Check(By<CheckBox>(s,"alert-low").IsChecked==true&&By<CheckBox>(s,"alert-recovery") is {IsChecked:true,IsEnabled:true}&&saves==2,"rebuild keeps the choices without saving");

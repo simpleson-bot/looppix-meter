@@ -17,8 +17,8 @@ public sealed class Preferences {
     public bool? ClaudeEnabled {get;set;}
     public string? ClaudePath {get;set;}
     public string? ClaudeConfigDir {get;set;}
-    public bool LowQuotaAlerts {get;set;}
-    public bool RecoveryAlerts {get;set;}
+    public bool LowQuotaAlerts {get;set;}=true;
+    public bool RecoveryAlerts {get;set;}=true;
     public bool ClaudePaused {get;set;}
     public bool AutoCheckUpdates {get;set;}=true;
     public int SkippedUpdateBuild {get;set;}

@@ -6,7 +6,12 @@ static class QuotaMonitorChecks {
         var monitor=new QuotaMonitor(()=>now);
         var reset=now.AddHours(5);
         var prefs=new Preferences();
-        check(!prefs.LowQuotaAlerts&&!prefs.RecoveryAlerts,"alerts off by default");
+        check(prefs.LowQuotaAlerts&&prefs.RecoveryAlerts,"alerts on by default");
+        static Preferences Load(string json)=>System.Text.Json.JsonSerializer.Deserialize<Preferences>(json)!;
+        check(Load("{}") is {LowQuotaAlerts:true,RecoveryAlerts:true},"old settings enable both alerts");
+        check(Load("""{"LowQuotaAlerts":false}""") is {LowQuotaAlerts:false,RecoveryAlerts:true},"keep explicit low opt-out");
+        check(Load("""{"RecoveryAlerts":false}""") is {LowQuotaAlerts:true,RecoveryAlerts:false},"keep explicit recovery opt-out");
+        check(Load("""{"LowQuotaAlerts":false,"RecoveryAlerts":false}""") is {LowQuotaAlerts:false,RecoveryAlerts:false},"keep both opt-outs");
         QuotaToolStatus Tool(double n,QuotaToolId tool=QuotaToolId.Claude,DateTimeOffset? end=null,double duration=300){
             var s=new Snapshot([new("test","test","test",n,duration,end)],now,false,null);
             return new(tool,tool.DisplayName(),true,false,s.State,s,"","");
