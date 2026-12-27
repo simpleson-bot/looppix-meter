@@ -28,13 +28,16 @@ Looppix Meter 是一款中文桌面小工具，常驻 Windows 右下角托盘或
 | Antigravity 额度 | ✓ | ✓ 未实测真实额度 |
 | 网络纯净度 | ✓ | ✓ 未实测真实网络 |
 | 软件内更新 | ✓ | 只提醒，不下载安装，已在 Mac 上用模拟数据验证 |
-| 可下载的安装包 | ✓ 测试版 | 暂无 |
+| 可下载的安装包 | ✓ 测试版 | 测试版，从 0.9.8 起提供 |
 
 Windows 版推荐 Windows 11。Windows 10 和 ARM64 还没有实机测试。Mac 版的 Antigravity 额度只用模拟数据检查过，还没有在装了 Antigravity 的 Mac 上试过。
 
 ## 下载
 
-到 [Releases](https://github.com/simpleson-bot/looppix-meter/releases) 下载以 `Setup.exe` 结尾的文件，双击安装，不需要管理员权限。安装包还没有代码签名，Windows 可能弹出安全提示，处理方法见 [参与说明](CONTRIBUTING.md)。
+到 [Releases](https://github.com/simpleson-bot/looppix-meter/releases) 下载。
+
+- **Windows**：下载以 `Setup.exe` 结尾的文件，双击安装，不需要管理员权限。安装包还没有代码签名，Windows 可能弹出安全提示，处理方法见 [参与说明](CONTRIBUTING.md)。
+- **Mac**（Apple 芯片，macOS 14 及以上）：下载以 `arm64.dmg` 结尾的文件，安装和第一次打开的方法见 [Mac 版说明](#mac-版说明)。
 
 使用前，请先在自己的电脑上登录 Codex 或 Antigravity。
 
@@ -65,9 +68,10 @@ Windows 版推荐 Windows 11。Windows 10 和 ARM64 还没有实机测试。Mac 
 
 ## 立即使用
 
-1. 目前没有可下载的 Mac 安装包。按下面的“开发”一节自行构建，再打开 `dist/Looppix Meter.app`。
-2. 在顶部菜单栏找到 Looppix 图形，点击查看额度。
-3. 如果显示未登录，请先在 Codex 使用 ChatGPT 账号登录，再点击刷新。
+1. 到 [Releases](https://github.com/simpleson-bot/looppix-meter/releases) 下载以 `arm64.dmg` 结尾的文件，打开后把 Looppix Meter 拖进“应用程序”。更新时先退出正在运行的 Looppix Meter，再拖进去替换。也可以按下面的“开发”一节自行构建。
+1. 第一次打开会被 Mac 拦住，因为测试版还没有经过 Apple 公证。先双击一次，关掉提示，再到“系统设置 → 隐私与安全性”，在页面下方找到 Looppix Meter，点“仍要打开”。以后更新可能要再做一次。
+1. 在顶部菜单栏找到 Looppix 图形，点击查看额度。
+1. 如果显示未登录，请先在 Codex 使用 ChatGPT 账号登录，再点击刷新。
 
 当前支持 Apple 芯片、macOS 14 及以上。需要已经安装并登录的 Codex。软件自动复用本机登录，不需要 API Key。0.9.3 会优先识别正在运行及系统登记的 Codex，并兼容 Codex/ChatGPT 的新旧内置命令布局、用户应用目录和常见 CLI 安装目录。如果仍提示未找到，可在“设置 → 选择 Codex 应用或命令…”中直接选中 Codex.app，无需进入应用内部查找命令。
 
@@ -77,7 +81,7 @@ Windows 版推荐 Windows 11。Windows 10 和 ARM64 还没有实机测试。Mac 
 
 面板底部显示加大加粗的重置次数，单位“次”保持较小，便于快速辨认。面板仅显示“重置机会 · N 次”，悬停或点击可查看已知到期时间，不提供消耗重置机会的操作。次数和到期信息未返回时显示“暂未提供”，不会按 0 次处理。Plus／Pro 按实际返回的额度周期显示，无需手动切换套餐。
 
-此版本只有本地临时签名，**尚未完成 Developer ID 签名与 Apple 公证，不能视为正式公开发布版**。不建议让试用者关闭 Gatekeeper。正式公开下载前按发布说明完成签名、公证与干净环境检查。
+这是测试版，只有本地临时签名，**尚未完成 Developer ID 签名与 Apple 公证**。只从本仓库的 Releases 下载，并且只对 Looppix Meter 点“仍要打开”，不要关闭整台 Mac 的 Gatekeeper。
 
 “设置 → 外观设置”集中提供文字大小、充足状态颜色、Token 分布配色、背景与透明度和深浅模式，第一层保留菜单栏百分比、登录时启动及 Codex 路径。
 
@@ -93,12 +97,12 @@ Windows 版推荐 Windows 11。Windows 10 和 ARM64 还没有实机测试。Mac 
 
 ## 新版本提醒
 
-0.9.8 加入。已在 Mac 上编译并用模拟数据实测提醒界面，尚未验证线上更新清单。
+0.9.8 加入。提醒界面已在 Mac 上用模拟数据实测。
 
 - 启动约 30 秒后检查一次，之后每天一次。有新版本时，面板底部的“设置”旁多一个小圆点，菜单里多一项“有新版本 X…”。不弹窗，不发系统通知，菜单栏图标不变。
 - 在“设置 → 更多设置…”的“软件更新”里可以关掉自动检查、手动检查、看更新说明。“以后再说”只是收起，圆点保留；“跳过这个版本”后不再提醒这一版。
 - 软件不下载也不安装。点“去下载”才用浏览器打开这一版的发布页，装之前先退出 Looppix Meter。
-- 自动检查失败时不提示，手动检查失败会说明原因。Mac 的更新清单还没有发布，现在手动检查会提示暂时找不到更新信息。
+- 自动检查失败时不提示，手动检查失败会说明原因。
 
 ## 项目与任务用量分析
 
