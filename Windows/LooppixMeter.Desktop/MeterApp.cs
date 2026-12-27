@@ -132,7 +132,7 @@ public sealed class MeterApp:Application {
     public async void Exit(){if(exiting)return;exiting=true;wait?.Unregister(null);showEvent?.Dispose();Controller.QuotaAlerts-=OnQuotaAlerts;notifications?.Dispose();tray?.Dispose();await Controller.DisposeAsync();if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime d)d.Shutdown();}
 }
 sealed class ActionCommand(Action action):ICommand { public event EventHandler? CanExecuteChanged{add{}remove{}}public bool CanExecute(object? p)=>true;public void Execute(object? p)=>action();}
-public sealed class MeterController: IAsyncDisposable {
+public sealed partial class MeterController: IAsyncDisposable {
     public Preferences Prefs {get;}
     public UpdateService Updates {get;}
     public MeterService Service {get;}
@@ -236,6 +236,7 @@ public sealed class MeterController: IAsyncDisposable {
         Notify();
     }
     void ClaudeChanged(){
+        SyncClaudeUsage();
         if(!preview&&Prefs.ClaudePaused!=Claude.Paused){
             if(!Dispatcher.UIThread.CheckAccess()){Dispatcher.UIThread.Post(ClaudeChanged);return;}
             Prefs.ClaudePaused=Claude.Paused;
@@ -269,6 +270,7 @@ public sealed class MeterController: IAsyncDisposable {
         Claude.Network(available);
         if(Prefs.ClaudeEnabled is null)_=ProbeClaudeAsync(Prefs.ClaudePath);
         Purity.Network(available);
+        if(!Program.VisualTesting)StartClaudeUsage(Path.Combine(Preferences.DataDirectory,"claude-usage-windows-v1.json"));
         worker=RunIndex();
         if(Prefs.AntigravityEnabled is null)_ =ProbeAntigravityAsync(Prefs.AntigravityPath);
         else _ =Antigravity.Refresh();
@@ -339,6 +341,7 @@ public sealed class MeterController: IAsyncDisposable {
         if(!ConfigDirValid(path))return false;
         monitor.Forget(QuotaToolId.Claude);
         Prefs.ClaudeConfigDir=string.IsNullOrWhiteSpace(path)?null:path;
+        SyncClaudeUsage();
         if(!preview)Claude.Reconnect();
         Save();return true;
     }
@@ -346,14 +349,15 @@ public sealed class MeterController: IAsyncDisposable {
     void Network(object? sender,NetworkAvailabilityEventArgs e){Dispatcher.UIThread.Post(()=>{monitor.Pause();Updates.Network(e.IsAvailable);});Service.Network(e.IsAvailable);Antigravity.Network(e.IsAvailable);Claude.Network(e.IsAvailable);Purity.Network(e.IsAvailable);}
     void NetworkAddress(object? sender,EventArgs e)=>Purity.NetworkChanged();
     internal void SimulateNetworkAddressChanged()=>NetworkAddress(null,EventArgs.Empty);
-    internal void SimulateWake(){sleeping=false;Dispatcher.UIThread.Post(()=>{monitor.Pause();Updates.Sleep(false);});Service.Wake();Antigravity.Wake();Claude.Wake();Purity.NetworkChanged();}
-    void Power(object sender,PowerModeChangedEventArgs e){if(!OperatingSystem.IsWindows())return;if(e.Mode==PowerModes.Suspend){sleeping=true;Dispatcher.UIThread.Post(()=>{monitor.Pause();Updates.Sleep(true);});Service.Sleep();Antigravity.Sleep();Claude.Sleep();Purity.NetworkChanged();}else if(e.Mode==PowerModes.Resume){sleeping=false;Dispatcher.UIThread.Post(()=>{monitor.Pause();Updates.Sleep(false);});Service.Wake();Antigravity.Wake();Claude.Wake();Purity.NetworkChanged();}}
+    internal void SetIndexSleeping(bool value){sleeping=value;SyncClaudeUsage();}
+    internal void SimulateWake(){SetIndexSleeping(false);Dispatcher.UIThread.Post(()=>{monitor.Pause();Updates.Sleep(false);});Service.Wake();Antigravity.Wake();Claude.Wake();Purity.NetworkChanged();}
+    void Power(object sender,PowerModeChangedEventArgs e){if(!OperatingSystem.IsWindows())return;if(e.Mode==PowerModes.Suspend){SetIndexSleeping(true);Dispatcher.UIThread.Post(()=>{monitor.Pause();Updates.Sleep(true);});Service.Sleep();Antigravity.Sleep();Claude.Sleep();Purity.NetworkChanged();}else if(e.Mode==PowerModes.Resume){SetIndexSleeping(false);Dispatcher.UIThread.Post(()=>{monitor.Pause();Updates.Sleep(false);});Service.Wake();Antigravity.Wake();Claude.Wake();Purity.NetworkChanged();}}
     async Task RunIndex(){while(!stopping.IsCancellationRequested){try{if(!sleeping){var home=Prefs.CodexHome;index??=new(home,Path.Combine(Preferences.DataDirectory,"usage-index-windows-v1.json"));var current=index;var result=await Task.Run(()=>current.Scan(stopping.Token));if(home!=Prefs.CodexHome||!ReferenceEquals(current,index))continue;
             var first=IndexedAt is null;var dataChanged=first||!result.Tasks.SequenceEqual(Usage.Tasks)||result.Files!=Usage.Files||result.Active!=Usage.Active||result.Unreadable!=Usage.Unreadable||result.Skipped!=Usage.Skipped;if(dataChanged){Usage=result;Titles=await Task.Run(()=>UsageIndex.Titles(home));IndexedAt=DateTimeOffset.Now;Notify();}}
             var priorCodex=Service.State;var priorAgy=Antigravity.State;_ =RefreshAll();if(priorCodex!=Service.State||priorAgy!=Antigravity.State)Notify();await Task.Delay(5000,stopping.Token);
         }catch(OperationCanceledException){break;}catch{await Task.Delay(5000,stopping.Token);}}}
     public void ChangeRecordsHome(){index=null;IndexedAt=null;Usage=new([],0,0,0,0,0);Save();}
-    public async ValueTask DisposeAsync(){stopping.Cancel();NetworkChange.NetworkAvailabilityChanged-=Network;NetworkChange.NetworkAddressChanged-=NetworkAddress;if(OperatingSystem.IsWindows())SystemEvents.PowerModeChanged-=Power;Purity.Dispose();await Task.WhenAll(Updates.DisposeAsync().AsTask(),Service.DisposeAsync().AsTask(),Antigravity.DisposeAsync().AsTask(),Claude.DisposeAsync().AsTask());if(worker is not null)try{await worker.WaitAsync(TimeSpan.FromSeconds(3));}catch{}stopping.Dispose();}
+    public async ValueTask DisposeAsync(){stopping.Cancel();var claudeWorker=claudeIndex?.Select(null)??Task.CompletedTask;NetworkChange.NetworkAvailabilityChanged-=Network;NetworkChange.NetworkAddressChanged-=NetworkAddress;if(OperatingSystem.IsWindows())SystemEvents.PowerModeChanged-=Power;Purity.Dispose();await Task.WhenAll(claudeWorker,Updates.DisposeAsync().AsTask(),Service.DisposeAsync().AsTask(),Antigravity.DisposeAsync().AsTask(),Claude.DisposeAsync().AsTask());if(worker is not null)try{await worker.WaitAsync(TimeSpan.FromSeconds(3));}catch{}stopping.Dispose();}
     public async Task OpenCodex(){if(Program.Preview)return;try{var path=await CodexLocator.FindAsync(Prefs.CodexPath);if(path is not null){var parent=Path.GetDirectoryName(path)!;for(int i=0;i<4&&parent.Length>3;i++){var app=Path.Combine(parent,"Codex.exe");var chat=Path.Combine(parent,"ChatGPT.exe");if(File.Exists(app)&&!string.Equals(app,path,StringComparison.OrdinalIgnoreCase)){System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(app){UseShellExecute=true});return;}if(File.Exists(chat)){System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(chat){UseShellExecute=true});return;}parent=Path.GetDirectoryName(parent)??"";}}}catch{}Ui.OpenUrl("https://learn.chatgpt.com/docs/app/windows");}
 }
 static class Demo {

@@ -55,6 +55,7 @@ var metrics=new Dictionary<string,object>();int checks=0;
 var current=@"C:\工具 目录\LooppixMeter.exe";
 var errors=new List<string>();
 void Check(bool ok,string name){checks++;if(!ok)errors.Add(name);}
+ClaudeUsageControllerChecks.Run(Check);
 Check(Startup.Matches("\""+current.ToUpperInvariant()+"\"",current),"quoted current startup path");
 Check(!Startup.Matches(@"""D:\Old\LooppixMeter.exe""",current),"stale startup path");
 Check(!Startup.Matches("\""+current+"\" --preview",current),"startup extra arguments");
