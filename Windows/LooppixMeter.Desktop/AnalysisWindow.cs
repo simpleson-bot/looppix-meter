@@ -31,14 +31,14 @@ sealed class AnalysisWindow:Window {
     // chosen as long as it has records at all; what cannot be read just now does not count as gone.
     string? source;
     string Source(){var p=app.Controller.Prefs;return tool+"|"+(tool==QuotaToolId.Claude?ClaudeUsageIndex.ConfigDirectory(p.ClaudeConfigDir):p.CodexHome);}
-    void CheckProject(){
+    void CheckProject(ClaudeUsageState claude){
         var now=Source();var changed=source is not null&&!source.Equals(now,StringComparison.OrdinalIgnoreCase);source=now;
-        if(changed||project is not null&&Gone(project)){project=detail=null;resetScroll=true;}
+        if(changed||project is not null&&Gone(project,claude)){project=detail=null;resetScroll=true;}
     }
-    bool Gone(string project){
+    bool Gone(string project,ClaudeUsageState claude){
         var m=app.Controller;
         if(tool!=QuotaToolId.Claude)return m.IndexedAt is not null&&(m.Usage.Tasks.Count>0||m.Usage.Unreadable==0)&&!m.Usage.Tasks.Any(x=>x.Project==project);
-        return m.ClaudeUsage is {Busy:false,Result:{} r}&&(r.Rows.Count>0||!r.Incomplete)&&!r.Rows.Any(x=>x.Project.Equals(project,StringComparison.OrdinalIgnoreCase));
+        return claude is {Busy:false,Result:{} r}&&(r.Rows.Count>0||!r.Incomplete)&&!r.Rows.Any(x=>x.Project.Equals(project,StringComparison.OrdinalIgnoreCase));
     }
     const string NothingThen="这段时间没有用量";
     // Orca's introduction is no title for a conversation; the task it was started with is.
@@ -46,7 +46,8 @@ sealed class AnalysisWindow:Window {
         var m=app.Controller;var title=m.Titles.GetValueOrDefault(id,"未命名对话");
         return title==OrcaTask.Unknown?m.Usage.Tasks.Where(x=>x.Conversation==id).MinBy(x=>x.Started)?.Title??title:title;
     }
-    void Rebuild(){CheckProject();var previousOffset=resetScroll?Vector.Zero:RankScroll?.Offset??Vector.Zero;resetScroll=false;var m=app.Controller;Background=Ui.Brush(Ui.Surface(app.Dark));var recent=UsageSummary.Filter(m.Usage.Tasks,days,DateTimeOffset.Now);var all=recent.Sum(x=>x.Tokens.Total);var selected=recent.Where(x=>project is null||x.Project==project).ToList();var total=selected.Sum(x=>x.Tokens.Total);
+    // One look at the records of Claude for the whole page: they may change at any moment on another thread.
+    void Rebuild(){var claude=app.Controller.ClaudeUsage;CheckProject(claude);var previousOffset=resetScroll?Vector.Zero:RankScroll?.Offset??Vector.Zero;resetScroll=false;var m=app.Controller;Background=Ui.Brush(Ui.Surface(app.Dark));var recent=UsageSummary.Filter(m.Usage.Tasks,days,DateTimeOffset.Now);var all=recent.Sum(x=>x.Tokens.Total);var selected=recent.Where(x=>project is null||x.Project==project).ToList();var total=selected.Sum(x=>x.Tokens.Total);
         var root=new Grid{RowDefinitions=new RowDefinitions("78,*,Auto")};
         var filter=new ComboBox{ItemsSource=new[]{"今天","近 7 天","近 30 天","全部"},SelectedIndex=days switch{1=>0,30=>2,0=>3,_=>1},Width=112,Height=30,MinHeight=0,FontSize=11*m.Prefs.FontScale};
         filter.SelectionChanged+=(_,_)=>{var next=new[]{1,7,30,0}[Math.Max(0,filter.SelectedIndex)];if(next==days)return;resetScroll=true;days=next;detail=null;Refresh();};
@@ -54,7 +55,7 @@ sealed class AnalysisWindow:Window {
         Avalonia.Automation.AutomationProperties.SetName(filter,"时间范围");Avalonia.Automation.AutomationProperties.SetAutomationId(filter,"usage-range");
         var share=Ui.Outlined(app,"分享周报","weekly-open",()=>app.ShowWeekly(),"把近 7 天的用量做成一张图片");share.VerticalAlignment=filter.VerticalAlignment=VerticalAlignment.Top;
         var heading=Ui.Row(Ui.Column(Ui.Text(app,"用量分析",20,true),Ui.Text(app,tool==QuotaToolId.Claude?"按项目和日期查看 Token":conversations?"按每个对话查看 Token":"按每次具体任务查看 Token",11,color:Ui.Secondary(app.Dark))),new StackPanel{Orientation=Orientation.Horizontal,Spacing=8,Children={Tools(),share,filter}});heading.Margin=new Thickness(22,16);root.Children.Add(heading);
-        if(tool==QuotaToolId.Claude){Claude(root,previousOffset);Content=root;return;}
+        if(tool==QuotaToolId.Claude){Claude(root,previousOffset,claude);Content=root;return;}
         var split=new Grid{ColumnDefinitions=new ColumnDefinitions("200,*")};Grid.SetRow(split,1);root.Children.Add(split);
         var projects=new StackPanel{Spacing=8,Margin=new Thickness(12,10)};projects.Children.Add(Ui.Text(app,"项目占比",11,true,color:Ui.Secondary(app.Dark)));
         var allButton=ProjectButton("全部项目",null,recent.Count==0?null:all,null,"按 Codex 工作目录");projects.Children.Add(allButton);
@@ -82,8 +83,8 @@ sealed class AnalysisWindow:Window {
         if(selected.Any(x=>x.Partial)||m.Usage.Unreadable>0||m.Usage.Skipped>0)footer.Children.Add(Ui.Text(app,"部分任务记录不完整，仅统计已知用量。",10.5,color:Ui.Secondary(app.Dark)));footer.MinHeight=60;Grid.SetRow(footer,2);root.Children.Add(footer);Content=root;
     }
     // Projects on the left as for Codex; on the right the days, newest first, because Claude Code writes down no tasks.
-    void Claude(Grid root,Vector offset){
-        var m=app.Controller;var now=DateTimeOffset.Now;var secondary=Ui.Secondary(app.Dark);var usage=m.ClaudeUsage;var gap=m.ClaudeUsageGap(days,now);
+    void Claude(Grid root,Vector offset,ClaudeUsageState usage){
+        var m=app.Controller;var now=DateTimeOffset.Now;var secondary=Ui.Secondary(app.Dark);var gap=m.ClaudeUsageGap(usage,days,now);
         var recent=ClaudeUsageSummary.Filter(usage.Result?.Rows??[],days,now).ToList();var all=ClaudeUsageSummary.Sum(recent).Total;
         bool Same(string a)=>project is null||a.Equals(project,StringComparison.OrdinalIgnoreCase);
         var selected=recent.Where(x=>Same(x.Project)).ToList();var total=ClaudeUsageSummary.Sum(selected);

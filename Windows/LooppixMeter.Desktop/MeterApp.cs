@@ -158,6 +158,14 @@ public sealed partial class MeterController: IAsyncDisposable {
         monitor.Configure(low,recovery);Save();
     }
     public ClaudeService Claude {get;}
+    bool pendingPauseSave;
+    internal QuotaToolStatus ClaudeStatus {get{
+        var status=Claude.Status;
+        if(status.State!=MeterState.Paused)return status;
+        var detail=Prefs.ClaudePauseUncertain?"设置无法读取，已暂停自动读取。点 ↻ 可手动重试，查询可能会消耗额度。":status.StatusDetail;
+        if(pendingPauseSave&&!Prefs.ClaudePauseBackedUp)detail="暂停状态没能保存，重启后可能再次读取。正在重试保存。"+detail;
+        return status with{StatusDetail=detail};
+    }}
     public bool ClaudeVisible=>Claude.Enabled&&(Claude.State!=MeterState.Missing||!string.IsNullOrWhiteSpace(Prefs.ClaudePath));
     public PurityService Purity {get;}
     public IndexResult Usage {get;internal set;}=new([],0,0,0,0,0);
@@ -165,7 +173,7 @@ public sealed partial class MeterController: IAsyncDisposable {
     public DateTimeOffset? IndexedAt {get;private set;}
     // The order shown everywhere: tabs, tray text and settings.
     public IReadOnlyList<QuotaToolStatus> Tools=>[
-        ..ClaudeVisible?[Claude.Status]:Array.Empty<QuotaToolStatus>(),
+        ..ClaudeVisible?[ClaudeStatus]:Array.Empty<QuotaToolStatus>(),
         Antigravity.Status,
         new(QuotaToolId.Codex,QuotaToolId.Codex.DisplayName(),true,Service.Busy,Service.State,Service.Snapshot,Service.State.Title(QuotaToolId.Codex),Service.State.Detail(QuotaToolId.Codex))
     ];
@@ -254,10 +262,15 @@ public sealed partial class MeterController: IAsyncDisposable {
         SyncClaudeUsage();
         if(!preview&&Prefs.ClaudePaused!=Claude.Paused){
             if(!Dispatcher.UIThread.CheckAccess()){Dispatcher.UIThread.Post(ClaudeChanged);return;}
-            Prefs.ClaudePaused=Claude.Paused;
-            Save();
+            SaveClaudePause();
         }
         QuotaChanged();
+    }
+    void SaveClaudePause(){
+        if(preview||!pendingPauseSave&&Prefs.ClaudePaused==Claude.Paused)return;
+        Prefs.ClaudePaused=Claude.Paused;
+        pendingPauseSave=true;
+        Save();
     }
     public bool Save(){
         bool ok=true;
@@ -265,6 +278,7 @@ public sealed partial class MeterController: IAsyncDisposable {
             try{
                 if(saveAction is not null)saveAction(Prefs);
                 else Prefs.Save();
+                pendingPauseSave=false;
                 SaveError=null;
             }catch{
                 ok=false;
@@ -323,7 +337,10 @@ public sealed partial class MeterController: IAsyncDisposable {
             else service.SetEnabled(found is not null||service==Claude&&!string.IsNullOrWhiteSpace(customPath),userAction:false);
         }
     }
-    public Task RefreshAll(bool manual=false,bool opened=false)=>Task.WhenAll(Service.Refresh(manual,opened),Antigravity.Refresh(manual,opened),Claude.Refresh(manual,opened));
+    public Task RefreshAll(bool manual=false,bool opened=false){
+        if(pendingPauseSave)SaveClaudePause();
+        return Task.WhenAll(Service.Refresh(manual,opened),Antigravity.Refresh(manual,opened),Claude.Refresh(manual,opened));
+    }
     public Task CheckPurityAsync()=>sleeping?Task.CompletedTask:Purity.CheckAsync();
     public void SavePurityKey(string? key)=>Purity.SaveKey(key);
     public void ClearPurityKey()=>Purity.ClearKey();
@@ -380,7 +397,7 @@ public sealed partial class MeterController: IAsyncDisposable {
             var priorCodex=Service.State;var priorAgy=Antigravity.State;_ =RefreshAll();if(priorCodex!=Service.State||priorAgy!=Antigravity.State)Notify();await Task.Delay(5000,stopping.Token);
         }catch(OperationCanceledException){break;}catch{await Task.Delay(5000,stopping.Token);}}}
     public void ChangeRecordsHome(){index=null;IndexedAt=null;Usage=new([],0,0,0,0,0);Save();}
-    public async ValueTask DisposeAsync(){stopping.Cancel();var claudeWorker=claudeIndex?.Select(null)??Task.CompletedTask;NetworkChange.NetworkAvailabilityChanged-=Network;NetworkChange.NetworkAddressChanged-=NetworkAddress;if(OperatingSystem.IsWindows())SystemEvents.PowerModeChanged-=Power;Purity.Dispose();await Task.WhenAll(claudeWorker,Updates.DisposeAsync().AsTask(),Service.DisposeAsync().AsTask(),Antigravity.DisposeAsync().AsTask(),Claude.DisposeAsync().AsTask());if(worker is not null)try{await worker.WaitAsync(TimeSpan.FromSeconds(3));}catch{}stopping.Dispose();}
+    public async ValueTask DisposeAsync(){stopping.Cancel();var claudeWorker=claudeIndex?.Select(null)??Task.CompletedTask;NetworkChange.NetworkAvailabilityChanged-=Network;NetworkChange.NetworkAddressChanged-=NetworkAddress;if(OperatingSystem.IsWindows())SystemEvents.PowerModeChanged-=Power;Purity.Dispose();await Task.WhenAll(claudeWorker,Updates.DisposeAsync().AsTask(),Service.DisposeAsync().AsTask(),Antigravity.DisposeAsync().AsTask(),Claude.DisposeAsync().AsTask());SaveClaudePause();if(worker is not null)try{await worker.WaitAsync(TimeSpan.FromSeconds(3));}catch{}stopping.Dispose();}
     public async Task OpenCodex(){if(Program.Preview)return;try{var path=await CodexLocator.FindAsync(Prefs.CodexPath);if(path is not null){var parent=Path.GetDirectoryName(path)!;for(int i=0;i<4&&parent.Length>3;i++){var app=Path.Combine(parent,"Codex.exe");var chat=Path.Combine(parent,"ChatGPT.exe");if(File.Exists(app)&&!string.Equals(app,path,StringComparison.OrdinalIgnoreCase)){System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(app){UseShellExecute=true});return;}if(File.Exists(chat)){System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(chat){UseShellExecute=true});return;}parent=Path.GetDirectoryName(parent)??"";}}}catch{}Ui.OpenUrl("https://learn.chatgpt.com/docs/app/windows");}
 }
 static class Demo {

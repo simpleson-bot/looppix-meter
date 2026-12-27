@@ -64,13 +64,17 @@ internal sealed class ClaudeUsageMonitor(Action changed,string cachePath) {
                     if(ct.IsCancellationRequested)return;
                     var old=state.Result;
                     notify=state.Busy||old==null||result.Files!=old.Files||result.Skipped!=old.Skipped||
-                        result.Unreadable!=old.Unreadable||!result.Rows.SequenceEqual(old.Rows);
+                        result.Unreadable!=old.Unreadable||!ReferenceEquals(result.Rows,old.Rows)&&!result.Rows.SequenceEqual(old.Rows);
                     if(notify)state=new(result,false,DateTimeOffset.Now);
                 }
                 if(notify)changed();
                 await Task.Delay(5000,ct).ConfigureAwait(false);
             }
         }catch(OperationCanceledException) when(ct.IsCancellationRequested){}
+        finally{
+            using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            try{index.Flush(deadline.Token);}catch(OperationCanceledException){}
+        }
     }
 }
 
@@ -81,9 +85,9 @@ public sealed partial class MeterController {
     internal ClaudeUsageState? DemoClaudeUsage;
     public ClaudeUsageState ClaudeUsage=>DemoClaudeUsage is {} demo?Claude.Enabled?demo:new():claudeIndex?.State??new();
     // Why there is nothing of Claude to show, in the same words everywhere. Null when these days have figures.
-    internal string? ClaudeUsageGap(int days,DateTimeOffset now){
+    internal string? ClaudeUsageGap(ClaudeUsageState usage,int days,DateTimeOffset now){
         if(!Claude.Enabled)return Prefs.ClaudeEnabled==false?"已关闭 Claude 读取":ClaudeSearching?"正在查找 Claude Code…":"没有找到 Claude Code";
-        if(ClaudeUsage.Result is not {} result)return "正在整理本机 Claude Code 记录…";
+        if(usage.Result is not {} result)return "正在整理本机 Claude Code 记录…";
         if(result.Messages==0)return result.Incomplete?"Claude Code 记录暂时读不到":"没有找到 Claude Code 记录";
         if(ClaudeUsageSummary.Sum(ClaudeUsageSummary.Filter(result.Rows,days,now)).Total>0)return null;
         return days switch{0=>"没有用量",1=>"今天没有用量",_=>$"近 {days} 天没有用量"};

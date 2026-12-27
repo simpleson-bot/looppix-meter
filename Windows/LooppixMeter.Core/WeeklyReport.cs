@@ -158,21 +158,23 @@ public static class WeeklyReportBuilder {
         DateTimeOffset? earliest=null;
         var count=0;
         var partial=false;
+        var previousIncomplete=unread;
         foreach(var task in UsageIndex.Deduplicate(tasks)) {
             if(task.Completed>week.Now)continue;
             if(earliest is null||task.Completed<earliest.Value)earliest=task.Completed;
             var date=DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(task.Completed,week.Zone).DateTime);
             rows.Add(new(date,task.Project,task.Tokens.Input,Math.Min(task.Tokens.Input,task.Tokens.Cached),task.Tokens.Output));
+            if(week.PreviousHas(date))previousIncomplete|=task.Partial;
             if(!week.Has(date))continue;
             count++;
             partial|=task.Partial;
         }
-        return new(tool,rows,count,earliest<=StartOfDay(week.PreviousStart,week.Zone),partial||unread);
+        return new(tool,rows,count,!previousIncomplete&&earliest<=StartOfDay(week.PreviousStart,week.Zone),partial||unread);
     }
     // Claude rows carry local dates only: a record on the first day itself does not prove that the day is whole.
     static Source Records(ClaudeUsageResult claude,Week week)=>new(QuotaToolId.Claude,
         claude.Rows.Select(x=>new Row(x.Day,x.Project,x.Tokens.Input,x.Tokens.CacheRead,x.Tokens.Output)).ToList(),
-        null,claude.Rows.Any(x=>x.Day<week.PreviousStart),claude.Incomplete);
+        null,!claude.Incomplete&&claude.Rows.Any(x=>x.Day<week.PreviousStart),claude.Incomplete);
 
     // Codex alone keeps telling paths apart exactly, as its other lists do. Otherwise two spellings of one Windows folder are one project.
     static string Folder(string path)=>(path.StartsWith(@"\\?\")?path[4..]:path).Replace('/','\\').TrimEnd('\\').ToUpperInvariant();

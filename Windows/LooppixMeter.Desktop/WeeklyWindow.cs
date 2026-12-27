@@ -30,7 +30,7 @@ sealed class WeeklyWindow:Window {
     internal string FileName=>$"looppix-{string.Join("-",report!.Sources).ToLowerInvariant()}-weekly-{report.EndDate.ToString("yyyyMMdd",CultureInfo.InvariantCulture)}.png";
     public void Refresh(){
         var look=(app.Dark,app.Controller.Prefs.FontScale);if(built!=look){Build();built=look;drawn=null;}
-        var m=app.Controller;var now=DateTimeOffset.Now;var claude=m.ClaudeUsage;var gap=m.ClaudeUsageGap(7,now);var key=(m.Usage,m.IndexedAt,claude,gap,now.Date,pick,hide,PictureDark);if(drawn==key)return;drawn=key;
+        var m=app.Controller;var now=DateTimeOffset.Now;var claude=m.ClaudeUsage;var gap=m.ClaudeUsageGap(claude,7,now);var key=(m.Usage,m.IndexedAt,claude,gap,now.Date,pick,hide,PictureDark);if(drawn==key)return;drawn=key;
         WeeklyReport? Of(Pick which)=>WeeklyReportBuilder.Build(which==Pick.Codex?null:claude.Result,which==Pick.Claude?null:m.Usage,!hide,now).Report;
         var codexGap=WeeklyReportBuilder.Build(m.Usage,now:now).HasData?null:m.IndexedAt is null?"正在整理本机任务记录…":m.Usage.Files==0?"没有找到 Codex 任务记录":"近 7 天没有已结束的任务";
         var usable=new[]{Pick.All,Pick.Claude,Pick.Codex}.Where(p=>(p==Pick.Codex||gap is null)&&(p==Pick.Claude||codexGap is null)).ToArray();

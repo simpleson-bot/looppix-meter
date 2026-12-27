@@ -33,7 +33,7 @@ static class PanelRuleChecks {
         const MeterState on=MeterState.Green,off=MeterState.Disabled,gone=MeterState.Missing,login=MeterState.Login;
         check(Pick(on,on,on)==QuotaToolId.Codex&&Pick(on,on,login)==QuotaToolId.Codex&&Pick(on,on,MeterState.Offline)==QuotaToolId.Codex,"Codex comes first whenever it is there");
         check(Pick(on,on,gone)==QuotaToolId.Claude&&Pick(off,on,gone)==QuotaToolId.Antigravity&&Pick(gone,on,gone)==QuotaToolId.Antigravity,"then Claude, then Antigravity");
-        check(Pick(login,on,gone)==QuotaToolId.Antigravity&&Pick(login,gone,gone)==QuotaToolId.Claude&&Pick(MeterState.Loading,on,gone)==QuotaToolId.Claude,"a tool that works before one that needs signing in");
+        check(Pick(login,on,gone)==QuotaToolId.Antigravity&&Pick(login,gone,gone)==QuotaToolId.Claude&&Pick(MeterState.Loading,on,gone)==QuotaToolId.Claude&&Pick(MeterState.Paused,on,gone)==QuotaToolId.Antigravity&&Pick(MeterState.Paused,gone,gone)==QuotaToolId.Claude,"a tool that works before one that needs signing in");
         check(Pick(on,on,MeterState.Loading) is null&&Pick(on,on,gone,true) is null&&Pick(gone,off,gone) is null&&Pick(on,off,on,true)==QuotaToolId.Codex,"no choice before the lookup is over, and none without tools");
         var old=JsonSerializer.Deserialize<Preferences>("""{"SelectedTool":"claude"}""")!;old.Normalize();var fresh=new Preferences();
         check(!old.ToolChosen&&old.SelectedTool=="claude"&&!fresh.ToolChosen&&fresh.SelectedTool=="codex","settings of earlier versions still load");

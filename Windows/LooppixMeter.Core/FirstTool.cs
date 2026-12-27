@@ -9,8 +9,8 @@ public static class FirstTool {
         if(codex.State==MeterState.Loading)return null;
         if(codex.State!=MeterState.Missing)return QuotaToolId.Codex;
         if(searching)return null;
-        // A tool that needs signing in first only comes up when no other works.
-        var found=all.Where(Found).OrderBy(t=>t.State is MeterState.Login or MeterState.UpdateRequired or MeterState.Unavailable?1:0).ThenBy(t=>Array.IndexOf(Order,t.Id)).ToArray();
+        // A tool that needs signing in first, or whose reads are paused, only comes up when no other works.
+        var found=all.Where(Found).OrderBy(t=>t.State is MeterState.Login or MeterState.UpdateRequired or MeterState.Unavailable or MeterState.Paused?1:0).ThenBy(t=>Array.IndexOf(Order,t.Id)).ToArray();
         return found.Length>0?found[0].Id:null;
     }
 }

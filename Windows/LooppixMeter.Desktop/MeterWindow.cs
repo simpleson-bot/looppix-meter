@@ -120,10 +120,11 @@ sealed partial class MeterWindow:Window {
             var count=Ui.Text(app,snapshot.Resets?.Count is {} n?n.ToString():"—",26,true);var reset=Ui.Button(app,"",()=>{});reset.Content=Ui.Row(Ui.Text(app,"重置机会",11,color:secondary),new StackPanel{Orientation=Orientation.Horizontal,Spacing=5,Children={count,Ui.Text(app,"次",11,color:secondary),Ui.Text(app,"›",11,color:secondary)}});reset.HorizontalContentAlignment=HorizontalAlignment.Stretch;reset.Height=38;reset.Margin=new Thickness(0,6,0,0);
             AutomationProperties.SetName(reset,"重置机会，"+(snapshot.Resets?.Count is {} left?left+" 次":"次数未知")+"，查看到期时间");AutomationProperties.SetAutomationId(reset,"resets");var expirations=ResetText(snapshot.Resets);ToolTip.SetTip(reset,expirations);reset.Click+=(_,_)=>{var flyout=new Flyout{Content=new TextBlock{Text=expirations,FontSize=11*p.FontScale,TextWrapping=TextWrapping.Wrap,MaxWidth=280},Placement=PlacementMode.Top};flyout.ShowAt(reset);};parts.Add(reset);
         }
-        if(claude)parts.Add(ClaudeDistribution());
+        var usage=claude?M.ClaudeUsage:null;
+        if(usage!=null)parts.Add(ClaudeDistribution(usage));
         if(codex){var (distribution,spare)=Distribution();parts.Add(distribution);reserve=spare;}
         var update=Ui.Text(app,snapshot is null?"尚未获取额度":(state.IsQuota()||state==MeterState.Incomplete?"更新于 ":"上次更新 ")+snapshot.FetchedAt.ToLocalTime().ToString("HH:mm"),10,color:secondary);update.HorizontalAlignment=HorizontalAlignment.Right;
-        var note=Ui.Text(app,codex?M.CodexUsageIncomplete(7)?"部分记录读不到，只统计了已知用量":"用量 · 近 7 天":!claude?"只读额度，不统计 Token":M.ClaudeUsage.Incomplete?"部分记录读不到，只统计了已知用量":"本机 Claude Code 记录，不等于会员额度",10,color:secondary);if(claude||codex)AutomationProperties.SetAutomationId(note,"token-note");
+        var note=Ui.Text(app,codex?M.CodexUsageIncomplete(7)?"部分记录读不到，只统计了已知用量":"用量 · 近 7 天":!claude?"只读额度，不统计 Token":usage?.Incomplete==true?"部分记录读不到，只统计了已知用量":"本机 Claude Code 记录，不等于会员额度",10,color:secondary);if(claude||codex)AutomationProperties.SetAutomationId(note,"token-note");
         // One line where both fit; at the larger sizes the time goes below.
         note.Measure(Size.Infinity);update.Measure(Size.Infinity);var together=note.DesiredSize.Width+10+update.DesiredSize.Width<=296;note.Height=update.Height=18;
         var line=together?(Control)Ui.Row(note,update):Ui.Column(note,update);
@@ -195,9 +196,9 @@ sealed partial class MeterWindow:Window {
     }
     Button ToAnalysis(QuotaToolId tool){var b=Ui.Button(app,"Token 分布 ›",()=>app.ShowAnalysis(tool:tool),11);b.Margin=Out(left:5);AutomationProperties.SetName(b,"Token 分布，打开用量分析");AutomationProperties.SetAutomationId(b,"analysis-open");return b;}
     // Claude Code writes down projects and replies but no tasks, so there is nothing to switch to.
-    Control ClaudeDistribution(){
-        var now=DateTimeOffset.Now;var gap=M.ClaudeUsageGap(7,now);var parts=new List<UsagePart>();var secondary=Ui.Secondary(app.Dark);
-        if(gap is null)parts=UsageSummary.Compact(ClaudeUsageSummary.Projects(ClaudeUsageSummary.Filter(M.ClaudeUsage.Result!.Rows,7,now)));
+    Control ClaudeDistribution(ClaudeUsageState usage){
+        var now=DateTimeOffset.Now;var gap=M.ClaudeUsageGap(usage,7,now);var parts=new List<UsagePart>();var secondary=Ui.Secondary(app.Dark);
+        if(gap is null&&usage.Result is {} result)parts=UsageSummary.Compact(ClaudeUsageSummary.Projects(ClaudeUsageSummary.Filter(result.Rows,7,now)));
         var card=Shares(parts,parts.Sum(x=>x.Total),Math.Max(1,(parts.Count+1)/2),gap??"","近 7 天 · 本机 Claude Code 记录，不等于会员额度。\n总量＝输入＋缓存写入＋缓存读取＋输出，网页版和其他电脑不算。",
             part=>app.ShowAnalysis(part.Other?null:part.Id,tool:QuotaToolId.Claude));
         var section=Ui.Column(Ui.Row(ToAnalysis(QuotaToolId.Claude),Ui.Text(app,"近 7 天",10,color:secondary)),card);section.Margin=new Thickness(0,6,0,0);return section;

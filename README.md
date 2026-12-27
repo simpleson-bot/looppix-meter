@@ -50,7 +50,7 @@ Windows 版推荐 Windows 11。Windows 10 和 ARM64 还没有实机测试。Mac 
 ## 隐私
 
 - 不读取密码和登录凭据，不上传对话。额度通过本机已登录的 Codex 和 Antigravity 命令行程序读取。
-- 开发中的 Windows 0.9.9 会运行本机 Claude Code 的 `/usage` 命令读取 Claude 额度，不读登录资料。Mac 版还没有这项功能。
+- 开发中的 Windows 0.9.9 会运行本机 Claude Code 的 `/usage` 命令读取 Claude 额度，不读登录信息。报告对话轮次或费用时会暂停自动读取。Mac 版还没有这项功能。
 - Token 统计只在本机处理。
 - 开发中的 Windows 周报图片在本机生成，软件不会上传，发给谁由你决定。Mac 版还没有这项功能。
 - 启动后和每天各检查一次新版本，会访问 GitHub，可以关闭。GitHub 能看到你的 IP 地址，请求不带账号或设备标识。

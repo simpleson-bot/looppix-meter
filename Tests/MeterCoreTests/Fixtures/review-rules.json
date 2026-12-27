@@ -1,0 +1,10 @@
+{
+  "format": {
+    "cycles": "Each row is [previous remaining %, new remaining %, first alert]. Start at 40%, read previous at minute 2, reset at minute 5, read new at minutes 6 and 7. Alerts enabled. Minute 7 is silent.",
+    "weeks": "Each row is [partial previous, partial current, unread Codex, expect comparison, expect incomplete]. Tasks 15, 8 and 0 days ago have 1, 10 and 100 tokens. Unread records have no known date.",
+    "projects": "Each row is [absolute folder, shared report label with names enabled]. Distinct folders count separately."
+  },
+  "cycles": [[19,4,"Critical"],[4,5,"Critical"],[4,20,"Low"],[19,19,"Low"],[19,21,"Recovered"],[40,5,"Critical"],[40,20,"Low"],[40,70,null]],
+  "weeks": [[true,false,false,false,false],[false,true,false,true,true],[false,false,true,false,true],[false,false,false,true,false]],
+  "projects": [["C:/Users/SyntheticUser","用户目录"],["D:\\Users\\SyntheticOther\\","用户目录"],["E:/","磁盘根目录"],["F:\\","磁盘根目录"],["/Users/Example","用户目录"],["/home/example","用户目录"],["C:/Users/Example/demo","demo"],["/","磁盘根目录"]]
+}

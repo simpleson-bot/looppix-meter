@@ -48,13 +48,18 @@ public static class ClaudeUsageSummary {
 // Single background reader. Keep per-file contributions so deleting a copied session can also undo its maxima.
 public sealed class ClaudeUsageIndex(string home,string? cachePath=null) {
     sealed record Sample(DateTimeOffset At,string Project,ClaudeTokens Tokens);
-    sealed record Cursor(ulong FileId,long Created,long Written,long Size,long Offset,int Skipped,Dictionary<string,Sample> Samples);
+    sealed record Cursor(ulong FileId,long Created,long Written,long Size,long Offset,int Skipped,Dictionary<string,Sample> Samples,string? Fingerprint=null);
     sealed record Cache(string Projects,Dictionary<string,Cursor> Files);
     static readonly JsonSerializerOptions CacheOptions=new(){RespectRequiredConstructorParameters=true,RespectNullableAnnotations=true,
         UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow};
     Dictionary<string,Cursor>? cursors;
     string? source;
     bool pendingWrite;
+    long nextWrite;
+    ClaudeUsageResult? summary;
+    DateTimeOffset summarizedAt;
+    DateTimeOffset? nextSample;
+    TimeZoneInfo? summaryZone;
 
     public static string ConfigDirectory(string? selected){
         if(!string.IsNullOrWhiteSpace(selected))return selected;
@@ -129,6 +134,9 @@ public sealed class ClaudeUsageIndex(string home,string? cachePath=null) {
             if(!assistant||r.TokenType!=JsonTokenType.EndObject||r.Read()||at is null||!ProjectValid(project)
                 ||!counts.Valid||id is null&&request is null)return false;
             var key=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{id?.Length??0}:{id}{request}")));
+            // Different timestamps must stay separate until filtering (including after a clock rollback).
+            if(samples.TryGetValue(key,out var prior)&&prior.At!=at.Value)
+                key+=at.Value.UtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture);
             Merge(samples,key,new(at.Value,project!,counts));
             return true;
         }catch(Exception e) when(e is JsonException or InvalidOperationException or ArgumentException){return false;}
@@ -144,22 +152,26 @@ public sealed class ClaudeUsageIndex(string home,string? cachePath=null) {
             if(cache is null||!string.Equals(cache.Projects,source,StringComparison.OrdinalIgnoreCase))return [];
             foreach(var (path,c) in cache.Files){
                 ct.ThrowIfCancellationRequested();
-                if(c is null||c.Offset<0||c.Offset>c.Size||c.Skipped<0||(long)c.Skipped+c.Samples.Count>c.Offset||!path.EndsWith(".jsonl",StringComparison.OrdinalIgnoreCase)
-                    ||c.Samples.Any(x=>x.Key.Length!=64||!x.Key.All(char.IsAsciiHexDigit)||x.Value is null||
+                if(c is null||c.Fingerprint is not {Length:32}||!c.Fingerprint.All(char.IsAsciiHexDigit)||c.Offset<0||c.Offset>c.Size||c.Skipped<0||(long)c.Skipped+c.Samples.Count>c.Offset||!path.EndsWith(".jsonl",StringComparison.OrdinalIgnoreCase)
+                    ||c.Samples.Any(x=>x.Key.Length is <64 or >83||!x.Key.All(char.IsAsciiHexDigit)||x.Value is null||
                         !ProjectValid(x.Value.Project)||!x.Value.Tokens.Valid))return [];
             }
             return new(cache.Files,StringComparer.OrdinalIgnoreCase);
         }catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or ArgumentException){return [];}
     }
-    void Save(CancellationToken ct){
+    // The single indexing worker also flushes pending changes before it stops.
+    public void Flush(CancellationToken ct=default){
+        ct.ThrowIfCancellationRequested();
         if(!pendingWrite||cachePath is null||!Local(cachePath))return;
+        nextWrite=0; // A failed or cancelled write is retried on the next scan.
         var temp=cachePath+"."+Guid.NewGuid().ToString("N")+".tmp";
         try{
             using var pins=PinHome(Path.GetDirectoryName(cachePath)!,create:true);
-            using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-                JsonSerializer.Serialize(f,new Cache(source!,cursors!),CacheOptions);
+            using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,4096,FileOptions.Asynchronous))
+                JsonSerializer.SerializeAsync(f,new Cache(source!,cursors!),CacheOptions,ct).GetAwaiter().GetResult();
             ct.ThrowIfCancellationRequested();
             File.Move(temp,cachePath,true);
+            nextWrite=Environment.TickCount64+15_000;
             pendingWrite=false;
         }catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
         finally{
@@ -247,12 +259,23 @@ public sealed class ClaudeUsageIndex(string home,string? cachePath=null) {
         public byte[] Line=new byte[128*1024];
     }
 
+    // Check the beginning and the last committed bytes, excluding any unfinished line.
+    static string Fingerprint(SafeFileHandle handle,long offset){
+        const int block=4096;
+        Span<byte> data=stackalloc byte[2*block];
+        int head=(int)Math.Min(offset,block),tail=(int)Math.Min(offset-head,block);
+        if(RandomAccess.Read(handle,data[..head],0)!=head||
+           RandomAccess.Read(handle,data.Slice(head,tail),offset-tail)!=tail)throw new IOException();
+        return Convert.ToHexString(SHA256.HashData(data[..(head+tail)]).AsSpan(0,16));
+    }
+
     static Cursor Read(string path,Cursor? old,ref Buffer? buffer,ref long bytes,CancellationToken ct){
         using var handle=Open(path,false,out var info);
         var id=((ulong)info.IdHigh<<32)|info.IdLow;
         long created=Stamp(info.Created),written=Stamp(info.Written),size=((long)info.SizeHigh<<32)|info.SizeLow;
         if(old!=null&&(old.FileId!=id||old.Created!=created||old.Size>size||old.Size==size&&old.Written!=written))old=null;
         if(old?.Size==size)return old;
+        if(old!=null&&Fingerprint(handle,old.Offset)!=old.Fingerprint)old=null;
         long offset=old?.Offset??0,position=offset;
         int skipped=old?.Skipped??0,length=0;
         var samples=old==null?[]:new Dictionary<string,Sample>(old.Samples);
@@ -282,7 +305,7 @@ public sealed class ClaudeUsageIndex(string home,string? cachePath=null) {
                 span=span[(take+1)..];
             }
         }
-        return new(id,created,written,size,offset,skipped,samples);
+        return new(id,created,written,size,offset,skipped,samples,Fingerprint(handle,offset));
     }
 
     public ClaudeUsageResult Scan(CancellationToken ct=default,DateTimeOffset? now=null){
@@ -293,10 +316,13 @@ public sealed class ClaudeUsageIndex(string home,string? cachePath=null) {
         ct.ThrowIfCancellationRequested();
         if(!string.Equals(source,projects,StringComparison.OrdinalIgnoreCase)){
             source=projects;
+            summary=null;
+            nextWrite=0;
             cursors=null;
             pendingWrite=false;
         }
         if(projects==null)return new([],0,0,0,0);
+        bool changed=false;
         int unreadable=0;
         long bytes=0;
         Buffer? buffer=null;
@@ -315,7 +341,7 @@ public sealed class ClaudeUsageIndex(string home,string? cachePath=null) {
                     try{
                         var cursor=Read(path,prior,ref buffer,ref bytes,ct);
                         current.Add(path,cursor);
-                        if(!ReferenceEquals(cursor,prior))pendingWrite=true;
+                        if(!ReferenceEquals(cursor,prior))changed=true;
                     }catch(Exception e) when(e is IOException or UnauthorizedAccessException){
                         unreadable++;
                         if(prior!=null)current.Add(path,prior);
@@ -329,19 +355,34 @@ public sealed class ClaudeUsageIndex(string home,string? cachePath=null) {
             Visit(projects);
         }catch(Exception e) when(e is IOException or UnauthorizedAccessException or ArgumentException){return new([],0,0,1,0);}
         ct.ThrowIfCancellationRequested();
-        if(current.Count!=cursors.Count)pendingWrite=true;
-        cursors=current;
-        Save(ct);
-        var unique=new Dictionary<string,Sample>();
+        if(changed||current.Count!=cursors.Count){
+            cursors=current;
+            pendingWrite=true;
+            summary=null;
+        }
+        if(pendingWrite&&Environment.TickCount64>=nextWrite)Flush(ct);
         var until=now??DateTimeOffset.Now;
+        var zone=TimeZoneInfo.Local;
+        if(summary!=null&&ReferenceEquals(summaryZone,zone)&&until>=summarizedAt&&
+           until.LocalDateTime.Date==summarizedAt.LocalDateTime.Date&&(nextSample==null||until<nextSample))
+            return summary with{Unreadable=unreadable,BytesRead=0};
+        var unique=new Dictionary<string,Sample>();
+        DateTimeOffset? future=null;
         foreach(var cursor in current.Values){
             ct.ThrowIfCancellationRequested();
-            foreach(var (key,sample) in cursor.Samples)
-                if(sample.At<=until)Merge(unique,key,sample);
+            foreach(var (key,sample) in cursor.Samples){
+                ct.ThrowIfCancellationRequested();
+                if(sample.At<=until)Merge(unique,key[..64],sample);
+                else if(future==null||sample.At<future)future=sample.At;
+            }
         }
         var rows=unique.Values.GroupBy(x=>(Day:DateOnly.FromDateTime(x.At.LocalDateTime),x.Project))
             .Select(g=>new ClaudeProjectDay(g.Key.Day,g.Key.Project,g.Aggregate(default(ClaudeTokens),(a,b)=>a+b.Tokens),g.Count()))
             .OrderBy(x=>x.Day).ThenBy(x=>x.Project,StringComparer.Ordinal).ToArray();
-        return new(rows,current.Count,current.Values.Sum(c=>c.Skipped),unreadable,bytes);
+        ct.ThrowIfCancellationRequested();
+        summaryZone=zone;
+        summarizedAt=until;
+        nextSample=future;
+        return summary=new(Array.AsReadOnly(rows),current.Count,current.Values.Sum(c=>c.Skipped),unreadable,bytes);
     }
 }

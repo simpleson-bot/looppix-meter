@@ -80,6 +80,22 @@ static class WeeklyReportChecks {
         }
 
         Claude(check);
+        using var rules=JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"review-rules.json")));
+        var at=DateTimeOffset.UnixEpoch.AddDays(20);
+        SettledTask TaskAt(int days,long tokens,bool partial=false,string project="/demo")=>
+            new(project+days,"demo",project,at.AddDays(-days),at.AddDays(-days),new(tokens,0,0),partial);
+        foreach(var row in rules.RootElement.GetProperty("weeks").EnumerateArray()){
+            var index=new IndexResult([TaskAt(15,1),TaskAt(8,10,row[0].GetBoolean()),TaskAt(0,100,row[1].GetBoolean())],1,0,0,row[2].GetBoolean()?1:0,0);
+            var report=WeeklyReportBuilder.Build(null,index,true,at,TimeZoneInfo.Utc).Report!;
+            check((report.Comparison!=null)==row[3].GetBoolean()&&report.IsIncomplete==row[4].GetBoolean(),"week completeness "+row);
+        }
+        var day=DateOnly.FromDateTime(at.UtcDateTime);
+        var missing=new ClaudeUsageResult(new[]{15,8,0}.Select(n=>new ClaudeProjectDay(day.AddDays(-n),"/demo",new(1,0,0,0),1)).ToArray(),1,1,0,0);
+        check(WeeklyReportBuilder.Build(missing,null,true,at,TimeZoneInfo.Utc).Report is {Comparison:null,IsIncomplete:true},"Claude missing history");
+        foreach(var group in rules.RootElement.GetProperty("projects").EnumerateArray().Chunk(4)){
+            var named=WeeklyReportBuilder.Build(group.Select((row,i)=>TaskAt(0,10-i,project:row[0].GetString()!)),true,at,TimeZoneInfo.Utc).Report!;
+            check(named.Projects.Select(p=>p.Label).SequenceEqual(group.Select(row=>row[1].GetString())),"shared report private folder labels");
+        }
         // 3. Privacy check: default report contains zero project names, paths, instructions, titles, or account strings.
         {
             var tz=TimeZoneInfo.CreateCustomTimeZone("utc8",TimeSpan.FromHours(8),"UTC+8","UTC+8");

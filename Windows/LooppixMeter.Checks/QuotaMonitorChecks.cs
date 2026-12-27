@@ -26,6 +26,15 @@ static class QuotaMonitorChecks {
             reset=now.AddHours(5);
         }
         check(Read(90).Count+Read(2).Count==0,"default silent");
+        using var rules=System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"review-rules.json")));
+        foreach(var row in rules.RootElement.GetProperty("cycles").EnumerateArray()){
+            Start();
+            reset=now.AddMinutes(6);
+            Read(40,reset);Read(row[0].GetDouble(),reset,2);
+            var next=reset.AddHours(5);
+            var alerts=Read(row[1].GetDouble(),next,4);
+            check(alerts.SingleOrDefault()?.Kind.ToString()==row[2].GetString()&&Read(row[1].GetDouble(),next).Count==0,"cycle "+row);
+        }
         Start();
         check(Read(18).Count==0&&Read(5).Single().Kind==QuotaAlertKind.Critical,"initial low silent then critical");
         check(Read(6).Count+Read(4).Count==0,"critical jitter silent");

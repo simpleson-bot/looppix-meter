@@ -55,7 +55,7 @@ static class ReviewChecks {
     static double Top(SettingsWindow s)=>s.GetVisualDescendants().OfType<ScrollViewer>().First().Offset.Y;
     static bool InView(Window w,string id){var c=By<Control>(w,id)!;var y=c.TranslatePoint(default,w)!.Value.Y;return y>=0&&y<w.Bounds.Height-40;}
     public static void Run(MeterApp app,Action<bool,string> check){
-        First(app,check);NotFound(app,check);Cooling(app,check);SignIn(app,check);Settings(app,check);Panel(app,check);Analysis(app,check);
+        First(app,check);NotFound(app,check);Cooling(app,check);SignIn(app,check);Paused(app,check);Settings(app,check);Panel(app,check);Analysis(app,check);
         app.PrepareVisualCheck();
     }
     static void First(MeterApp app,Action<bool,string> check){
@@ -120,6 +120,28 @@ static class ReviewChecks {
             Click(again);Scenes.Until(()=>!service.Busy);w.Refresh();Jobs();check(reads==2&&service.State.IsQuota()&&By<Button>(w,"signed-in") is null,tool+" is read again by it");w.Close();
         }
         Scenes.Fresh(app,codex:ReviewScenes.Codex(MeterState.Login));var x=Open(app);check(Texts(x).Contains("请先登录 Codex")&&By<Button>(x,"signed-in") is null,"Codex keeps its own sign-in page");x.Close();
+    }
+    // A pause ends only by the user's own hand: neither opening the panel, nor the page coming up by itself, nor a sign-in
+    // that failed during the retry may read again.
+    static void Paused(MeterApp app,Action<bool,string> check){
+        var time=DateTimeOffset.Now;var reads=0;var answer=MeterState.Paused;
+        var claude=new ClaudeService(_=>Task.FromResult<string?>("claude.exe"),(_,_)=>{reads++;return answer.IsQuota()?Task.FromResult(new Snapshot([new("claude:session","Claude","Claude",70,300,null)],time,false,null)):throw new ReaderException(answer);},clock:()=>time);
+        Scenes.Fresh(app,claude:claude,codex:ReviewScenes.Codex(MeterState.Missing),antigravity:new AntigravityService(demo:null,enabled:false));var c=app.Controller;
+        claude.Refresh();Scenes.Until(()=>!claude.Busy);check(claude.Paused&&reads==1,"paused by a charge");
+        void Opening(string when){for(var i=0;i<3;i++){time+=TimeSpan.FromMinutes(20);app.ShowPanel();Jobs();app.ShowPanel();Jobs();}c.RefreshAll(opened:true);Jobs();Scenes.Until(()=>!claude.Busy);check(claude.Paused&&reads==(when=="first"?1:2),"opening the panel reads nothing while paused, "+when+", reads "+reads);}
+        check(c.ShownTool==QuotaToolId.Claude&&!c.Prefs.ToolChosen,"the only tool there comes up by itself");Opening("first");
+        var w=Open(app);check(Texts(w).Contains("已暂停自动读取")&&By<Button>(w,"signed-in") is null&&reads==1,"the page explains the pause");
+        answer=MeterState.Login;Click(By<Button>(w,"refresh")!);Scenes.Until(()=>!claude.Busy);check(reads==2&&claude.Paused,"a retry that finds nobody signed in keeps the pause");w.Close();
+        Opening("signed out");
+        answer=MeterState.Green;w=Open(app);Click(By<Button>(w,"refresh")!);Scenes.Until(()=>!claude.Busy);w.Refresh();Jobs();check(reads==3&&!claude.Paused&&Texts(w).Contains("70.0"),"the user's own click ends it");w.Close();app.Panel?.Close();Jobs();
+        // Another tool that works comes before a paused one.
+        ReviewScenes.NoCodex(app,"paused",new AntigravityService(Demo.Antigravity()));check(app.Controller.ShownTool==QuotaToolId.Antigravity,"a paused tool gives way");
+        // What the controller adds about a pause that could not be saved reaches the page.
+        var saves=0;var kept=new ClaudeService(_=>Task.FromResult<string?>("claude.exe"),(_,_)=>throw new ReaderException(MeterState.Paused));
+        var real=new MeterController(preview:false,simulated:new AntigravityService(demo:null,enabled:false),saveAction:_=>{saves++;throw new IOException("read only");},purityKeyStore:new MemoryPurityKeyStore(),
+            codexService:ReviewScenes.Codex(MeterState.Missing),initialPrefs:new Preferences{ClaudeEnabled=true},simulatedClaude:kept);
+        try{var read=kept.Refresh();Scenes.Until(()=>read.IsCompleted&&saves>0);check(real.ShownTool==QuotaToolId.Claude&&real.Pages.Single(t=>t.Id==QuotaToolId.Claude).StatusDetail.StartsWith("暂停状态没能保存"),"an unsaved pause is explained on the page picked by itself");}
+        finally{var stop=real.DisposeAsync().AsTask();Scenes.Until(()=>stop.IsCompleted);}
     }
     static void Settings(MeterApp app,Action<bool,string> check){
         Scenes.Fresh(app);var c=app.Controller;var s=new SettingsWindow(app);s.Show();Jobs();var size=By<ComboBox>(s,"font-size")!;
@@ -195,6 +217,12 @@ static class ReviewChecks {
             Scenes.Claude(app,"ready");var x=app.Controller;x.ConfigDirValid=_=>true;x.DemoClaudeUsage=Demo.ClaudeUse("ready");var s=new AnalysisWindow(app);s.Select(null,null,QuotaToolId.Claude);s.Show();Jobs();
             s.RankScroll!.Offset=new Vector(0,90);Jobs();s.Refresh();Jobs();check(s.RankScroll!.Offset.Y>0,"a refresh keeps the place");x.SetClaudeConfigDir(folder.FullName);s.Refresh();Jobs();check(s.RankScroll!.Offset.Y==0,"another folder starts at the top");s.Close();
         }finally{folder.Delete(true);}
+        // Folders that would name the user or a drive keep their neutral names, also as a quiet project; tasks keep their titles.
+        foreach(var (path,name) in new[]{(@"C:\Users\example","用户目录"),(@"D:\","磁盘根目录")})foreach(var tool in new[]{QuotaToolId.Codex,QuotaToolId.Claude}){
+            Scenes.Claude(app,"ready");var c=app.Controller;c.Usage=new([Task("t",path,12) with{Instruction=Instruction.From("You are working inside Orca, made up.\n=== TASK ===\n整理示例相册")},Task("u",other,0)],2,0,0,0,0);c.DemoClaudeUsage=Rows((path,12),(other,0));
+            var a=new AnalysisWindow(app);a.Select(path,null,tool);a.Show();Jobs();check(Texts(a).Count(t=>t==name)==2&&Texts(a).Contains("这段时间没有用量")&&!Texts(a).Any(t=>t.Contains("example")||t.Contains(@"D:\")),tool+" neutral name of a quiet project: "+name);
+            By<ComboBox>(a,"usage-range")!.SelectedIndex=2;Jobs();check(Texts(a).Contains(name)&&(tool==QuotaToolId.Claude||Texts(a).Any(t=>t.EndsWith("   整理示例相册"))),tool+" and with its task");a.Close();
+        }
         // Subtitle by mode, words for finished and running, and conversations started by Orca.
         Scenes.Fresh(app);var m=app.Controller;var intro=Instruction.From("You are working inside Orca, made up.\n=== TASK ===\n整理示例相册")!;
         m.Usage=new([Task("a",home,0,"known"),Task("b",home,0,"orca") with{Instruction=intro},Task("d",home,0,"orca") with{Started=now.AddMinutes(-2)},Task("e",home,0,"blank") with{Instruction=new(OrcaTask.Unknown,false)}],1,2,0,0,0);

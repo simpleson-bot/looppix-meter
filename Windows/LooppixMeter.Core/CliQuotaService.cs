@@ -10,7 +10,7 @@ internal static class QuotaProcess {
         CancellationToken callerCancellation,
         CancellationToken parentToken,
         TimeSpan timeout,
-        int maxStdoutBytes,Action<ProcessStartInfo> configure) {
+        int maxStdoutBytes,Action<ProcessStartInfo> configure,Func<ReadOnlySpan<byte>,bool>? shouldPause=null) {
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(parentToken);
         deadline.CancelAfter(timeout);
         var token=deadline.Token;
@@ -24,19 +24,27 @@ internal static class QuotaProcess {
         foreach(var arg in args)start.ArgumentList.Add(arg);
         configure(start);
         using var process=new Process{StartInfo=start};
+        using var output=new MemoryStream();
+        using var error=new MemoryStream();
+        bool Pause()=>shouldPause!=null&&(shouldPause(output.GetBuffer().AsSpan(0,(int)output.Length))||
+            shouldPause(error.GetBuffer().AsSpan(0,(int)error.Length)));
         try {
             token.ThrowIfCancellationRequested();
             if(!process.Start())throw new ReaderException(MeterState.Unavailable);
             try{process.StandardInput.Close();}catch{}
             using var cancelReg=token.Register(()=>Kill(process));
             using var job=WindowsJob.Attach(process);
-            var stdoutTask=ReadBoundedAsync(process.StandardOutput.BaseStream,maxStdoutBytes,token,()=>Kill(process));
-            var stderrTask=ReadBoundedAsync(process.StandardError.BaseStream,MaxErrorBytes,token,null,truncate:true);
+            var stdoutTask=ReadBoundedAsync(process.StandardOutput.BaseStream,output,maxStdoutBytes,token,()=>Kill(process));
+            var stderrTask=ReadBoundedAsync(process.StandardError.BaseStream,error,MaxErrorBytes,token,null,truncate:true);
             await Task.WhenAll(stdoutTask,stderrTask);
             await process.WaitForExitAsync(token);
             token.ThrowIfCancellationRequested();
+            if(Pause())throw new ReaderException(MeterState.Paused);
             return (process.ExitCode,stdoutTask.Result,stderrTask.Result);
-        }catch(Exception e) when(e is not OperationCanceledException&&callerCancellation.IsCancellationRequested) {
+        }catch(Exception e) when(e is not ReaderException{State:MeterState.Paused}&&Pause()){
+            // Both readers have stopped. A known charge takes priority over cancellation and overflow.
+            throw new ReaderException(MeterState.Paused);
+        }catch(Exception e) when(e is not OperationCanceledException and not ReaderException{State:MeterState.Paused}&&callerCancellation.IsCancellationRequested) {
             // Cancelling stops the process, which can look like a broken reply before the cancellation itself is seen.
             throw new OperationCanceledException(callerCancellation);
         }catch(OperationCanceledException) when(!callerCancellation.IsCancellationRequested) {
@@ -49,9 +57,8 @@ internal static class QuotaProcess {
         }
     }
 
-    static async Task<string> ReadBoundedAsync(Stream stream,int maxBytes,CancellationToken ct,Action? onOverflow,bool truncate=false) {
+    static async Task<string> ReadBoundedAsync(Stream stream,MemoryStream output,int maxBytes,CancellationToken ct,Action? onOverflow,bool truncate=false) {
         var buffer=new byte[8192];
-        using var output=new MemoryStream();
         while(true) {
             int n=await stream.ReadAsync(buffer,ct);
             if(n==0)break;
@@ -62,12 +69,13 @@ internal static class QuotaProcess {
                     // Drain silently until EOF or process exits
                     continue;
                 }
+                output.Write(buffer,0,n); // Include the chunk that triggered the limit in the safety check.
                 onOverflow?.Invoke();
                 throw new ReaderException(MeterState.Unavailable);
             }
             output.Write(buffer,0,n);
         }
-        return Encoding.UTF8.GetString(output.ToArray());
+        return Encoding.UTF8.GetString(output.GetBuffer(),0,(int)output.Length);
     }
 
     static void Kill(Process p){try{if(!p.HasExited)p.Kill(entireProcessTree:true);}catch{}}
@@ -142,18 +150,17 @@ public abstract class CliQuotaService:IAsyncDisposable {
             if(resolver is null||stopped||!enabled||!online||sleeping||awaitingPath||Busy||paused&&!manual)return Task.CompletedTask;
             var now=clock();
             if(!RefreshPolicy.ShouldWithBackoff(now,lastAttempt,Snapshot?.FetchedAt,consecutiveFailures,manual,opened,state==MeterState.Login))return Task.CompletedTask;
-            if(manual)paused=false;
             Busy=true;
             lastAttempt=now;
             job=new();
             var id=++generation;
-            running=Read(id,job,running);
+            running=Read(id,job,running,manual&&paused);
             Changed?.Invoke();
             return running;
         }
     }
 
-    async Task Read(int id,CancellationTokenSource owner,Task? previous) {
+    async Task Read(int id,CancellationTokenSource owner,Task? previous,bool retryPaused) {
         using var lifetime=owner;
         var ct=owner.Token;
         await Task.Yield();
@@ -162,7 +169,7 @@ public abstract class CliQuotaService:IAsyncDisposable {
             ct.ThrowIfCancellationRequested();
             using var lookup=CancellationTokenSource.CreateLinkedTokenSource(ct);
             var lookupToken=lookup.Token;
-            if(Paused)throw new ReaderException(MeterState.Paused);
+            if(Paused&&!retryPaused)throw new ReaderException(MeterState.Paused);
             string? path;
             try{path=await Task.Run(()=>resolver!(lookupToken),lookupToken).WaitAsync(TimeSpan.FromSeconds(5));}
             catch(TimeoutException){_=lookup.CancelAsync();throw;}
@@ -171,6 +178,7 @@ public abstract class CliQuotaService:IAsyncDisposable {
             var snapshot=await fetcher!(path,ct);
             lock(gate) {
                 if(id!=generation||stopped||!enabled)return;
+                if(retryPaused&&(snapshot.State.IsQuota()||snapshot.State==MeterState.Incomplete))paused=false;
                 Snapshot=snapshot;
                 state=snapshot.State;
                 consecutiveFailures=snapshot.State.IsQuota()||snapshot.State==MeterState.Incomplete?0:Math.Min(consecutiveFailures+1,100);
@@ -199,10 +207,10 @@ public abstract class CliQuotaService:IAsyncDisposable {
     }
 
     public void SetEnabled(bool value,bool userAction=true) {
-        bool trigger=false;
+        bool trigger=false,retryPaused;
         lock(gate) {
             if(stopped||enabled==value&&!awaitingPath)return;
-            if(!enabled&&value&&userAction)paused=false;
+            retryPaused=!enabled&&value&&userAction&&paused;
             enabled=value;awaitingPath=false;
             if(!enabled) {
                 CancelLocked();
@@ -215,7 +223,7 @@ public abstract class CliQuotaService:IAsyncDisposable {
             }
         }
         Changed?.Invoke();
-        if(trigger)_=Refresh();
+        if(trigger)_=Refresh(manual:retryPaused);
     }
 
     void CancelLocked(){generation++;if(job is not null)_=job.CancelAsync();job=null;Busy=false;lastAttempt=null;}
