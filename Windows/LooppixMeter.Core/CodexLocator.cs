@@ -49,6 +49,7 @@ public sealed class MeterService:IAsyncDisposable {
     MeterState state=MeterState.Loading;
     public MeterState State=>resolver is not null&&state.IsQuota()&&Snapshot is {} s&&!s.Fresh(DateTimeOffset.Now)?MeterState.Stale:state;
     public bool Busy {get;private set;}
+    public TimeSpan RetryAfter {get{lock(gate)return resolver is null?TimeSpan.Zero:RefreshPolicy.RetryAfter(DateTimeOffset.Now,lastAttempt);}}
     public event Action? Changed;
     public Task Refresh(bool manual=false,bool opened=false) {
         lock(gate){if(resolver is null||stopped||!online||sleeping||Busy||!RefreshPolicy.Should(DateTimeOffset.Now,lastAttempt,Snapshot?.FetchedAt,manual,opened))return Task.CompletedTask;

@@ -23,7 +23,7 @@ sealed partial class MeterWindow {
     internal bool AddressVisible=>showAddress;
     internal bool CountdownActive=>countdown?.IsEnabled==true;
     internal void OpenPurity(){purityPage=true;showAddress=false;page=null;Refresh();if(IsVisible){PositionAtTray();FocusById("purity-check");}}
-    internal void ClosePurity(){purityPage=false;showAddress=false;purityCheckButton=null;countdown?.Stop();countdown=null;Refresh();if(IsVisible){PositionAtTray();FocusById("purity-open");}}
+    internal void ClosePurity(){LeaveRenaming();purityPage=false;showAddress=false;purityCheckButton=null;countdown?.Stop();countdown=null;Refresh();if(IsVisible){PositionAtTray();FocusById("purity-open");}}
     // Back from settings: the keyboard returns to the button that led there.
     internal void FocusSettingsEntry()=>FocusById(!purityPage?"settings-open":this.GetVisualDescendants().OfType<Button>().Any(b=>KeyOf(b)=="purity-settings")?"purity-settings":"purity-check");
     internal void ToggleAddress(){showAddress=!showAddress;addressOwner=M.Purity.Result;Refresh();}
@@ -92,8 +92,10 @@ sealed partial class MeterWindow {
         UpdateCheckButton(check);
 
         // While a check runs only its own progress is shown; an older result comes back if the check is stopped.
-        if(state==PurityState.Checking){if(purity.Progress is {} steps&&headline is not null)body.Children.Add(Progress(headline,steps));return body;}
-        if(result is null)return body;
+        if(state==PurityState.Checking){if(purity.Progress is {} steps&&headline is not null)body.Children.Add(Progress(headline,steps));Compare();return body;}
+        // The comparison comes last, only the disclaimer is below it, in every state.
+        void Compare(){if(Comparison() is {} compared)body.Children.Add(compared);}
+        if(result is null){Compare();return body;}
         if(previous){var heading=Ui.Row(Ui.Text(app,"上次结果",12,true),Ui.Text(app,When(result.CheckedAt),10.5,color:secondary));heading.Margin=new Thickness(0,6,0,0);body.Children.Add(heading);}
         // Without any exit there is nothing to say about the line.
         if(previous||result.ExitCount>0)body.Children.Add(Ui.Card(app,Facts(result,previous)));
@@ -101,6 +103,7 @@ sealed partial class MeterWindow {
         var fine=result.Provider is {} provider?"运营商 "+provider:"";
         if(!previous)fine=(fine==""?"":fine+" · ")+"检测于 "+When(result.CheckedAt);
         if(fine!="")body.Children.Add(Ui.Wrapped(app,fine,10,secondary));
+        Compare();
         body.Children.Add(Ui.Wrapped(app,"结果仅供参考，不代表 AI 平台的判断。城市只供参考，不影响打分。检测会访问上面 6 个 AI 相关网站，并把出口地址发给 proxycheck.io 查询。",10,secondary));
         return body;
     }
@@ -112,7 +115,7 @@ sealed partial class MeterWindow {
         var number=Ui.Text(app,score.ToString(),30,true,color);number.HorizontalAlignment=HorizontalAlignment.Right;AutomationProperties.SetAutomationId(number,"purity-score");
         double Below(TextBlock t){t.Measure(Size.Infinity);return t.DesiredSize.Height-t.TextLayout.Baseline;}
         var gap=Below(grade)-Below(number);grade.VerticalAlignment=number.VerticalAlignment=VerticalAlignment.Bottom;number.Margin=new Thickness(0,0,0,gap);
-        var note=Ui.Text(app,"纯净度 · 越高越干净",10,color:secondary);note.HorizontalAlignment=HorizontalAlignment.Right;
+        var note=Ui.Text(app,$"满分 {PurityEvaluator.FullScore}，越高越干净",10,color:secondary);note.HorizontalAlignment=HorizontalAlignment.Right;
         var top=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto"),RowDefinitions=new RowDefinitions("Auto,Auto"),Margin=new Thickness(0,-6,0,0)};
         void Put(Control c,int row,int column){Grid.SetRow(c,row);Grid.SetColumn(c,column);top.Children.Add(c);}
         Put(grade,0,0);Put(number,0,1);Put(Ui.Text(app,"纯净等级",10,color:secondary),1,0);Put(note,1,1);
@@ -146,10 +149,12 @@ sealed partial class MeterWindow {
         void Add(string label,string value,bool bad=false,PurityGrade grade=PurityGrade.C)=>rows.Children.Add(new Spoken(label+"，"+value,Fact(label,value,Mark(bad,grade))));
         if(previous){Add("参考等级",PurityText.GradeTitle(r.Grade));if(r.Score is {} score)Add("纯净度",score.ToString());Add("当时情况",PurityText.ResultDetail(r));}
         if(r.ExitCount==0)return rows;
-        Add("线路类型",PurityText.Line(r),r.ExitCount>1||r.Hosting==true,r.ExitCount>1?PurityGrade.B:PurityGrade.C);
+        Add("线路类型",PurityText.Line(r),r.ExitCount>1||r.Datacenter,r.ExitCount>1?PurityGrade.B:PurityGrade.C);
         rows.Children.Add(new Spoken("出口地区，"+PurityText.Region(r),RegionFact(r,Mark(r.Supported==false,PurityGrade.F))));
         Add("VPN / 代理",PurityText.VpnProxy(r),r.VpnOrProxy==true);
         Add("Tor / 滥用记录",PurityText.TorAbuse(r),r.Tor==true||r.Compromised==true,PurityGrade.F);
+        // Only when there is one: a missing record says nothing.
+        if(r.Attacked)Add("攻击记录","最近有",true,PurityGrade.B);
         Add("WARP",PurityText.WarpState(r),r.Warp==true,PurityGrade.B);
         if(r.Ip is null)Add("出口地址",PurityText.NotFound);else rows.Children.Add(AddressRow(r,Mark(false,default)));
         return rows;

@@ -18,6 +18,10 @@ enum MeterInk {
     }
 }
 
+extension Color {
+    init(_ rgb: AccentRGB) { self.init(.sRGB, red: rgb.red, green: rgb.green, blue: rgb.blue, opacity: 1) }
+}
+
 struct MeterActionStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

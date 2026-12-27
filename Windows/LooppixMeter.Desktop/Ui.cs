@@ -44,6 +44,18 @@ static class Ui {
         var (fill,edge,hover,pressed)=app.Dark?("#34363A","#5F6167","#45484E","#2C2E31"):("#F3F3F0","#BDBEC3","#E6E7E3","#DADBD7");
         b.Background=Brush(fill);b.BorderBrush=Brush(edge);States(b,Brush(hover),Brush(pressed),Brush(edge));AutomationProperties.SetAutomationId(b,id);return b;
     }
+    // One of a few, all in view: the chosen one is raised. The ids stay the same, so a rebuild can find the button again.
+    public static Border Segments(MeterApp app,double height,double size,double side,params (string Id,string Text,bool On,Action Choose)[] choices){
+        var row=new StackPanel{Orientation=Orientation.Horizontal};
+        foreach(var (id,text,on,choose) in choices){
+            var b=Button(app,text,choose,size);b.Height=height-4;b.Padding=new Thickness(side,0);b.CornerRadius=new CornerRadius(6);b.VerticalContentAlignment=VerticalAlignment.Center;
+            b.Content=Text(app,text,size,on,on?Ink(app.Dark):Secondary(app.Dark));if(on)b.Background=Brush(app.Dark?"#45474D":"#FFFFFF");
+            AutomationProperties.SetName(b,text+(on?"，已选中":""));AutomationProperties.SetAutomationId(b,id);row.Children.Add(b);
+        }
+        return new(){Background=Brush(app.Dark?"#252629":"#E6E6E3"),CornerRadius=new CornerRadius(8),Padding=new Thickness(2),Height=height,Child=row,VerticalAlignment=VerticalAlignment.Top};
+    }
+    // The edge and rounded corners of the windows that have no title bar.
+    public static Border Frame(MeterApp app,IBrush background,Control child)=>new(){Background=background,CornerRadius=new CornerRadius(14),BorderBrush=Brush(app.Dark?"#55565A":"#CCCCCF"),BorderThickness=new Thickness(.5),Child=child,ClipToBounds=true};
     // Marks that stand for "good" or "new", readable on both surfaces.
     public static string Good(bool dark)=>dark?"#3DB37C":"#157F50";
     // The one recommended choice of a group.
@@ -83,10 +95,13 @@ static class Ui {
     public static StackPanel Column(params Control[] children){var p=new StackPanel();foreach(var c in children)p.Children.Add(c);return p;}
     public static Border Card(MeterApp app,Control child,double padding=10)=>new(){Background=Brush(app.Dark?"#252629":"#FFFFFF"),CornerRadius=new CornerRadius(10),Padding=new Thickness(padding),Child=child,ClipToBounds=true};
     public static Border Bar(MeterApp app,double percent,string color){var g=new Grid{Height=3,ClipToBounds=true};g.Children.Add(new Border{Background=Brush(app.Dark?"#3A3B3E":"#E5E5E7"),CornerRadius=new CornerRadius(2)});var fill=new Border{Background=Brush(color),CornerRadius=new CornerRadius(2),HorizontalAlignment=HorizontalAlignment.Left};g.Children.Add(fill);g.SizeChanged+=(_,_)=>fill.Width=g.Bounds.Width*Math.Clamp(percent,0,100)/100;return new Border{Height=3,Child=g};}
-    public static Window Dialog(MeterApp app,string title,Control body){var close=Button(app,"知道了",()=>{});var w=new Window{Title=title,Width=400,SizeToContent=SizeToContent.Height,CanResize=false,WindowStartupLocation=WindowStartupLocation.CenterScreen,Background=Brush(Surface(app.Dark))};var heading=Text(app,title,18,true);w.ActualThemeVariantChanged+=(_,_)=>{w.Background=Brush(Surface(app.Dark));heading.Foreground=Brush(Ink(app.Dark));if(body is TextBlock text)text.Foreground=Brush(Ink(app.Dark));if(close.Content is TextBlock label)label.Foreground=Brush(Ink(app.Dark));};close.Click+=(_,_)=>w.Close();w.Content=new StackPanel{Margin=new Thickness(22),Spacing=16,Children={heading,body,close}};return w;}
+    public static Window Dialog(MeterApp app,string title,Control body){var close=Outlined(app,"知道了","dialog-close",()=>{});close.IsDefault=close.IsCancel=true;close.HorizontalAlignment=HorizontalAlignment.Right;var w=new Window{Title=title,Width=400,SizeToContent=SizeToContent.Height,CanResize=false,WindowStartupLocation=WindowStartupLocation.CenterScreen,Background=Brush(Surface(app.Dark))};var heading=Text(app,title,18,true);w.ActualThemeVariantChanged+=(_,_)=>{w.Background=Brush(Surface(app.Dark));heading.Foreground=Brush(Ink(app.Dark));if(body is TextBlock text)text.Foreground=Brush(Ink(app.Dark));if(close.Content is TextBlock label)label.Foreground=Brush(Ink(app.Dark));};close.Click+=(_,_)=>w.Close();
+        // On a low screen the text scrolls and the button stays in view.
+        body.Margin=new Thickness(0,0,14,0);var scroll=new ScrollViewer{Content=body,Margin=new Thickness(0,16,-14,16)};Grid.SetRow(scroll,1);Grid.SetRow(close,2);
+        w.Content=new Grid{Margin=new Thickness(22),RowDefinitions=new RowDefinitions("Auto,*,Auto"),Children={heading,scroll,close}};Fit(w);return w;}
     public static void Fit(Window w){w.Opened+=(_,_)=>{if(w.Screens.Primary is {} screen){w.MaxHeight=Math.Max(240,screen.WorkingArea.Height/screen.Scaling-24);w.MaxWidth=Math.Max(300,screen.WorkingArea.Width/screen.Scaling-24);}};}
     public static void OpenUrl(string url){if(Program.Preview)return;try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url){UseShellExecute=true});}catch{}}
-    public static string Reset(DateTimeOffset? time)=>time is null?"重置时间未提供":time<=DateTimeOffset.Now?"重置时间已到 · 等待服务器更新":time.Value.ToLocalTime().ToString("M月d日 HH:mm")+" 重置";
+    public static string Reset(DateTimeOffset? time)=>time is null?"重置时间未提供":time<=DateTimeOffset.Now?"重置时间已到 · 等待服务器更新":time.Value.ToLocalTime().ToString(time.Value.LocalDateTime.Date==DateTime.Today?"今天 HH:mm":"M月d日 HH:mm")+" 重置";
 }
 // Several texts that belong together, read out as one sentence.
 sealed class Spoken:Decorator {
@@ -107,6 +122,8 @@ static class Icons {
     public const string Check="M2.5,8.5 L6.3,12.3 L13.5,4.2";
     public const string Down="M2,5 L8,11 L14,5";
     public const string Up="M2,11 L8,5 L14,11";
+    public const string Pencil="M3,13 L3.8,9.8 L11,2.6 L13.4,5 L6.2,12.2 Z M9.4,4.2 L11.8,6.6";
+    public const string Cross="M3,3 L13,13 M13,3 L3,13";
     public const string Eye="M1,8 C3,4.6 5.3,3 8,3 C10.7,3 13,4.6 15,8 C13,11.4 10.7,13 8,13 C5.3,13 3,11.4 1,8 Z M8,5.8 A2.2,2.2 0 1 1 7.99,5.8 Z";
     public const string EyeOff=Eye+" M2.5,14 L13.5,2";
 }

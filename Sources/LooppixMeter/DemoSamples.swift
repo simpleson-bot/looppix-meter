@@ -14,6 +14,42 @@ extension UsageSnapshot {
     }
 }
 
+extension UsageSnapshot {
+    static func sampleClaude(now: Date = Date(), groups: Bool = false, incomplete: Bool = false) -> UsageSnapshot {
+        func week(_ group: String, _ remaining: Double) -> QuotaWindow {
+            QuotaWindow(id: "claude:week:" + group, bucket: group, label: group, remaining: remaining, durationMinutes: 10080, resetsAt: now.addingTimeInterval(388_800))
+        }
+        var windows = [
+            QuotaWindow(id: "claude:session", bucket: "Claude", label: "Claude", remaining: 38, durationMinutes: 300, resetsAt: now.addingTimeInterval(9_000)),
+            week("all models", 88)
+        ]
+        if groups { windows += [week("Opus only", 64), week("Sonnet only", 91)] }
+        return UsageSnapshot(windows: windows, fetchedAt: now, incomplete: incomplete)
+    }
+}
+
+extension ClaudeUsageState {
+    // More than two weeks, so that the weekly report has something to compare with.
+    static func sample(now: Date = Date(), days: Int = 16, skipped: Int = 0) -> ClaudeUsageState {
+        let projects: [(String, Int64)] = [
+            ("/Projects/Looppix Meter", 41), ("/Projects/内部工具", 26), ("/Projects/品牌官网", 17),
+            ("/Projects/名字特别长的客户项目-2026-整站重构与内容迁移", 9), ("/Projects/文档整理", 7)
+        ]
+        let weights: [Int64] = [60, 100, 45, 80, 30, 70, 55]
+        let calendar = Calendar.current, today = calendar.startOfDay(for: now)
+        var rows: [ClaudeProjectDay] = []
+        for back in 0..<days {
+            guard let day = calendar.date(byAdding: .day, value: -back, to: today) else { continue }
+            for (project, share) in projects {
+                let part = weights[back % 7] * share * (back < 7 ? 1_200 : 1_000)
+                let tokens = ClaudeTokens(uncached: part, cacheCreation: part * 2, cacheRead: part * 16, output: part)
+                rows.append(ClaudeProjectDay(day: day, project: project, tokens: tokens, messages: Int(share) + back))
+            }
+        }
+        return ClaudeUsageState(result: ClaudeUsageResult(rows: rows, files: 12, skipped: skipped), indexedAt: now)
+    }
+}
+
 extension PurityResult {
     static func sample(_ grade: PurityGrade, now: Date = Date()) -> PurityResult {
         var sample = PurityResult(ip: "203.0.113.24", checkedAt: now, proxyCountryCode: "JP",
@@ -22,9 +58,9 @@ extension PurityResult {
         switch grade {
         case .aPlus: break
         case .a: sample.warp = true
-        case .b: sample.vpn = true
-        case .c: sample.vpn = true; sample.hosting = true
-        case .d: sample.tor = true; sample.hosting = true
+        case .b: sample.hosting = true
+        case .c: sample.vpn = true
+        case .d: sample.vpn = true; sample.hosting = true
         case .f: sample.tor = true; sample.vpn = true; sample.hosting = true
         case .unknown: sample.tor = nil
         }
@@ -124,13 +160,151 @@ extension MeterModel {
     // Preview only: simulated quota and purity, no agy, no network, no Keychain.
     static func demo(
         purity: PurityResult? = PurityResult.sample(.c), state: PurityState? = nil,
-        previous: Bool = false, progress: [PurityStep]? = nil
+        previous: Bool = false, progress: [PurityStep]? = nil, claude: ClaudeService? = nil, antigravity: AntigravityService? = nil
     ) -> MeterModel {
         MeterModel(
-            antigravityService: AntigravityService(demo: UsageSnapshot.sampleAntigravity()),
+            antigravityService: antigravity ?? AntigravityService(demo: UsageSnapshot.sampleAntigravity()),
             purityService: PurityService(demo: purity, demoState: state, demoPrevious: previous, demoProgress: progress),
             purityKeyStore: MemoryPurityKeyStore(),
+            claudeService: claude,
             preview: true
         )
+    }
+}
+
+// The panel with Claude in it and everything else that came with three tools.
+enum PanelScene: String, CaseIterable {
+    case claude, codex
+    case groups = "claude-groups", paused = "claude-paused", login = "claude-login", missing = "claude-missing"
+    case unavailable = "claude-unavailable", stale = "claude-stale", incomplete = "claude-incomplete", partly = "claude-partly"
+    case loading = "claude-loading", offline = "claude-offline"
+    case recordsPartial = "claude-records-partial", recordsNone = "claude-records-none", recordsQuiet = "claude-records-quiet"
+    case recordsBusy = "claude-records-busy", recordsUnreadable = "claude-records-unreadable"
+    case forecast, forecastShort = "forecast-short", cooldown
+    case codexPartial = "codex-partial", nothing = "nothing-found", searching
+
+    @MainActor func model() -> MeterModel {
+        let now = Date()
+        var quota: UsageSnapshot? = UsageSnapshot.sampleClaude(now: now), state: MeterState?
+        var records = ClaudeUsageState.sample(now: now)
+        switch self {
+        case .groups: quota = UsageSnapshot.sampleClaude(now: now, groups: true)
+        case .paused: quota = nil; state = .paused
+        case .login: quota = nil; state = .login
+        case .missing: quota = nil; state = .missing
+        case .unavailable: state = .unavailable
+        case .stale: quota = UsageSnapshot.sampleClaude(now: now.addingTimeInterval(-3600)); state = .stale
+        case .incomplete:
+            quota = UsageSnapshot(windows: Array(UsageSnapshot.sampleClaude(now: now).windows.prefix(1)), fetchedAt: now, incomplete: true)
+            state = .incomplete
+        case .partly: quota = UsageSnapshot.sampleClaude(now: now, incomplete: true); state = .yellow
+        case .loading: quota = nil; state = .loading; records = ClaudeUsageState(busy: true)
+        case .offline: state = .offline
+        case .recordsPartial: records = ClaudeUsageState.sample(now: now, skipped: 2)
+        case .recordsNone: records = ClaudeUsageState(result: ClaudeUsageResult(rows: []), indexedAt: now)
+        case .recordsQuiet: records = PanelScene.quiet(now)
+        case .recordsBusy: records = ClaudeUsageState(busy: true)
+        case .recordsUnreadable: records = ClaudeUsageState(result: ClaudeUsageResult(rows: [], unreadable: 1), indexedAt: now)
+        case .nothing, .searching:
+            return PanelScene.empty(searching: self == .searching)
+        default: break
+        }
+        let model = MeterModel.demo(claude: ClaudeService(demo: quota, enabled: true, state: state))
+        model.applyPreview(.green)
+        model.claudeUsage = records
+        // Only with a path of its own does a program that is gone keep its page.
+        if self == .missing { model.claudePath = "/Applications/示例/claude" }
+        switch self {
+        case .codex: model.selectTool(.codex)
+        case .codexPartial: model.usageDistribution.partial = true; model.selectTool(.codex)
+        case .cooldown: model.previewWait = 12; model.selectTool(.claude)
+        case .forecast, .forecastShort:
+            model.previewEstimates["claude|claude:session"] = QuotaEstimate(sampledAt: now, runsOutAt: now.addingTimeInterval(4_800), percentPerMinute: 0.475)
+            if self == .forecastShort { model.textSizeRaw = MeterTextSize.extraLarge.rawValue }
+            model.selectTool(.claude)
+        default: model.selectTool(.claude)
+        }
+        return model
+    }
+    // Something from last month, nothing in the last seven days.
+    private static func quiet(_ now: Date) -> ClaudeUsageState {
+        let day = Calendar.current.date(byAdding: .day, value: -20, to: Calendar.current.startOfDay(for: now)) ?? now
+        let row = ClaudeProjectDay(day: day, project: "/Projects/文档整理", tokens: ClaudeTokens(uncached: 1_000, output: 500), messages: 3)
+        return ClaudeUsageState(result: ClaudeUsageResult(rows: [row], files: 1), indexedAt: now)
+    }
+    @MainActor private static func empty(searching: Bool) -> MeterModel {
+        let model = MeterModel.demo(antigravity: AntigravityService(demo: nil, enabled: false))
+        model.applyPreview(.missing)
+        model.applyPreviewSettings(searching: searching)
+        return model
+    }
+}
+
+// "本次检测对比" below the purity page.
+enum CompareScene: String, CaseIterable {
+    case folded, open, rename, one
+
+    @MainActor func model() -> MeterModel {
+        let model = MeterModel.demo(purity: PurityResult.sample(.aPlus))
+        model.applyPreview(.green)
+        let lines = CompareScene.lines()
+        let shown = self == .one ? Array(lines.prefix(1)) : lines
+        for line in shown { model.comparison.record(line) }
+        if self != .one, let second = model.comparison.items.dropFirst().first { model.comparison.rename(second.id, name: "公司备用线路") }
+        model.comparisonItems = model.comparison.items
+        model.comparisonOpen = self == .open || self == .rename
+        if self == .rename, let first = model.comparisonItems.first { model.beginRename(first) }
+        model.openPurityPage()
+        return model
+    }
+    static func lines(now: Date = Date()) -> [PurityResult] {
+        func line(_ last: Int, _ country: String, _ region: String?, _ city: String?, vpn: Bool = false, hosting: Bool = false) -> PurityResult {
+            PurityResult(ip: "203.0.113.\(last)", checkedAt: now, proxyCountryCode: country, region: region, city: city,
+                         provider: hosting ? "示例主机商" : "示例宽带", networkType: hosting ? "Hosting" : "Residential",
+                         proxy: false, vpn: vpn, tor: false, hosting: hosting, compromised: false, warp: false)
+        }
+        return [
+            line(11, "JP", "Tokyo", "Tokyo").withSites(),
+            line(12, "US", "New York", "New York", hosting: true).withSites(silent: [3]),
+            line(13, "SG", nil, nil, vpn: true, hosting: true).withSites(),
+            line(14, "HK", nil, nil, vpn: true).withSites(),
+            line(15, "DE", nil, nil, vpn: true).withSites()
+        ]
+    }
+}
+
+// The weekly picture and its window. The outlet stays empty: nothing is copied or written.
+enum WeeklyScene: String, CaseIterable {
+    case all, claude, codex, named, incomplete, sparse, empty, reading
+
+    @MainActor func model(dark: Bool, outlet: WeeklyOutlet? = nil) -> WeeklyShareModel {
+        let share = WeeklyShareModel(outlet: outlet)
+        share.update(records(), dark: dark)
+        switch self {
+        case .claude: share.choose(.claude)
+        case .codex: share.choose(.codex)
+        case .named: share.setHidden(false)
+        default: break
+        }
+        return share
+    }
+    @MainActor func records(now: Date = Date()) -> WeeklyRecords {
+        var records = WeeklyRecords()
+        if self == .reading {
+            records.claudeEnabled = true
+            records.claudeGap = ClaudeUsageState(busy: true).gap(days: 7, now: now)
+            return records
+        }
+        records.indexed = true
+        let usage = self == .empty ? ClaudeUsageState(result: ClaudeUsageResult(rows: []), indexedAt: now)
+            : ClaudeUsageState.sample(now: now, days: self == .sparse ? 1 : 16, skipped: self == .incomplete ? 2 : 0)
+        records.claude = usage.result
+        records.claudeEnabled = true
+        records.claudeGap = usage.gap(days: 7, now: now)
+        if self != .empty && self != .sparse {
+            records.tasks = UsageAnalysisModel.sample().tasks
+            records.files = 3
+        }
+        return records
     }
 }

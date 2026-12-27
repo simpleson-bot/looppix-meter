@@ -1,10 +1,11 @@
 import Foundation
 
 public enum QuotaToolId: String, Codable, CaseIterable, Sendable {
-    case codex, antigravity
+    case codex, antigravity, claude
     public var displayName: String {
         switch self {
         case .codex: return "Codex"
+        case .claude: return "Claude"
         case .antigravity: return "Antigravity"
         }
     }
@@ -26,9 +27,14 @@ public struct QuotaToolStatus: Equatable, Sendable {
 }
 
 public enum QuotaSummary {
+    private static func rank(_ id: QuotaToolId) -> Int { id == .codex ? 0 : id == .claude ? 1 : 2 }
     public static func selectTrayTool(_ tools: [QuotaToolStatus]) -> QuotaToolStatus? {
         tools.filter { $0.enabled && $0.state.isQuota && $0.snapshot?.tightest != nil }
-            .min { ($0.snapshot?.tightest?.remaining ?? .infinity) < ($1.snapshot?.tightest?.remaining ?? .infinity) }
+            .min {
+                let a = $0.snapshot?.tightest?.remaining ?? .infinity
+                let b = $1.snapshot?.tightest?.remaining ?? .infinity
+                return a == b ? rank($0.id) < rank($1.id) : a < b
+            }
     }
     public static func trayState(_ tools: [QuotaToolStatus]) -> MeterState {
         selectTrayTool(tools)?.state ?? .unavailable
@@ -37,7 +43,7 @@ public enum QuotaSummary {
         tools.map { tool in
             if tool.enabled, tool.state.isQuota, let window = tool.snapshot?.tightest {
                 let groupPrefix = tool.id == .antigravity ? AntigravityGroups.displayName(window.bucket) + " · " : ""
-                return "\(tool.name)：\(window.percentageText)% 剩余 · \(groupPrefix)\(window.periodText)"
+                return "\(tool.name)：\(window.percentageText)% 剩余 · \(groupPrefix)\(tool.id == .claude ? ClaudeGroups.title(window) : window.periodText)"
             }
             return "\(tool.name)：\(tool.statusTitle)"
         }.joined(separator: "\n")
@@ -45,7 +51,7 @@ public enum QuotaSummary {
 }
 
 public enum MeterState: String, Codable, CaseIterable, Sendable {
-    case green, yellow, red, loading, login, offline, missing, unavailable, stale, updateRequired, disabled, incomplete
+    case green, yellow, red, loading, login, offline, missing, unavailable, stale, updateRequired, disabled, incomplete, paused
     public static func quota(_ remaining: Double) -> MeterState {
         remaining > 65 ? .green : remaining >= 35 ? .yellow : .red
     }
@@ -61,7 +67,8 @@ public enum MeterState: String, Codable, CaseIterable, Sendable {
         case .login: return "请先登录 \(name)"
         case .offline: return "当前没有网络"
         case .missing: return "未找到 \(name)"
-        case .unavailable: return "暂时无法读取额度"
+        case .unavailable: return tool == .claude ? "暂时读不到" : "暂时无法读取额度"
+        case .paused: return "已暂停自动读取"
         case .stale: return "等待更新额度"
         case .updateRequired: return "需要更新 \(name)"
         case .disabled: return "已关闭"
@@ -70,6 +77,18 @@ public enum MeterState: String, Codable, CaseIterable, Sendable {
     }
     public var detail: String { detail(for: .codex) }
     public func detail(for tool: QuotaToolId) -> String {
+        if tool == .claude {
+            switch self {
+            case .login: return "请先在 Claude Code 登录，再刷新。"
+            case .missing: return "没有找到 Claude Code。请到设置里重新选择 claude，或恢复自动查找。"
+            case .disabled: return "已关闭 Claude 额度读取和本机 Token 统计。"
+            case .loading: return "正在读取本机 Claude 的额度。"
+            case .paused: return "上次读取时，Claude Code 报告了对话轮次或费用，可能会消耗额度，所以先停了。要恢复，点面板右上角的 ↻，或到设置里把“读取 Claude 额度”关掉再打开。"
+            case .incomplete: return "只读到一部分额度，下面是已读到的。请稍后刷新核对。"
+            case .unavailable: return "请检查 Claude Code 和它的配置文件夹（.claude），稍后再刷新。"
+            default: break
+            }
+        }
         if tool == .antigravity {
             switch self {
             case .loading: return "正在读取本机 Antigravity 的额度。"
@@ -80,7 +99,7 @@ public enum MeterState: String, Codable, CaseIterable, Sendable {
             case .disabled: return "已在设置中关闭 Antigravity 额度读取。"
             case .incomplete: return "部分额度窗口无法识别，已仅显示有效项；请稍后刷新核对。"
             case .unavailable: return "请稍后再刷新。若未登录，请先在终端运行 agy login。"
-            case .stale: return "上次数据已过期，刷新后恢复状态颜色。"
+            case .stale: return "这是之前的数据，点 ↻ 重新读取。"
             default: return "以剩余最少的有效额度为准"
             }
         }
@@ -93,7 +112,7 @@ public enum MeterState: String, Codable, CaseIterable, Sendable {
         case .disabled: return "已关闭 Codex 额度读取。"
         case .incomplete: return "部分额度窗口无法识别，请稍后刷新核对。"
         case .unavailable: return "请确认 Codex 已登录 ChatGPT，稍后重试。"
-        case .stale: return "上次数据已过期，刷新后恢复状态颜色。"
+        case .stale: return "这是之前的数据，点 ↻ 重新读取。"
         default: return "以剩余最少的有效额度为准"
         }
     }
@@ -216,6 +235,13 @@ public enum UsageParser {
 import CoreFoundation
 
 public enum RefreshPolicy {
+    public static func retryAfter(now: Date, lastAttempt: Date?) -> TimeInterval {
+        guard let lastAttempt, now >= lastAttempt else { return 0 }
+        return max(0, 15 - now.timeIntervalSince(lastAttempt))
+    }
+    public static func waitSeconds(now: Date, lastAttempt: Date?) -> Int {
+        Int(ceil(retryAfter(now: now, lastAttempt: lastAttempt)))
+    }
     public static func backoffInterval(consecutiveFailures: Int) -> TimeInterval {
         switch consecutiveFailures {
         case ...0: return 300
@@ -225,20 +251,17 @@ public enum RefreshPolicy {
         }
     }
     public static func shouldRefresh(now: Date, lastAttempt: Date?, fetchedAt: Date?, panelOpened: Bool = false, manual: Bool = false) -> Bool {
-        if let attempt = lastAttempt {
-            let elapsed = now.timeIntervalSince(attempt)
-            if elapsed >= 0 && elapsed < 15 { return false }
-        }
+        if retryAfter(now: now, lastAttempt: lastAttempt) > 0 { return false }
         if manual { return true }
         if panelOpened { return fetchedAt.map { now < $0 || now.timeIntervalSince($0) >= 60 } ?? true }
         return lastAttempt.map { now < $0 || now.timeIntervalSince($0) >= 300 } ?? true
     }
-    public static func shouldRefreshWithBackoff(now: Date, lastAttempt: Date?, fetchedAt: Date?, consecutiveFailures: Int, panelOpened: Bool = false, manual: Bool = false) -> Bool {
-        if let attempt = lastAttempt {
-            let elapsed = now.timeIntervalSince(attempt)
-            if elapsed >= 0 && elapsed < 15 { return false }
-        }
+    public static func shouldRefreshWithBackoff(now: Date, lastAttempt: Date?, fetchedAt: Date?, consecutiveFailures: Int, panelOpened: Bool = false, manual: Bool = false, signedOut: Bool = false) -> Bool {
+        if retryAfter(now: now, lastAttempt: lastAttempt) > 0 { return false }
         if manual { return true }
+        if panelOpened && signedOut {
+            return lastAttempt.map { now < $0 || now.timeIntervalSince($0) >= 60 } ?? true
+        }
         if consecutiveFailures > 0 {
             let interval = backoffInterval(consecutiveFailures: consecutiveFailures)
             return lastAttempt.map { now < $0 || now.timeIntervalSince($0) >= interval } ?? true

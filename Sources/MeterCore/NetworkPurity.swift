@@ -31,6 +31,16 @@ public enum IpAddressValidator {
         return address
     }
 
+    static func addressKey(_ ip: String) -> Data? {
+        if let v6 = ipv6(ip) { return withUnsafeBytes(of: v6) { Data($0) } }
+        var v4 = in_addr()
+        guard ip.contains("."), ip.withCString({ inet_aton($0, &v4) }) == 1 else { return nil }
+        var bytes = Data(repeating: 0, count: 10)
+        bytes.append(contentsOf: [255,255])
+        bytes.append(withUnsafeBytes(of: v4) { Data($0) })
+        return bytes
+    }
+
     public static func mask(_ ip: String?) -> String {
         guard let ip else { return "未知" }
         guard ip.contains(":") else { return maskIPv4(ip) }
@@ -137,9 +147,21 @@ public enum PurityParser {
             vpn: strictBool(detections?["vpn"]),
             tor: strictBool(detections?["tor"]),
             hosting: strictBool(detections?["hosting"]),
-            compromised: strictBool(detections?["compromised"])
+            compromised: strictBool(detections?["compromised"]),
+            asn: HostingNetworks.parseASN(network?["asn"] as? String),
+            attacked: hasAttacks(entry["attack_history"])
         )
         return (.ready, result)
+    }
+
+    private static func hasAttacks(_ raw: Any?) -> Bool {
+        guard let fields = raw as? [String: Any] else { return false }
+        for case let number as NSNumber in fields.values {
+            guard CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  !["d", "f"].contains(String(cString: number.objCType)) else { continue }
+            if let n = Int64(number.stringValue), n > 0 { return true }
+        }
+        return false
     }
 
     private static func classifyHttpStatus(_ code: Int, hasKey: Bool) -> PurityState {
@@ -390,7 +412,7 @@ public final class MemoryPurityKeyStore: PurityKeyStore, @unchecked Sendable {
 }
 
 public final class PurityClient: Sendable {
-    public static let userAgent = "LooppixMeter/0.9.8"
+    public static let userAgent = "LooppixMeter/0.9.9"
     public static let maxResponseBytes = 64 * 1024
     public static let targets: [(host: String, name: String)] = [
         ("api.anthropic.com", "Claude 接口"), ("claude.ai", "Claude 网页"), ("platform.claude.com", "Claude 控制台"),

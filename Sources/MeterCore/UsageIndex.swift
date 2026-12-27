@@ -5,13 +5,19 @@ import Darwin
 import Glibc
 #endif
 
-public struct UsageIndexResult {
+public struct UsageIndexResult: Sendable {
     public let tasks: [SettledTask]
     public let activeCount: Int
     public let fileCount: Int
     public let skippedRecords: Int
     public let unreadableFiles: Int
     public let bytesRead: UInt64
+
+    public init(tasks: [SettledTask], activeCount: Int = 0, fileCount: Int = 0, skippedRecords: Int = 0,
+                unreadableFiles: Int = 0, bytesRead: UInt64 = 0) {
+        self.tasks = tasks; self.activeCount = activeCount; self.fileCount = fileCount
+        self.skippedRecords = skippedRecords; self.unreadableFiles = unreadableFiles; self.bytesRead = bytesRead
+    }
 }
 private struct LogCursor: Codable {
     var inode: UInt64 = 0, offset: UInt64 = 0
@@ -19,7 +25,8 @@ private struct LogCursor: Codable {
     var state = TaskLogState()
 }
 private struct IndexCache: Codable {
-    var version = 4
+    static let currentVersion = 5
+    var version = currentVersion
     var files: [String: LogCursor] = [:]
 }
 
@@ -32,7 +39,19 @@ public final class UsageIndex: @unchecked Sendable {
     private var pendingWrite = false
     public init(codexHome: URL, cacheURL: URL? = nil) {
         self.codexHome = codexHome; self.cacheURL = cacheURL
-        if let cacheURL, let data = try? Data(contentsOf: cacheURL), let saved = try? JSONDecoder().decode(IndexCache.self, from: data), saved.version == 4 { cache = saved }
+        if let cacheURL, let data = try? Data(contentsOf: cacheURL), let saved = try? JSONDecoder().decode(IndexCache.self, from: data), saved.version == IndexCache.currentVersion {
+            cache = saved
+        } else if let cacheURL, FileManager.default.fileExists(atPath: cacheURL.path) {
+            pendingWrite = true
+        }
+    }
+    /// The file belongs to this user alone from its first byte on. Never touches one that is already there.
+    static func writePrivate(_ data: Data, to url: URL) throws {
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        try file.write(contentsOf: data)
+        try file.close()
     }
     public func scan() -> UsageIndexResult {
         lock.lock(); defer { lock.unlock() }
@@ -101,8 +120,7 @@ public final class UsageIndex: @unchecked Sendable {
             do {
                 try manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
                 let encoded = try JSONEncoder().encode(cache)
-                try encoded.write(to: temp, options: [])
-                try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temp.path)
+                try Self.writePrivate(encoded, to: temp)
                 if rename(temp.path, cacheURL.path) == 0 {
                     pendingWrite = false
                 }

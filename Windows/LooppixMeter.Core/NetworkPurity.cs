@@ -16,6 +16,8 @@ public enum PurityKeyState { Missing, Ready, Unreadable }
 
 // Short is used when several reasons share the line.
 public sealed record PurityDeduction(string Reason,int Points,string Short);
+// The highest score a result can still reach, whatever the deductions are.
+public sealed record PurityCap(string Reason,int Max,string Short);
 // SameExit is null without a response. Status alone cannot tell, because an unsupported region hides a different exit.
 public sealed record PuritySite(string Name,long? LatencyMs,string? CountryCode,string Status,bool? SameExit=null) {
     public string Country=>PurityText.ChineseCountry(CountryCode);
@@ -40,20 +42,48 @@ public sealed record PurityResult(
     bool? Hosting=null,
     bool? Compromised=null,
     bool? Warp=null,
-    int ExitCount=1) {
+    int ExitCount=1,
+    uint? Asn=null,
+    bool Attacked=false) {
+    public string? Provider {get=>PurityText.External(field,Ip);init;}=Provider;
+    public string? Region {get=>PurityText.External(field,Ip);init;}=Region;
+    public string? City {get=>PurityText.External(field,Ip);init;}=City;
     public IReadOnlyList<PuritySite> Sites {get;init;}=[];
     public string MaskedIp=>IpAddressValidator.Mask(Ip);
     public override string ToString()=>$"PurityResult ({MaskedIp}, {Grade})";
     public string Country=>PurityText.ChineseCountry(CountryCode);
     public bool? Supported=>PurityEvaluator.Supported(CountryCode);
     public bool? VpnOrProxy=>Vpn|Proxy;
+    public bool Datacenter=>PurityEvaluator.Datacenter(this);
     public string LineType=>PurityText.LineType(this);
     public IReadOnlyList<PurityDeduction> Deductions=>PurityEvaluator.Deductions(this);
+    // Only a cap that really lowers the score; null otherwise.
+    public PurityCap? Cap=>PurityEvaluator.Cap(this);
     public int? Score=>PurityEvaluator.Score(this);
     public PurityGrade Grade=>PurityEvaluator.Grade(Score);
 }
 
 public static class PurityText {
+    // Bound the search to the display line. An address may be next to a label, brackets or a port.
+    internal static string? External(string? value,string? ip){
+        var text=PlaceNames.Clean(value);
+        if(text==null||!text.Contains(':')&&!text.Contains('.')||!IPAddress.TryParse(ip,out var exit))return text;
+        exit=exit.MapToIPv6();
+        for(int i=0;i<text.Length;i++){
+            if(!char.IsAsciiHexDigit(text[i])&&text[i]!=':')continue;
+            var end=i;
+            while(end<text.Length&&(char.IsAsciiHexDigit(text[end])||text[end] is ':' or '.'))end++;
+            for(int j=end;j>=i+2;j--){
+                var part=text.AsSpan(i,j-i);
+                if(!part.ContainsAny(':','.')||!IPAddress.TryParse(part,out var candidate)||!candidate.MapToIPv6().Equals(exit))continue;
+                text=text.Remove(i,j-i);
+                i--;
+                break;
+            }
+        }
+        return PlaceNames.Clean(text);
+    }
+
     public static string Title(PurityState state,PurityGrade? grade=null)=>state switch {
         PurityState.Idle=>"还没检测",
         PurityState.Checking=>"正在检测",
@@ -87,16 +117,15 @@ public static class PurityText {
     };
     // proxycheck v3, Network Types: https://proxycheck.io/api/
     public static string LineType(PurityResult r)=>r.ExitCount>1?"多个出口轮换":r.NetworkType?.Trim().ToLowerInvariant() switch {
-        "residential" or "wireless"=>"住宅宽带",
+        "residential" or "wireless"=>"家庭宽带",
+        _ when r.Datacenter=>"机房线路",
         "business" when r.Hosting==false=>"商业宽带",
-        _ when r.Hosting==true=>"机房托管线路",
-        "hosting"=>"机房托管线路",
         null or ""=>"没查到",
         "business" when r.Hosting is null=>"没查到",
-        _=>"普通海外线路"
+        _=>"其他线路"
     };
     public static string Flag(bool? value)=>value switch {true=>"是",false=>"否",_=>"未知"};
-    public static string ScoreSpoken(int? score)=>score is {} n?$"纯净度 {n}，越高越干净":"数值未知";
+    public static string ScoreSpoken(int? score)=>score is {} n?$"纯净度 {n}，满分 {PurityEvaluator.FullScore}，越高越干净":"数值未知";
     public static string ChineseCountry(string? code) {
         switch(code?.ToUpperInvariant()) {
             case null:return "未知";
@@ -112,23 +141,28 @@ public static class PurityText {
         }catch(ArgumentException){return "未知";}
     }
     static int Silent(PurityResult r)=>r.Sites.Count(s=>s.SameExit is null);
-    // A score based on fewer sites must say so before anything else.
-    static string Detail(PurityResult r,string reasons) {
+    // A score based on fewer sites must say so before anything else, with the cap when that is what limits the score.
+    static string Detail(PurityResult r,string reasons,string between,Func<PurityCap,string> cap) {
         var gap=Silent(r) is >0 and var n?$"有 {n} 个网站没响应，结果可能不完整":"";
+        if(r.Cap is {} limit) {
+            if(limit.Max==PurityEvaluator.SilentMax)gap+=cap(limit with{Reason="",Short=""});
+            else reasons+=(reasons==""?"":between)+cap(limit)+(limit.Max==PurityEvaluator.UnconfirmedMax?"，这不代表线路有问题":"");
+        }
         return gap==""?reasons==""?"没有发现问题":reasons:reasons==""?gap:gap+"。"+reasons;
     }
     public static string ResultDetail(PurityResult r)=>r.ExitCount==0?"出口无响应，请检查网络或节点":
         r.Score is null?MissingDetail(r):
-        Detail(r,string.Join("，",r.Deductions.Select(d=>$"{(r.Deductions.Count>2?d.Short:d.Reason)}（−{d.Points}）")));
+        Detail(r,string.Join("，",r.Deductions.Select(d=>$"{(Brief(r)?d.Short:d.Reason)}（−{d.Points}）")),"，",c=>$"{(Brief(r)?c.Short:c.Reason)}（最高 {c.Max}）");
+    static bool Brief(PurityResult r)=>r.Deductions.Count+(r.Cap is null?0:1)>2;
     // The same line for screen readers, without brackets and minus signs.
     public static string ResultSpoken(PurityResult r)=>r.ExitCount==0||r.Score is null?ResultDetail(r):
-        Detail(r,string.Join("；",r.Deductions.Select(d=>$"{d.Reason}，扣 {d.Points} 分")));
+        Detail(r,string.Join("；",r.Deductions.Select(d=>$"{d.Reason}，扣 {d.Points} 分")),"；",c=>$"{c.Reason}，最高 {c.Max} 分");
     static string MissingDetail(PurityResult r) {
         var silent=Silent(r);
         var start=r.ExitCount>1?$"有 {r.ExitCount} 个不同出口，":"";
         if(silent>0)start+=$"有 {silent} 个网站没响应，";
         start+=start==""?"出口一致，但":"也";
-        if(r.VpnOrProxy is null&&r.Hosting is null)return start+"没查到是不是 VPN 或机房，所以不打分。";
+        if(r.VpnOrProxy is null&&r.Hosting is null&&!r.Datacenter)return start+"没查到是不是 VPN 或机房，所以不打分。";
         var missing=new[]{(r.Vpn,"VPN"),(r.Proxy,"代理"),(r.Hosting,"机房"),(r.Tor,"Tor"),(r.Compromised,"滥用记录")}.Where(x=>x.Item1 is null).Select(x=>x.Item2);
         return start+$"没查到这些标记：{string.Join("、",missing)}，所以不打分。";
     }
@@ -142,7 +176,7 @@ public static class PurityText {
         ?$"{s.Name}，延迟 {s.LatencyMs} 毫秒，地区{StepValue(s)}。":$"{s.Name}，{StepValue(s)}。";
     public const string NotFound="没查到";
     // A residential line may still carry the data-centre mark that costs points.
-    public static string Line(PurityResult r)=>r.Hosting==true&&r.LineType!="机房托管线路"?r.LineType+" · 识别为机房":r.LineType;
+    public static string Line(PurityResult r)=>r.Datacenter&&r.LineType!="机房线路"?r.LineType+" · 识别为机房线路":r.LineType;
     // City, else state or province, for reference only. Null when unknown or when it only repeats the country.
     public static string? Place(PurityResult r) {
         var name=PlaceNames.City(r.CountryCode,r.City)??PlaceNames.Region(r.CountryCode,r.Region);
@@ -262,18 +296,34 @@ public static class PurityEvaluator {
     }
     static bool CanScore(PurityResult r)=>r is {ExitCount:>0,Proxy:not null,Vpn:not null,Tor:not null,Hosting:not null,Compromised:not null};
     public static int Limit(int score)=>Math.Clamp(score,10,99);
-    public static int? Score(PurityResult r)=>r.ExitCount==0?20:CanScore(r)?Limit(96-r.Deductions.Sum(d=>d.Points)):null;
+    public static int? Score(PurityResult r)=>r.ExitCount==0?20:CanScore(r)?Limit(Math.Min(Raw(r),Cap(r)?.Max??FullScore)):null;
+    public const int FullScore=96;
+    public const int TorMax=20,UnconfirmedMax=88,SilentMax=89;
+    static int Raw(PurityResult r)=>FullScore-r.Deductions.Sum(d=>d.Points);
+    static bool HomeType(PurityResult r)=>r.NetworkType?.Trim().ToLowerInvariant() is "residential" or "wireless";
+    // proxycheck's own marks come first. The built-in list only fills in where it names no home or mobile network.
+    public static bool Datacenter(PurityResult r)=>r.Hosting==true||!HomeType(r)&&
+        (string.Equals(r.NetworkType?.Trim(),"hosting",StringComparison.OrdinalIgnoreCase)||HostingNetworks.Contains(r.Asn));
+    // The lowest cap that applies, and only if the deductions leave more than that.
+    public static PurityCap? Cap(PurityResult r) {
+        if(!CanScore(r))return null;
+        var silent=r.Sites.Count(s=>s.SameExit is null);
+        var cap=r.Tor==true?new PurityCap("识别为 Tor",TorMax,"Tor"):
+            !r.Datacenter&&!HomeType(r)?new("没法确认是家庭宽带",UnconfirmedMax,"没确认是家宽"):
+            silent>0?new($"有 {silent} 个网站没响应",SilentMax,$"{silent} 个没响应"):null;
+        return cap is not null&&Raw(r)>cap.Max?cap:null;
+    }
     public static IReadOnlyList<PurityDeduction> Deductions(PurityResult r) {
         if(!CanScore(r))return [];
         var list=new List<PurityDeduction>();
         if(r.Supported==false)list.Add(new("地区不支持",50,"地区不支持"));
-        if(r.Tor==true)list.Add(new("识别为 Tor",35,"Tor"));
+        if(r.VpnOrProxy==true)list.Add(new(PurityText.VpnProxy(r),32,r is {Vpn:true,Proxy:true}?"VPN 和代理":r.Vpn==true?"VPN":"代理"));
         if(r.ExitCount>=3)list.Add(new($"有 {r.ExitCount} 个不同出口",30,$"{r.ExitCount} 个出口"));
         if(r.Compromised==true)list.Add(new("有滥用记录",24,"滥用记录"));
+        if(r.Datacenter)list.Add(new("机房线路",24,"机房"));
         if(r.ExitCount==2)list.Add(new("有 2 个不同出口",22,"2 个出口"));
-        if(r.VpnOrProxy==true)list.Add(new(PurityText.VpnProxy(r),18,r is {Vpn:true,Proxy:true}?"VPN 和代理":r.Vpn==true?"VPN":"代理"));
-        if(r.Hosting==true)list.Add(new("机房线路",14,"机房"));
         if(r.Warp==true)list.Add(new("WARP 已开启",8,"WARP"));
+        if(r.Attacked)list.Add(new("有最近攻击记录",8,"攻击记录"));
         return list;
     }
 }
@@ -323,6 +373,8 @@ public static class PurityParser {
                 Tor:StrictBool(detections.Get("tor")),
                 Hosting:StrictBool(detections.Get("hosting")),
                 Compromised:StrictBool(detections.Get("compromised")),
+                Asn:ParseAsn(network.Get("asn")),
+                Attacked:HasAttacks(entry.Get("attack_history")),
                 CheckedAt:checkedAt);
             return (PurityState.Ready,result);
         }
@@ -339,6 +391,13 @@ public static class PurityParser {
         if(Says("exhausted","daily limit","query limit"))return PurityState.QuotaExhausted;
         if(hasKey&&(code==HttpStatusCode.Unauthorized||Says("invalid api","invalid key","disabled key")))return PurityState.InvalidKey;
         return PurityState.Denied;
+    }
+    // An object such as {"login_attempt":2}. Null, missing or anything malformed counts as no record.
+    static bool HasAttacks(JsonElement e)=>e.ValueKind==JsonValueKind.Object&&
+        e.EnumerateObject().Any(p=>p.Value.ValueKind==JsonValueKind.Number&&p.Value.TryGetInt64(out var times)&&times>0);
+    static uint? ParseAsn(JsonElement e) {
+        try{return HostingNetworks.ParseAsn(e.Str());}
+        catch(InvalidOperationException){return null;} // half of a surrogate pair
     }
     static string? NonEmpty(string? s)=>string.IsNullOrWhiteSpace(s)?null:s.Trim();
     static bool? StrictBool(JsonElement e)=>e.ValueKind switch {JsonValueKind.True=>true,JsonValueKind.False=>false,_=>null};
@@ -578,6 +637,7 @@ public sealed class PurityService:IDisposable {
     public bool HasKey=>keyStore?.HasKey??false;
     public PurityKeyState KeyState=>keyStore?.KeyState??PurityKeyState.Missing;
     public bool CanClearKey=>keyStore?.CanClear??false;
+    public PurityComparison Comparison {get;}=new();
     public string StatusTitle=>!ResultIsPrevious&&Result is {} r?PurityText.GradeTitle(r.Grade):PurityText.Title(State,Result?.Grade);
     public string StatusDetail=>State==PurityState.Ready&&Result is {} r?PurityText.ResultDetail(r):
         Result is not null&&!ResultIsPrevious?$"{PurityText.Title(State)}。{PurityText.Detail(State)}":PurityText.Detail(State);
@@ -610,6 +670,7 @@ public sealed class PurityService:IDisposable {
         CancellationTokenSource owner;
         DateTimeOffset now;
         string? key=null;
+        long comparisonEpoch;
         lock(gate) {
             if(checker is null||disposed||Busy)return Task.CompletedTask;
             if(!online){state=PurityState.Offline;Changed?.Invoke();return Task.CompletedTask;}
@@ -631,16 +692,18 @@ public sealed class PurityService:IDisposable {
             state=PurityState.Checking;
             outdated=true;
             progress=PurityClient.Targets.Select(t=>new PurityStep(t.Name)).ToArray();
+            comparisonEpoch=Comparison.Epoch;
             owner=new();
             job=owner;
             Changed?.Invoke();
         }
-        return RunCheckAsync(owner,now,key);
+        return RunCheckAsync(owner,now,key,comparisonEpoch);
     }
 
-    async Task RunCheckAsync(CancellationTokenSource owner,DateTimeOffset startedAt,string? key) {
+    async Task RunCheckAsync(CancellationTokenSource owner,DateTimeOffset startedAt,string? key,long comparisonEpoch) {
         using var lifetime=owner;
         await Task.Yield();
+        PurityResult? completedForComparison=null;
         try {
             owner.Token.ThrowIfCancellationRequested();
             var (nextState,nextResult)=await checker!(key,owner.Token,startedAt,step=>Report(owner,step));
@@ -648,12 +711,14 @@ public sealed class PurityService:IDisposable {
                 if(disposed||!ReferenceEquals(job,owner))return;
                 state=nextState;
                 if(nextResult is not null){Result=nextResult;outdated=false;}
+                if(nextState==PurityState.Ready&&nextResult is not null)completedForComparison=nextResult;
             }
         }catch(OperationCanceledException) {}
         catch {
             lock(gate){if(!disposed&&ReferenceEquals(job,owner))state=PurityState.Failed;}
         }finally {
             lock(gate){if(ReferenceEquals(job,owner)){Busy=false;job=null;progress=null;}}
+            if(completedForComparison is not null)Comparison.Record(completedForComparison,comparisonEpoch);
             Changed?.Invoke();
         }
     }

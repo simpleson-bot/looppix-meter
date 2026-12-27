@@ -1,0 +1,59 @@
+[
+  {
+    "name": "cross-file field maxima including sidechain",
+    "files": [
+      [
+        {"type":"assistant","cwd":"/demo/a","timestamp":"2026-01-05T12:00:00Z","requestId":"first","message":{"id":"alpha","usage":{"input_tokens":3,"cache_creation_input_tokens":2,"cache_read_input_tokens":1,"output_tokens":4}}},
+        {"type":"assistant","cwd":"/demo/a","timestamp":"2026-01-05T12:00:00Z","requestId":"first","message":{"id":"alpha","usage":{"input_tokens":3,"cache_creation_input_tokens":2,"cache_read_input_tokens":1,"output_tokens":4}}}
+      ],
+      [
+        {"type":"assistant","cwd":"/demo/a","timestamp":"2026-01-05T12:00:00Z","requestId":"first","message":{"id":"alpha","usage":{"input_tokens":2,"cache_creation_input_tokens":3,"cache_read_input_tokens":6,"output_tokens":1}}},
+        {"type":"assistant","cwd":"/demo/a","timestamp":"2026-01-05T12:00:00Z","requestId":"second","message":{"id":"alpha","usage":{"input_tokens":1,"cache_creation_input_tokens":2,"cache_read_input_tokens":3,"output_tokens":4}},"isSidechain":true}
+      ]
+    ],
+    "messages": 2, "tokens": [4,5,9,8], "skipped": 0
+  },
+  {
+    "name": "single IDs in distinct namespaces",
+    "files": [
+      [
+        {"type":"assistant","cwd":"/demo/a","timestamp":"2026-01-05T12:00:00Z","message":{"id":"beta","usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}},
+        {"type":"assistant","cwd":"/demo/a","timestamp":"2026-01-05T12:00:00Z","requestId":"beta","message":{"usage":{"input_tokens":2,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":2}}}
+      ],
+      [
+        {"type":"assistant","cwd":"/demo/a","timestamp":"2026-01-05T12:00:00Z","message":{"id":"beta","usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}},
+        {"type":"assistant","cwd":"/demo/a","timestamp":"2026-01-05T12:00:00Z","requestId":"beta","message":{"usage":{"input_tokens":2,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":2}}},
+        {"type":"assistant","cwd":"/demo/a","timestamp":"2026-01-05T12:00:00Z","message":{"usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}}
+      ]
+    ],
+    "messages": 2, "tokens": [3,0,0,3], "skipped": 1
+  },
+  {
+    "name": "invalid counts",
+    "files": [
+      [
+        {"type":"assistant","cwd":"/demo/a","timestamp":"2026-01-05T12:00:00Z","message":{"id":"bad0","usage":{"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}},
+        {"type":"assistant","cwd":"/demo/a","timestamp":"2026-01-05T12:00:00Z","message":{"id":"bad1","usage":{"input_tokens":1,"cache_creation_input_tokens":-1,"cache_read_input_tokens":0,"output_tokens":1}}},
+        {"type":"assistant","cwd":"/demo/a","timestamp":"2026-01-05T12:00:00Z","message":{"id":"bad2","usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":"1","output_tokens":1}}},
+        {"type":"assistant","cwd":"/demo/a","timestamp":"2026-01-05T12:00:00Z","message":{"id":"bad3","usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":100000001}}},
+        {"type":"assistant","cwd":"/demo/a","timestamp":"2026-01-05T12:00:00Z","message":{"id":"bad4","usage":{"input_tokens":0,"cache_creation_input_tokens":null,"cache_read_input_tokens":1,"output_tokens":0}}},
+        {"type":"assistant","cwd":"/demo/a","timestamp":"2026-01-05T12:00:00Z","message":{"id":"bad5","usage":{"input_tokens":0,"cache_creation_input_tokens":1,"cache_read_input_tokens":1,"output_tokens":0.5}}},
+        {"type":"assistant","cwd":"/demo/a","timestamp":"2026-01-05T12:00:00Z","message":{"id":"bad6","usage":{"input_tokens":true,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}}
+      ]
+    ],
+    "messages": 0, "tokens": [0,0,0,0], "skipped": 7
+  },
+  {
+    "name": "ignore nested payloads and reject missing metadata",
+    "files": [
+      [
+        {"type":"user","message":{"id":"alpha","usage":{"input_tokens":3,"cache_creation_input_tokens":2,"cache_read_input_tokens":1,"output_tokens":4}}},
+        {"type":"assistant","message":{"content":[{"type":"assistant","cwd":"/demo/a","timestamp":"2026-01-05T12:00:00Z","requestId":"first","message":{"id":"alpha","usage":{"input_tokens":3,"cache_creation_input_tokens":2,"cache_read_input_tokens":1,"output_tokens":4}}}]}},
+        {"type":"assistant","timestamp":"2026-01-05T12:00:00Z","requestId":"first","message":{"id":"alpha","usage":{"input_tokens":3,"cache_creation_input_tokens":2,"cache_read_input_tokens":1,"output_tokens":4}}},
+        {"type":"assistant","cwd":"/demo/a","timestamp":"bad","requestId":"first","message":{"id":"alpha","usage":{"input_tokens":3,"cache_creation_input_tokens":2,"cache_read_input_tokens":1,"output_tokens":4}}},
+        {"type":"assistant","cwd":"/demo/a","timestamp":"2026-01-05T12:00:00Z","requestId":"first","message":{"id":"alpha"}}
+      ]
+    ],
+    "messages": 0, "tokens": [0,0,0,0], "skipped": 4
+  }
+]

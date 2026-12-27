@@ -5,7 +5,7 @@ namespace LooppixMeter.Desktop;
 // Puts settings where the panel is, so that going there and back does not jump across the screen.
 static class Placement {
     // Right and bottom edges as the user sees them line up with the panel, and the whole frame stays in the work area.
-    // Everything is in screen pixels except the content size. chrome: title bar and visible borders around the content.
+    // Everything is in screen pixels except the content size. chrome: title bar and visible borders, none for settings today.
     // hidden: from the corner Windows positions to the visible corner, because classic frames carry invisible edges.
     internal static (PixelPoint Position,Size Content) Beside(PixelRect panel,PixelRect area,double scale,Size wanted,PixelSize chrome,PixelPoint hidden) {
         // Whole pixels, rounded down, so a shrunken window never sticks out by a fraction.

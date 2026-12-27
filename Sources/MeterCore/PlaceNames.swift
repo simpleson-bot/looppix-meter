@@ -64,7 +64,7 @@ public enum PlaceNames {
     }
 
     // Text from outside: one short line without control, invisible or direction-changing characters.
-    public static func clean(_ text: String?) -> String? {
+    public static func clean(_ text: String?, limit: Int = maxLength) -> String? {
         guard let text else { return nil }
         var line = String.UnicodeScalarView()
         var count = 0
@@ -79,7 +79,7 @@ public enum PlaceNames {
             marks = kind == .nonspacingMark || kind == .enclosingMark ? marks + 1 : 0
             if marks > 2 { continue }
             let space = gap && count > 0
-            if count + (space ? 1 : 0) >= maxLength - 1 {
+            if count + (space ? 1 : 0) >= limit - 1 {
                 line.append("…")
                 break
             }

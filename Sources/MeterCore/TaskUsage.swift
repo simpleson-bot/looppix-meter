@@ -1,6 +1,6 @@
 import Foundation
 
-public struct TokenTally: Codable, Equatable {
+public struct TokenTally: Codable, Equatable, Sendable {
     public var input: Int64 = 0, cached: Int64 = 0, output: Int64 = 0
     public var total: Int64 { input + output }
     public init(input: Int64 = 0, cached: Int64 = 0, output: Int64 = 0) {
@@ -21,10 +21,15 @@ public struct TokenTally: Codable, Equatable {
     }
 }
 
-public struct SettledTask: Codable, Identifiable, Equatable {
+public struct SettledTask: Codable, Identifiable, Equatable, Sendable {
     public var id: String, conversationID: String, project: String
     public var startedAt: Date, completedAt: Date
     public var tokens: TokenTally
+    public var title: String {
+        if instruction?.text == OrcaTask.unknown { return OrcaTask.title(startedAt) }
+        guard let title = instruction?.title, !title.isEmpty else { return "任务指令不可用" }
+        return title
+    }
     public var instruction: TaskInstruction?
     public var aborted: Bool, partial: Bool
     public init(id: String, conversationID: String, project: String, startedAt: Date, completedAt: Date, tokens: TokenTally, aborted: Bool = false, partial: Bool = false, instruction: TaskInstruction? = nil) {
@@ -124,16 +129,49 @@ public struct UsageProject: Identifiable {
     public let id: String
     public let tasks: [SettledTask]
     public var total: Int64 { tasks.reduce(0) { $0 + $1.tokens.total } }
-    public var name: String { id.isEmpty ? "未记录项目" : URL(fileURLWithPath: id).lastPathComponent }
+    public var name: String { TaskUsageSummary.projectName(id) }
 }
 public enum TaskUsageSummary {
+    public static func projectName(_ path: String) -> String {
+        if path.isEmpty { return "未记录项目" }
+        var folder = path.replacingOccurrences(of: "\\", with: "/")
+        while folder.last == "/" { folder.removeLast() }
+        if folder.hasPrefix("//?/") { folder.removeFirst(4) }
+        var local = folder
+        if local.range(of: "^[a-zA-Z]:", options: .regularExpression) != nil { local.removeFirst(2) }
+        if local.isEmpty { return "磁盘根目录" }
+        let parent = (local as NSString).deletingLastPathComponent
+        if parent.lowercased() == "/users" || parent == "/home" ||
+            folder.caseInsensitiveCompare(NSHomeDirectory()) == .orderedSame { return "用户目录" }
+        // The home folder of someone on another disk or in a backup of one.
+        let parts = local.lowercased().split(separator: "/")
+        if local.hasPrefix("/"), parts.count >= 4, parts[0] == "volumes", parts[parts.count - 2] == "users" { return "用户目录" }
+        return (folder as NSString).lastPathComponent
+    }
+    /// For tooltips and VoiceOver: the own home folder, which usually holds the user's name, becomes "~".
+    public static func shortPath(_ path: String, home: String = NSHomeDirectory()) -> String {
+        guard home.count > 1, let found = path.range(of: home, options: [.caseInsensitive, .anchored]) else { return path }
+        let rest = path[found.upperBound...]
+        return rest.isEmpty || rest.hasPrefix("/") ? "~" + String(rest) : path
+    }
+    /// The same inside a longer text, such as an instruction that names a file.
+    public static func shortPaths(in text: String, home: String = NSHomeDirectory()) -> String {
+        guard home.count > 1, text.range(of: home, options: .caseInsensitive) != nil else { return text }
+        // "/Users/amy" is no part of "/Users/amy2" or "/Users/amy.old", but a full stop may follow it.
+        let pattern = "(?<![A-Za-z0-9_.-])" + NSRegularExpression.escapedPattern(for: home) + "(?![.]?[A-Za-z0-9_-])"
+        return text.replacingOccurrences(of: pattern, with: "~", options: [.regularExpression, .caseInsensitive])
+    }
     public static func deduplicated(_ tasks: [SettledTask]) -> [SettledTask] {
         var map: [String: SettledTask] = [:]
         for task in tasks {
             // Forked history may repeat the same turn. Keep the most complete single record, never sum copies.
             if let old = map[task.id] {
                 if !old.partial && task.partial { if old.instruction == nil { map[task.id]?.instruction = task.instruction }; continue }
-                if old.partial == task.partial && old.tokens.total >= task.tokens.total { if old.instruction == nil { map[task.id]?.instruction = task.instruction }; continue }
+                let winsTie = old.tokens.total == task.tokens.total && old.conversationID <= task.conversationID
+                if old.partial == task.partial && (old.tokens.total > task.tokens.total || winsTie) {
+                    if old.instruction == nil { map[task.id]?.instruction = task.instruction }
+                    continue
+                }
             }
             var chosen = task
             if chosen.instruction == nil { chosen.instruction = map[task.id]?.instruction }

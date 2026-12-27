@@ -132,7 +132,7 @@ import Foundation
         check(UsageAnalysisModel.sample(empty: true).total == 0, "empty index should not invent usage")
         usage.selectedProject = "/Projects/品牌官网"
         usage.days = 30
-        check(usage.selectedProject == nil, "time filter must synchronously clear project before a main-panel drilldown")
+        check(usage.selectedProject == "/Projects/品牌官网" && usage.idleProject == nil, "another time range keeps the project")
         usage.days = 7; usage.selectedProject = "/Projects/品牌官网"
         check(usage.selectionTitle == "品牌官网", "explicit project after changing days must survive")
         let unchangedDays = usage.days; usage.days = unchangedDays
@@ -148,7 +148,7 @@ import Foundation
         check(distribution.tasks.count == 4 && distribution.tasks.last?.isOther == true, "more than four tasks fold tail into other")
         check(distribution.tasks.reduce(0) { $0 + $1.tokens } == distribution.total, "other preserves all task tokens")
         check(distribution.projects.reduce(0) { $0 + $1.tokens } == distribution.total, "project segments sum to the same denominator")
-        check(distribution.help.contains("近 7 天") && distribution.help.contains("不是会员额度"), "distribution scope and metric explicit")
+        check(distribution.help.contains("近 7 天") && distribution.help.contains("不等于会员额度"), "distribution scope and metric explicit")
         check(UsageDistribution.make(tasks: [], titles: [:], now: Date(), fileCount: 1) == .empty, "empty records do not imply zero usage")
         check(UsageDistribution.make(tasks: [], titles: [:], now: Date(), fileCount: 0) == .unavailable, "missing records state")
         let oldTask = SettledTask(id: "old", conversationID: "old", project: "", startedAt: Date().addingTimeInterval(-900_000), completedAt: Date().addingTimeInterval(-900_000), tokens: TokenTally(input: 9_000_000))
@@ -294,7 +294,7 @@ import Foundation
             missing = false; try mode("hang"); let beforeStop = requests(); live.reconnect()
             let started = await eventually { requests() > beforeStop }
             let stopPID = Int32((try? String(contentsOf: pidFile, encoding: .utf8)) ?? "") ?? 0
-            live.stop()
+            await live.shutDown()
             check(started && stopPID > 0 && kill(stopPID, 0) != 0 && !live.isRefreshing, "quit during refresh reaps owned subprocess")
             let stoppedCount = requests(); live.networkChanged(true); live.wake(); live.refresh(manual: true)
             check(requests() == stoppedCount && !live.isRefreshing, "stopped model ignores late wake and network callbacks")
@@ -586,7 +586,7 @@ import Foundation
             check(pages.purityPageVisible && !pages.purityAddressVisible, "hiding the panel masks the address")
             pages.togglePurityAddress(); pages.closePurityPage()
             check(!pages.purityPageVisible && !pages.purityAddressVisible && pages.visibleTool == .antigravity, "leaving the page returns to the same tool")
-            check(pages.purityResult?.score == 29 && !pages.trayTooltip.contains("纯净度"), "the purity number stays off the menu bar")
+            check(pages.purityResult?.score == 20 && !pages.trayTooltip.contains("纯净度"), "the purity number stays off the menu bar")
             for dark in [false, true] {
                 let before = [PurityGrade.aPlus, .a].map { pages.purityColor($0, dark: dark) }
                 pages.accentHex = "#9B69E8"
@@ -628,7 +628,7 @@ import Foundation
             let half = scene(.checking)
             check(half.purityBusy && !half.purityCheckEnabled && half.purityState == .checking && half.purityProgress?.filter { $0.state != .waiting }.count == 3, "a running check shows three of six sites")
             check(half.puritySpokenStatus == "正在检测。", "a running check does not read out an older result")
-            check(scene(.city).puritySpokenStatus == "纯净等级 A+。纯净度 96，越高越干净。没有发现问题。", "the verdict is read as whole sentences")
+            check(scene(.city).puritySpokenStatus == "纯净等级 A+。纯净度 96，满分 96，越高越干净。没有发现问题。", "the verdict is read as whole sentences")
             let masked = PurityResult.sample(.aPlus)
             check(PurityFormat.address(masked, shown: false) == "203.0.•••.•••" && PurityFormat.address(masked, shown: true) == "203.0.113.24", "address masked and shown")
             check(PurityFormat.addressSpoken(masked, shown: false) == "出口地址，已隐藏，开头是 203.0。", "the masked address is read without its hidden part")
@@ -1037,8 +1037,13 @@ import Foundation
             check((UserDefaults.standard.object(forKey: "antigravityEnabled") as? Bool) == originalAgyEnabled, "tests must never modify real UserDefaults antigravityEnabled")
             check(UserDefaults.standard.string(forKey: "antigravityPath") == originalAgyPath, "tests must never modify real UserDefaults antigravityPath")
         }
+        let panel = PanelChecks()
+        await panel.run()
+        count += panel.count
+        failures += panel.failures
         if !failures.isEmpty {
-            print("FAIL: \(failures.count)/\(count) background/color checks; first: \(failures[0])")
+            print("FAIL: \(failures.count)/\(count) app checks")
+            for failure in failures { print("  - " + failure) }
             exit(1)
         }
         print("PASS: \(count) app model color/state/settings checks; preview mode does not save settings")

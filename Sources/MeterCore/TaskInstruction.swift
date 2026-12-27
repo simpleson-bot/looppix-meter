@@ -1,17 +1,33 @@
 import Foundation
 
 /// A bounded, locally processed excerpt of the user's instruction. No model call; titles use conservative local phrase rules.
-public struct TaskInstruction: Codable, Equatable {
+public struct TaskInstruction: Codable, Equatable, Sendable {
     public let text: String
     public let truncated: Bool
     public static let characterLimit = 1200
     public init?(_ raw: String) {
-        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let sent = OrcaTask.sent(raw) {
+            if let task = OrcaTask.body(sent), OrcaTask.sent(task) == nil,
+               let instruction = TaskInstruction(clean: OrcaTask.withoutHeading(task)) {
+                self = instruction
+            } else { self = TaskInstruction(text: OrcaTask.unknown, truncated: false) }
+            return
+        }
+        var value = raw
         if let range = value.range(of: "## My request:", options: .backwards) { value = String(value[range.upperBound...]) }
         else if let range = value.range(of: "## 我的请求：", options: .backwards) { value = String(value[range.upperBound...]) }
+        guard let instruction = TaskInstruction(clean: value) else { return nil }
+        self = instruction
+    }
+    fileprivate static func withoutContext(_ raw: String) -> String {
+        var value = raw
         for tag in ["in-app-browser-context", "external_codex_apps_open_page", "environment_context"] {
             value = value.replacingOccurrences(of: "(?s)<" + tag + "\\b[^>]*>.*?</" + tag + ">", with: "", options: .regularExpression)
         }
+        return value
+    }
+    private init?(clean raw: String) {
+        var value = Self.withoutContext(raw)
         value = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty, !value.hasPrefix("# AGENTS.md"), !value.hasPrefix("<INSTRUCTIONS>"), !value.hasPrefix("<permissions instructions>"), !value.hasPrefix("<system_reminder>"), !value.hasPrefix("<turn_aborted>") else { return nil }
         if value.hasPrefix("<send_user_message_question_reply>") {
@@ -32,7 +48,8 @@ public struct TaskInstruction: Codable, Equatable {
     }
     private init(text: String, truncated: Bool) { self.text = text; self.truncated = truncated }
     public func merging(_ other: TaskInstruction) -> TaskInstruction {
-        if text.contains(other.text) { return self }
+        if other.text == OrcaTask.unknown || text.contains(other.text) { return self }
+        if text == OrcaTask.unknown { return other }
         let joined = text + "\n补充：" + other.text
         return TaskInstruction(text: String(joined.prefix(Self.characterLimit)), truncated: truncated || other.truncated || joined.count > Self.characterLimit)
     }
@@ -75,5 +92,35 @@ public struct TaskInstruction: Codable, Equatable {
         }
         short = short.trimmingCharacters(in: .whitespacesAndNewlines)
         return String(short.prefix(20)) + (short.count > 20 ? "…" : "")
+    }
+}
+
+public enum OrcaTask {
+    public static let unknown = "Orca 任务"
+    private static let heading = #"(?m)^[ \t]*## (?:My request:|我的请求：)"#
+    static func sent(_ raw: String) -> String? {
+        let text = TaskInstruction.withoutContext(raw)
+        let opening = #"(?i)\A\s*You are\b[^\n]{0,40}\bOrca\b"#
+        if text.range(of: opening, options: .regularExpression) != nil { return text }
+        guard let match = text.range(of: heading, options: .regularExpression) else { return nil }
+        let inner = String(text[match.upperBound...])
+        return inner.range(of: opening, options: .regularExpression) == nil ? nil : inner
+    }
+    static func body(_ text: String) -> String? {
+        let marker = #"(?m)^[ \t]*=+[ \t]*TASK[ \t]*=+[ \t]*$"#
+        guard let match = text.range(of: marker, options: .regularExpression) else { return nil }
+        let value = text[match.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+    static func withoutHeading(_ text: String) -> String {
+        guard let match = text.range(of: heading, options: .regularExpression),
+              text[..<match.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return text }
+        return String(text[match.upperBound...])
+    }
+    public static func title(_ at: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M月d日 HH:mm"
+        return unknown + " · " + formatter.string(from: at)
     }
 }

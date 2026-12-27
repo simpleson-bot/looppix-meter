@@ -105,6 +105,7 @@ enum PurityFormat {
 struct PurityPage: View {
     @ObservedObject var model: MeterModel
     @FocusState private var checkFocused: Bool
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(spacing: 0) {
@@ -129,14 +130,21 @@ struct PurityPage: View {
             } else if let result = model.purityResult {
                 PurityReport(model: model, result: result, previous: model.purityResultIsPrevious)
             }
+            if !model.comparisonItems.isEmpty { PurityCompareSection(model: model) }
+            if model.purityState != .checking, model.purityResult != nil { disclaimer }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 22).padding(.top, 2).padding(.bottom, 16)
     }
+    private var disclaimer: some View {
+        Text("结果仅供参考，不代表 AI 平台的判断。城市只供参考，不影响打分。检测会访问上面 6 个 AI 相关网站，并把出口地址发给 proxycheck.io 查询。")
+            .font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme))
+            .fixedSize(horizontal: false, vertical: true)
+    }
     private var actions: some View {
         VStack(spacing: 8) {
             if model.purityNeedsSettings {
-                Button { model.onShowToolSettings?() } label: {
+                Button { model.showSettings(at: .key) } label: {
                     Text("去设置填写密钥").font(.system(size: model.scaled(12), weight: .semibold)).frame(maxWidth: .infinity)
                 }.buttonStyle(.borderedProminent).tint(PurityPage.green).controlSize(.large)
                 checkButton.buttonStyle(.bordered)
@@ -229,7 +237,7 @@ private struct PurityVerdict: View {
         HStack {
             Text("纯净等级")
             Spacer(minLength: 8)
-            Text("纯净度 · 越高越干净")
+            Text("满分 96，越高越干净")
         }.font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme))
     }
     // The current step is also bold and fully opaque, so it does not depend on colour vision.
@@ -256,7 +264,6 @@ private struct PurityReport: View {
         if !result.sites.isEmpty { PuritySitesCard(model: model, content: .result(result, previous: previous)) }
         let footnote = PurityFormat.footnote(result, previous: previous)
         if !footnote.isEmpty { small(footnote) }
-        small("结果仅供参考，不代表 AI 平台的判断。城市只供参考，不影响打分。检测会访问上面 6 个 AI 相关网站，并把出口地址发给 proxycheck.io 查询。")
     }
     private var heading: some View {
         HStack {
@@ -298,10 +305,11 @@ private struct PurityFactsCard: View {
         fact("当时情况", PurityText.resultDetail(result), spoken: PurityText.resultSpoken(result))
     }
     @ViewBuilder private var line: some View {
-        fact("线路类型", PurityText.line(result), bad: result.exitCount > 1 || result.hosting == true, grade: result.exitCount > 1 ? .b : .c)
+        fact("线路类型", PurityText.line(result), bad: result.exitCount > 1 || result.datacenter, grade: result.exitCount > 1 ? .b : .c)
         region
         fact("VPN / 代理", PurityText.vpnProxy(result), bad: result.vpnOrProxy == true)
         fact("Tor / 滥用记录", PurityText.torAbuse(result), bad: result.tor == true || result.compromised == true, grade: .f)
+        if result.attacked { fact("攻击记录", "最近有", bad: true, grade: .b) }
         fact("WARP", PurityText.warpState(result), bad: result.warp == true, grade: .b)
         address
     }

@@ -11,30 +11,32 @@ using Microsoft.Win32;
 namespace LooppixMeter.Desktop;
 sealed partial class SettingsWindow:Window {
     readonly MeterApp app;Preferences P=>app.Controller.Prefs;Border root=null!;
-    public SettingsWindow(MeterApp app){this.app=app;Title="Looppix Meter · 设置";Width=FullSize.Width;Height=FullSize.Height;CanResize=false;WindowStartupLocation=WindowStartupLocation.CenterScreen;Ui.Fit(this);KeyDown+=(_,e)=>{if(e.Key!=Key.Escape)return;e.Handled=true;if(FromPanel)app.LeaveSettings();else Close();};WatchUpdates();Build();}
+    public SettingsWindow(MeterApp app){this.app=app;Title="Looppix Meter · 设置";Width=FullSize.Width;Height=FullSize.Height;CanResize=false;WindowStartupLocation=WindowStartupLocation.CenterScreen;
+        // No title bar. The taskbar button stays, so a covered window can be found again; file dialogs must not make it vanish.
+        WindowDecorations=Avalonia.Controls.WindowDecorations.None;TransparencyLevelHint=[WindowTransparencyLevel.Transparent];Background=Brushes.Transparent;drag=BeginMoveDrag;
+        Ui.Fit(this);KeyDown+=(_,e)=>{if(e.Key!=Key.Escape)return;e.Handled=true;app.LeaveSettings();};WatchUpdates();Build();}
+    internal Action<PointerPressedEventArgs> drag;
     internal static readonly Size FullSize=new(420,620);
-    // Opened from the panel, Esc and the arrow both lead back to it. Opened from the tray, Esc only closes.
-    internal bool FromPanel{get;set{field=value;NameBack();}}
-    Button? back;
-    void NameBack(){if(back is null)return;var name=FromPanel?"返回面板（Esc）":"返回面板";ToolTip.SetTip(back,name);AutomationProperties.SetName(back,name);}
+    // The arrow and Esc always lead to the panel. Only coming from the panel, it is found as it was left.
+    internal bool FromPanel;
     public void RefreshColors(){if(root is not null)Build();}
     TextBlock? agyStatus,keyStatus,keyNotice,saveStatus;TextBox? keyInput;Button? keyClear;string? keyError;CheckBox? agyOn;bool syncing;
     // Less-used choices, folded away until asked for or until the program they point to cannot be found.
     sealed record Fold(Button Toggle,Control Content,string Group);
-    Fold? codexMore,agyMore;TextBlock? codexStatus;ScrollViewer? scroll;bool codexTrouble,agyTrouble;readonly HashSet<string> open=[];
+    Fold? codexMore,agyMore,claudeMore;TextBlock? codexStatus;ScrollViewer? scroll;bool codexTrouble,agyTrouble,claudeTrouble;readonly HashSet<string> open=[];
     bool CodexTrouble{get{var c=app.Controller;return c.Service.State==MeterState.Missing||P.RecordsPath is not null&&c.IndexedAt is not null&&c.Usage.Files==0;}}
     bool AgyTrouble{get{var agy=app.Controller.Antigravity;return agy.State==MeterState.Missing||!agy.Enabled&&P.AntigravityEnabled is null&&P.AntigravityPath is not null;}}
     internal bool IsOpen(string group)=>open.Contains(group);
-    internal void SetOpen(string group,bool value){if(value)open.Add(group);else open.Remove(group);foreach(var f in new[]{codexMore,agyMore})if(f?.Group==group){f.Content.IsVisible=value;Ui.SetDisclosure(app,f.Toggle,"高级",group+" 高级选项",value);}}
+    internal void SetOpen(string group,bool value){if(value)open.Add(group);else open.Remove(group);foreach(var f in new[]{codexMore,agyMore,claudeMore})if(f?.Group==group){f.Content.IsVisible=value;Ui.SetDisclosure(app,f.Toggle,"高级",group+" 高级选项",value);}}
     // Opens once when trouble starts; after that the user may fold it again.
-    void OpenOnTrouble(){var (codex,agy)=(CodexTrouble,AgyTrouble);if(codex&&!codexTrouble)SetOpen("Codex",true);if(agy&&!agyTrouble)SetOpen("Antigravity",true);(codexTrouble,agyTrouble)=(codex,agy);}
+    void OpenOnTrouble(){var (codex,agy,claude)=(CodexTrouble,AgyTrouble,ClaudeTrouble);if(codex&&!codexTrouble)SetOpen("Codex",true);if(agy&&!agyTrouble)SetOpen("Antigravity",true);if(claude&&!claudeTrouble)SetOpen("Claude",true);(codexTrouble,agyTrouble,claudeTrouble)=(codex,agy,claude);}
     Fold More(string group,params Control[] children){
         var content=Stack(8,children);var toggle=Ui.Disclosure(app,"more-"+group,()=>SetOpen(group,!open.Contains(group)));return new(toggle,content,group);
     }
     static StackPanel Stack(double spacing,params Control[] children){var s=new StackPanel{Spacing=spacing};s.Children.AddRange(children);return s;}
     static Grid Pair(Control a,Control b){var g=new Grid{ColumnDefinitions=new ColumnDefinitions("*,8,*")};a.HorizontalAlignment=b.HorizontalAlignment=HorizontalAlignment.Stretch;Grid.SetColumn(b,2);g.Children.Add(a);g.Children.Add(b);return g;}
     TextBlock Note(string text)=>Ui.Wrapped(app,text,11,Ui.Secondary(app.Dark));
-    string CodexStatus{get{var codex=app.Controller.Tools[0];return "当前状态："+codex.StatusTitle+(codex.State==MeterState.Missing?"。已安装的话，请在下面选择 codex.exe。":"")+(P.RecordsPath is not null&&app.Controller.IndexedAt is not null&&app.Controller.Usage.Files==0?"。所选目录里没有找到任务记录。":"");}}
+    string CodexStatus{get{var codex=app.Controller.Tools.First(t=>t.Id==QuotaToolId.Codex);return "当前状态："+codex.StatusTitle+(codex.State==MeterState.Missing?"。已安装的话，请在下面选择 codex.exe。":"")+(P.RecordsPath is not null&&app.Controller.IndexedAt is not null&&app.Controller.Usage.Files==0?"。所选目录里没有找到任务记录。":"");}}
     public void RefreshStatus(){
         if(codexStatus is not null)codexStatus.Text=CodexStatus;
         OpenOnTrouble();
@@ -42,10 +44,27 @@ sealed partial class SettingsWindow:Window {
         // Showing the real state is not a choice by the user, so it must not save anything.
         if(agyOn is not null){syncing=true;try{agyOn.IsChecked=app.Controller.Antigravity.Enabled;}finally{syncing=false;}}
         if(saveStatus is not null){saveStatus.Text=app.Controller.SaveError??"";saveStatus.IsVisible=app.Controller.SaveError is not null;}
-        ShowKeyStatus();ShowUpdates();
+        ShowAlerts();ShowClaude();ShowKeyStatus();ShowUpdates();
     }
+    // Opened to choose a program: its folded choices are open and in view, the keyboard on the arrow that folds them.
+    internal void FocusGroup(string group){
+        SetOpen(group,true);
+        Avalonia.Threading.Dispatcher.UIThread.Post(()=>{
+            if(!IsVisible||scroll is null||root.GetVisualDescendants().OfType<Control>().FirstOrDefault(c=>AutomationProperties.GetAutomationId(c)=="group-"+group) is not {} card)return;
+            UpdateLayout();(group=="Codex"?codexMore:group=="Claude"?claudeMore:agyMore)?.Toggle.Focus();
+            if(card.TranslatePoint(default,(Visual)scroll.Content!) is {} at)scroll.Offset=new Vector(0,Math.Min(Math.Max(0,at.Y-36),Math.Max(0,scroll.Extent.Height-scroll.Viewport.Height)));
+        },Avalonia.Threading.DispatcherPriority.Loaded);
+    }
+    // Without a target, settings start at their top, also when they were left open further down.
+    internal void ToTop()=>Avalonia.Threading.Dispatcher.UIThread.Post(()=>{if(scroll is not null)scroll.Offset=default;},Avalonia.Threading.DispatcherPriority.Loaded);
     public void FocusKey()=>Avalonia.Threading.Dispatcher.UIThread.Post(()=>{keyInput?.BringIntoView();keyInput?.Focus();},Avalonia.Threading.DispatcherPriority.Loaded);
-    string AgyStatus{get{var agy=app.Controller.Antigravity.Status;return "当前状态："+agy.StatusTitle+(agy.State==MeterState.Missing?"。"+agy.StatusDetail:"");}}
+    string AgyStatus{get{
+        // Not found and switched off by the user are two things, as for Claude.
+        var c=app.Controller;var agy=c.Antigravity.Status;
+        if(c.AntigravityUnfound&&c.AntigravitySearching)return "当前状态：正在查找 Antigravity";
+        if(c.AntigravityUnfound||agy.State==MeterState.Missing)return "当前状态：没有找到 Antigravity。"+(P.AntigravityPath is null?"已安装的话，请在“高级”里选择 agy.exe。":"请在“高级”里重新选择。");
+        return "当前状态："+agy.StatusTitle;
+    }}
     string KeyStatus=>app.Controller.PurityKeyState switch {PurityKeyState.Ready=>"已保存",PurityKeyState.Unreadable=>"无法读取",_=>"未填写"};
     void ShowKeyStatus(){
         var state=app.Controller.PurityKeyState;
@@ -96,33 +115,35 @@ sealed partial class SettingsWindow:Window {
         var offset=scroll?.Offset??default;var typed=keyInput?.Text;var focused=FocusManager?.GetFocusedElement() as Control;var focusId=focused is null?null:AutomationProperties.GetAutomationId(focused);var ring=focused is not null&&((IPseudoClasses)focused.Classes).Contains(":focus-visible");
         var body=new StackPanel{Spacing=14,Margin=new Thickness(20,2,20,18)};
         // Outside the scrolling part, so the way back is always in view.
-        back=Ui.IconButton(app,Icons.Back,"settings-back","",app.LeaveSettings);NameBack();var header=Ui.BackHeader(app,"设置",back,14);DockPanel.SetDock(header,Dock.Top);
+        var header=new Border{Background=Brushes.Transparent,Child=Ui.BackHeader(app,"设置",Ui.IconButton(app,Icons.Back,"settings-back","返回面板（Esc）",app.LeaveSettings),14)};DockPanel.SetDock(header,Dock.Top);AutomationProperties.SetAutomationId(header,"settings-top");
+        // The strip beside the arrow moves the window; the arrow handles its own clicks.
+        header.PointerPressed+=(_,e)=>{if(e.GetCurrentPoint(header).Properties.IsLeftButtonPressed)drag(e);};
         saveStatus=Ui.Wrapped(app,app.Controller.SaveError??"",11,Palette.Readable("#F24A4F",app.Dark,Ui.Surface(app.Dark)));saveStatus.IsVisible=app.Controller.SaveError is not null;saveStatus.Margin=new Thickness(22,10);DockPanel.SetDock(saveStatus,Dock.Bottom);
         var show=new CheckBox{Content="托盘显示百分比",IsChecked=P.ShowPercentage,FontSize=12*P.FontScale};show.IsCheckedChanged+=(_,_)=>{P.ShowPercentage=show.IsChecked==true;Save();};ToolTip.SetTip(show,"在托盘图标上一直显示剩余百分比");
         var login=new CheckBox{Content="登录时启动",IsChecked=Startup.Enabled,FontSize=12*P.FontScale,IsEnabled=OperatingSystem.IsWindows()&&!Program.Preview};login.IsCheckedChanged+=(_,_)=>{try{Startup.Set(login.IsChecked==true);}catch{Ui.Dialog(app,"设置提示",Ui.Text(app,"启动项未能保存，请检查系统权限。",12)).Show();login.IsChecked=Startup.Enabled;}};ToolTip.SetTip(login,"登录 Windows 后自动启动");
         AutomationProperties.SetAutomationId(show,"tray-percent");AutomationProperties.SetAutomationId(login,"login-start");
-        body.Children.Add(Section("常用",new StackPanel{Margin=new Thickness(0,-4),Children={show,login}}));
+        body.Children.Add(UpdateHint());body.Children.Add(Section("常用",new StackPanel{Margin=new Thickness(0,-4),Children={show,login}}));
         body.Children.Add(Section("外观",Appearance()));
-        body.Children.Add(CodexSection());body.Children.Add(AntigravitySection());body.Children.Add(PuritySection());body.Children.Add(UpdateSection());
+        body.Children.Add(AlertSection());body.Children.Add(ClaudeSection());body.Children.Add(AntigravitySection());body.Children.Add(CodexSection());body.Children.Add(PuritySection());body.Children.Add(UpdateSection());
         body.Children.Add(Wide(Ui.Outlined(app,"退出 Looppix Meter","app-exit",app.Exit)));
-        body.Children.Add(Ui.Wrapped(app,MeterVersion.Name+" Windows 测试版 · 非 OpenAI、Google 官方产品",10,Ui.Secondary(app.Dark)));
+        body.Children.Add(Ui.Wrapped(app,MeterVersion.Name+" Windows 测试版 · 非 OpenAI、Anthropic、Google 官方产品",10,Ui.Secondary(app.Dark)));
         if(!string.IsNullOrEmpty(typed))keyInput!.Text=typed;
-        foreach(var f in new[]{codexMore!,agyMore!})SetOpen(f.Group,open.Contains(f.Group));OpenOnTrouble();
+        foreach(var f in new[]{codexMore!,agyMore!,claudeMore!})SetOpen(f.Group,open.Contains(f.Group));OpenOnTrouble();
         scroll=new ScrollViewer{Content=body,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled};
-        root=new Border{Background=Ui.Brush(Ui.Surface(app.Dark)),Child=new DockPanel{Children={header,saveStatus,scroll}}};Content=root;Background=Ui.Brush(Ui.Surface(app.Dark));
+        TransparencyBackgroundFallback=Ui.Brush(Ui.Surface(app.Dark));root=Ui.Frame(app,Ui.Brush(Ui.Surface(app.Dark)),new DockPanel{Children={header,saveStatus,scroll}});Content=root;
         if(!IsVisible)return;UpdateLayout();scroll.Offset=offset;
         if(!string.IsNullOrEmpty(focusId))root.GetVisualDescendants().OfType<Control>().FirstOrDefault(c=>AutomationProperties.GetAutomationId(c)==focusId)?.Focus(ring?NavigationMethod.Tab:NavigationMethod.Unspecified);
     }
     Control[] Appearance(){
         var rows=new List<Control>();var dark=app.Dark;
-        var sizes=new[]{"small","standard","large","extraLarge"};rows.Add(Setting("文字大小",Combo("font-size","文字大小",["小","标准","大","更大"],Array.IndexOf(sizes,P.FontSize),i=>{P.FontSize=sizes[i];Save();})));
+        var sizes=new[]{"small","standard","large","extraLarge"};rows.Add(Setting("文字大小",Combo("font-size","文字大小",["小","标准","大","更大"],Array.IndexOf(sizes,P.FontSize),i=>{P.FontSize=sizes[i];Save();Build();})));
         var themes=new[]{"system","light","dark"};rows.Add(Setting("深浅模式",Combo("theme","深浅模式",["跟随系统","浅色","深色"],Array.IndexOf(themes,P.Theme),i=>{P.Theme=themes[i];Save();Build();})));
         var accent=new StackPanel{Orientation=Orientation.Horizontal,Spacing=4};var presets=new[]{("绿","#199A61"),("蓝","#3478F6"),("青","#00A6B0"),("紫","#9B69E8")};var known=false;
         void PickAccent(string hex){P.Accent=hex;Save();Build();}
-        void EditAccent()=>ColorEditor("充足状态颜色",P.Accent,PickAccent);
+        void EditAccent()=>ColorEditor("额度充足时的颜色",P.Accent,PickAccent);
         for(var i=0;i<presets.Length;i++){var (name,hex)=presets[i];var selected=string.Equals(P.Accent,hex,StringComparison.OrdinalIgnoreCase);known|=selected;accent.Children.Add(Ui.Swatch(app,name,"accent-"+i,hex,selected,()=>PickAccent(hex)));}
         if(!known)accent.Children.Add(Ui.Swatch(app,"自选颜色 "+P.Accent,"accent-own",P.Accent,true,EditAccent));
-        var own=Ui.Outlined(app,"自选…","accent-pick",EditAccent,"自己选一种颜色");own.Height=28;own.Margin=new Thickness(4,0,0,0);accent.Children.Add(own);rows.Add(Setting("充足状态颜色",accent));
+        var own=Ui.Outlined(app,"自选…","accent-pick",EditAccent,"自己选一种颜色");own.Height=28;own.Margin=new Thickness(4,0,0,0);accent.Children.Add(own);rows.Add(Setting("额度充足时的颜色",accent));
         var palettes=new[]{"green","colorful","custom"};rows.Add(Setting("Token 分布配色",Combo("palette","Token 分布配色",["层次绿","彩色对比","自定义"],Array.IndexOf(palettes,P.UsagePalette),i=>{P.UsagePalette=palettes[i];Save();Build();})));
         var chips=new StackPanel{Orientation=Orientation.Horizontal,Spacing=6};
         for(var i=0;i<4;i++){var index=i;chips.Children.Add(Ui.ColorChip(app,(i+1).ToString(),"调整第"+(i+1)+"项颜色","token-color-"+(i+1),Palette.Colors(P,dark)[i],()=>ColorEditor("Token 分布 · 第"+(index+1)+"项颜色",Palette.Colors(P,app.Dark)[index],hex=>{Palette.Edit(P,index,hex,app.Dark);Save();Build();})));}

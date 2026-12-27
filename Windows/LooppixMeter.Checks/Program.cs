@@ -17,9 +17,18 @@ if(args.Length==1&&args[0]=="--verify-agy-schema") {
   return snap.State.IsQuota()?0:2;
  }catch(ReaderException e){Console.WriteLine(JsonSerializer.Serialize(new{found=true,parsedOk=false,state=e.State.ToString()}));return 2;}
 }
+if(args.Length==2&&args[0]=="--verify-claude-schema") {
+ try{
+  var snap=await new ClaudeClient().FetchAsync(ClaudeLocator.Find(args[1])??throw new ReaderException(MeterState.Missing),null);
+  Console.WriteLine(JsonSerializer.Serialize(new{parsedOk=true,complete=!snap.Incomplete,allResets=snap.Windows.All(w=>w.ResetsAt!=null)}));return 0;
+ }catch{Console.WriteLine("Claude schema check failed");return 2;}
+}
 int count=0;var failed=new List<string>();
 void Check(bool value,string name){lock(failed){count++;if(!value)failed.Add(name);}}
 JsonElement J(string s)=>JsonDocument.Parse(s).RootElement.Clone();
+QuotaMonitorChecks.Run(Check);
+WeeklyReportChecks.Run(Check);
+if(OperatingSystem.IsWindows())ClaudeUsageChecks.Run(Check);
 var now=DateTimeOffset.Now;
 foreach(var (remaining,state) in new[]{(0d,MeterState.Red),(34.9,MeterState.Red),(35d,MeterState.Yellow),(65d,MeterState.Yellow),(65.1,MeterState.Green),(100d,MeterState.Green)})Check(States.FromRemaining(remaining)==state,$"boundary {remaining}");
 using(var fixtures=JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"quota-cases.json"))))foreach(var f in fixtures.RootElement.EnumerateArray())Check(QuotaParser.Parse(f.Get("response")).State.ToString().ToLowerInvariant()==f.Get("state").Str(),"shared Mac fixture "+f.Get("name").Str());
@@ -274,7 +283,7 @@ if mode=='tree':
  // The timed ones go first and alone, so the others cannot slow their start; then the rest, which have wide limits.
  var timed=Task.WhenAll(RpcTimeout(),AgyTimeout("timeout"),AgyTimeout("tree"),AgyTimeout("vertimeout"));
  await Task.Delay(3000);
- await Task.WhenAll(timed,RpcOk(),RpcError("login"),RpcError("exit"),RpcCancel(),AgyOk(),AgyCancel(),AgyPreCancel(),
+ await Task.WhenAll(timed,ClaudeChecks.Run(temp,python,Check),RpcOk(),RpcError("login"),RpcError("exit"),RpcCancel(),AgyOk(),AgyCancel(),AgyPreCancel(),
   AgyError("oldver",MeterState.UpdateRequired),AgyError("badver",MeterState.Unavailable),AgyError("badjson",MeterState.Unavailable),AgyError("exit1",MeterState.Unavailable),AgyError("login",MeterState.Login),AgyError("oversize",MeterState.Unavailable));
 
  // Rework #2: incomplete Antigravity snapshot (out-of-range/missing bucket not clamped to 100%, green becomes neutral, no backoff, excluded from tray)
@@ -350,6 +359,10 @@ if mode=='tree':
   var tDisabled=new QuotaToolStatus(QuotaToolId.Antigravity,"Antigravity",false,false,MeterState.Red,snap10,"已关闭","");
   var tOffline=new QuotaToolStatus(QuotaToolId.Codex,"Codex",true,false,MeterState.Offline,snap80,"当前没有网络","");
   Check(QuotaSummary.SelectTrayTool([tCodex,tAgy])?.Id==QuotaToolId.Antigravity&&QuotaSummary.TrayState([tCodex,tAgy])==MeterState.Yellow,"tray picks lowest enabled valid tool");
+  {
+   QuotaToolStatus Same(QuotaToolId id)=>tCodex with{Id=id};var three=new[]{Same(QuotaToolId.Claude),Same(QuotaToolId.Antigravity),Same(QuotaToolId.Codex)};
+   Check(QuotaSummary.SelectTrayTool(three)?.Id==QuotaToolId.Codex&&QuotaSummary.SelectTrayTool(three.Reverse())?.Id==QuotaToolId.Codex&&QuotaSummary.SelectTrayTool(three[..2])?.Id==QuotaToolId.Claude&&QuotaSummary.SelectTrayTool([three[1],three[0]])?.Id==QuotaToolId.Claude,"equal tools: tray choice does not depend on the order shown");
+  }
   Check(QuotaSummary.SelectTrayTool([tCodex,tDisabled])?.Id==QuotaToolId.Codex,"tray ignores disabled tool");
   Check(QuotaSummary.SelectTrayTool([tOffline,tDisabled]) is null&&QuotaSummary.TrayState([tOffline,tDisabled])==MeterState.Unavailable,"tray uses grey when no valid enabled tool");
   var oldJson="{\"Theme\":\"dark\",\"FontSize\":\"large\",\"ShowPercentage\":true}";
@@ -358,6 +371,9 @@ if mode=='tree':
  }
 
  // --- Network Purity: shared fixtures, IP validation, masking, grading, DPAPI store, service ---
+ // purity-cases.json is shared with the Mac tests, whose "windowsScore" is still the rule up to 0.9.8. The scores of
+ // the same answers under the 0.9.9 rule are in purity-score-cases.json.
+ using(var purityScores=JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"purity-score-cases.json"))))
  using(var purityFixtures=JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"purity-cases.json")))){
   foreach(var f in purityFixtures.RootElement.EnumerateArray()){
    var name=f.Get("name").Str()??"unnamed";
@@ -367,13 +383,16 @@ if mode=='tree':
    var expectedState=f.Get("serviceState").Str()!;
    var (st,res)=PurityParser.ParseProxyCheck(ip,httpStatus,body,now,hasKey:f.Get("hasKey").ValueKind==JsonValueKind.True);
    Check(st.ToString().Equals(expectedState,StringComparison.OrdinalIgnoreCase),"purity fixture state "+name);
-   if(f.TryGetProperty("windowsScore",out var expected))
-    Check(res is not null&&res.Score==(int?)expected.Num(),"purity fixture Windows score "+name);
+   if(f.TryGetProperty("windowsScore",out _))
+    Check(purityScores.RootElement.GetProperty("responseScores").TryGetProperty(name,out var expected)&&res is not null&&res.Score==(int?)expected.Num(),"purity fixture Windows score "+name);
    if(name=="missing-flag-is-unknown")Check(res is not null&&res.Tor is null,"purity missing flag stays null");
   }
  }
- PurityResult MakePurity(bool vpn=false)=>new("198.51.100.1",now,Proxy:false,Vpn:vpn,Tor:false,Hosting:false,Compromised:false);
+ PurityResult MakePurity(bool vpn=false)=>new("198.51.100.1",now,NetworkType:"Residential",Proxy:false,Vpn:vpn,Tor:false,Hosting:false,Compromised:false);
+ PurityScoreChecks.Run(Check);
  await PurityChecks.Run(Check);
+ await PanelRuleChecks.Run(temp,Check);
+ await PurityComparisonChecks.Run(Check);
  // IPv4 public validator & masking
  Check(IpAddressValidator.TryParsePublicIPv4("93.184.216.34",out var normIp)&&normIp=="93.184.216.34","public ipv4 accepted");
  foreach(var badIp in new[]{"10.0.0.1","127.0.0.1","172.16.0.1","172.31.255.254","192.168.1.1","169.254.1.1","100.64.0.1","192.0.2.1","198.51.100.10","203.0.113.1","0.0.0.0","224.0.0.1","240.0.0.1","255.255.255.255","::1","2001:db8::1","93.184.216","01.2.3.4","not-ip",""})
@@ -503,7 +522,7 @@ if mode=='tree':
   at=at.AddSeconds(9);Check(svc.RetryAfter==TimeSpan.Zero,"purity wait over");
   next=(PurityState.Failed,null);await svc.CheckAsync();Check(svc.State==PurityState.Failed&&svc.Result is not null&&svc.ResultIsPrevious,"purity failure keeps result as previous");
   svc.Network(false);svc.Network(true);Check(svc.Result is not null&&svc.ResultIsPrevious,"purity recovery never relabels old result as current");
-  at=at.AddSeconds(20);next=(PurityState.Ready,MakePurity(true));await svc.CheckAsync();Check(!svc.ResultIsPrevious&&svc.Result?.Grade==PurityGrade.B,"purity success clears previous label");
+  at=at.AddSeconds(20);next=(PurityState.Ready,MakePurity(true));await svc.CheckAsync();Check(!svc.ResultIsPrevious&&svc.Result?.Grade==PurityGrade.C,"purity success clears previous label");
   svc.Network(false);svc.Network(true);Check(svc.ResultIsPrevious,"purity offline marks result as previous");
  }
  Check(PurityParser.ParseProxyCheck("192.0.2.1",HttpStatusCode.Unauthorized,"<html>",now).State==PurityState.Denied,"purity bare 401 without key is not an invalid key");
