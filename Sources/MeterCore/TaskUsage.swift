@@ -143,7 +143,23 @@ public enum TaskUsageSummary {
         let parent = (local as NSString).deletingLastPathComponent
         if parent.lowercased() == "/users" || parent == "/home" ||
             folder.caseInsensitiveCompare(NSHomeDirectory()) == .orderedSame { return "用户目录" }
+        // The home folder of someone on another disk or in a backup of one.
+        let parts = local.lowercased().split(separator: "/")
+        if local.hasPrefix("/"), parts.count >= 4, parts[0] == "volumes", parts[parts.count - 2] == "users" { return "用户目录" }
         return (folder as NSString).lastPathComponent
+    }
+    /// For tooltips and VoiceOver: the own home folder, which usually holds the user's name, becomes "~".
+    public static func shortPath(_ path: String, home: String = NSHomeDirectory()) -> String {
+        guard home.count > 1, let found = path.range(of: home, options: [.caseInsensitive, .anchored]) else { return path }
+        let rest = path[found.upperBound...]
+        return rest.isEmpty || rest.hasPrefix("/") ? "~" + String(rest) : path
+    }
+    /// The same inside a longer text, such as an instruction that names a file.
+    public static func shortPaths(in text: String, home: String = NSHomeDirectory()) -> String {
+        guard home.count > 1, text.range(of: home, options: .caseInsensitive) != nil else { return text }
+        // "/Users/amy" is no part of "/Users/amy2" or "/Users/amy.old", but a full stop may follow it.
+        let pattern = "(?<![A-Za-z0-9_.-])" + NSRegularExpression.escapedPattern(for: home) + "(?![.]?[A-Za-z0-9_-])"
+        return text.replacingOccurrences(of: pattern, with: "~", options: [.regularExpression, .caseInsensitive])
     }
     public static func deduplicated(_ tasks: [SettledTask]) -> [SettledTask] {
         var map: [String: SettledTask] = [:]

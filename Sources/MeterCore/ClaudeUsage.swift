@@ -71,6 +71,8 @@ public enum ClaudeUsageSummary {
         while s.last == "/" && s != "/" { s.removeLast() }
         return s.uppercased()
     }
+    /// The one rule for "the same folder": grouping, opening, selecting and telling sources apart all use it.
+    public static func sameProject(_ a: String, _ b: String) -> Bool { folder(a) == folder(b) }
     public static func projects(_ rows: [ClaudeProjectDay]) -> [ClaudeProject] {
         let groups = Dictionary(grouping: rows) { folder($0.project) }
         let items = groups.values.map { group in

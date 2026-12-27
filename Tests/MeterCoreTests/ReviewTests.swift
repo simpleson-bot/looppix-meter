@@ -123,4 +123,41 @@ extension QuotaTests {
             XCTAssertEqual(TaskUsageSummary.projectName(row[0] as! String), row[1] as! String)
         }
     }
+    func testPrivateFilesAndPaths() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("index.tmp")
+        // Even where new files are open to everyone by default.
+        let mask = umask(0)
+        defer { umask(mask) }
+        try UsageIndex.writePrivate(Data("one".utf8), to: file)
+        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(mode?.intValue, 0o600)
+        var refused = false
+        do { try UsageIndex.writePrivate(Data("two".utf8), to: file) } catch { refused = true }
+        XCTAssertTrue(refused)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "one")
+
+        // Only on the Mac, so these are not among the cases shared with Windows.
+        for (path, name) in [("/Volumes/Demo/Users/Example", "用户目录"), ("/Volumes/Demo/Backup/Disk/Users/Example/", "用户目录"),
+                             ("/Volumes/Demo/Users/Example/demo", "demo"), ("/Volumes/Users/demo", "demo"), ("/Volumes/Demo", "Demo")] {
+            XCTAssertEqual(TaskUsageSummary.projectName(path), name, path)
+        }
+        let home = "/Users/example"
+        for (path, short) in [("/Users/example", "~"), ("/Users/Example/demo", "~/demo"), ("/Users/example2/demo", "/Users/example2/demo"), ("/tmp/demo", "/tmp/demo")] {
+            XCTAssertEqual(TaskUsageSummary.shortPath(path, home: home), short, path)
+        }
+        XCTAssertEqual(TaskUsageSummary.shortPaths(in: "看 /Users/example/a 和“/Users/example”，不是 /Users/example2/b。在 /Users/example.", home: home),
+                       "看 ~/a 和“~”，不是 /Users/example2/b。在 ~.")
+    }
+    func testOneRuleForTheSameProject() {
+        XCTAssertTrue(ClaudeUsageSummary.sameProject("/demo/a", "/Demo/A/"))
+        XCTAssertTrue(ClaudeUsageSummary.sameProject("C:\\Demo\\a", "c:/demo/a"))
+        XCTAssertFalse(ClaudeUsageSummary.sameProject("/demo/a", "/demo/ab"))
+        let rows = ["/demo/a", "/demo/a/"].map { ClaudeProjectDay(day: Date(timeIntervalSince1970: 0), project: $0, tokens: ClaudeTokens(output: 1), messages: 1) }
+        let projects = ClaudeUsageSummary.projects(rows)
+        XCTAssertEqual(projects.count, 1)
+        XCTAssertTrue(rows.allSatisfy { ClaudeUsageSummary.sameProject($0.project, projects[0].id) })
+    }
 }

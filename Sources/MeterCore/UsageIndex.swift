@@ -45,6 +45,14 @@ public final class UsageIndex: @unchecked Sendable {
             pendingWrite = true
         }
     }
+    /// The file belongs to this user alone from its first byte on. Never touches one that is already there.
+    static func writePrivate(_ data: Data, to url: URL) throws {
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        try file.write(contentsOf: data)
+        try file.close()
+    }
     public func scan() -> UsageIndexResult {
         lock.lock(); defer { lock.unlock() }
         let manager = FileManager.default
@@ -112,8 +120,7 @@ public final class UsageIndex: @unchecked Sendable {
             do {
                 try manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
                 let encoded = try JSONEncoder().encode(cache)
-                try encoded.write(to: temp, options: [])
-                try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temp.path)
+                try Self.writePrivate(encoded, to: temp)
                 if rename(temp.path, cacheURL.path) == 0 {
                     pendingWrite = false
                 }

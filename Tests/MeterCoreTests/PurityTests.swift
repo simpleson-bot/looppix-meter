@@ -746,4 +746,38 @@ extension QuotaTests {
         XCTAssertFalse(list.record(r, expectedEpoch: epoch))
         XCTAssertTrue(list.items.isEmpty)
     }
+    func testEveryAddressLeavesNamesAndPlaces() {
+        let cases = [
+            ("出口 203.0.113.9", "出口"), ("203.0.113.9:8080 家里", ":8080 家里"), ("家203.0.113.9.", "家 ."),
+            ("JP2001:db8::1备用", "JP 备用"), ("家 ::ffff:203.0.113.9", "家"), ("线 2001:0DB8:0:0:0:0:0:1 路", "线 路"),
+            ("家203.0.\u{200B}113.9", "家"),
+            // Times, versions and dates are no addresses.
+            ("家里 12:30", "家里 12:30"), ("12:30:45 备用", "12:30:45 备用"), ("版本 1.2", "版本 1.2"), ("v1.2.3", "v1.2.3"),
+            ("2026.12.28.1 版", "2026.12.28.1 版"), ("1.2.3.4.5 版", "1.2.3.4.5 版"), ("999.1.1.1 版", "999.1.1.1 版"),
+            ("Foo::Bar", "Foo::Bar"), ("家里::备用", "家里::备用"), ("a.b.c", "a.b.c")
+        ]
+        for (text, expected) in cases {
+            XCTAssertEqual(PurityText.external(text, ip: nil), expected, text)
+            if expected.count <= 16 { XCTAssertEqual(PurityComparison.cleanCustomName(text), expected, text) }
+        }
+        // Cut to 16 characters only afterwards, so no front half of an address is left.
+        XCTAssertEqual(PurityComparison.cleanCustomName("一二三四五六七八九十203.0.113.9"), "一二三四五六七八九十")
+        XCTAssertNil(PurityComparison.cleanCustomName(String(repeating: "203.0.113.9 ", count: 100_000) + "家"))
+        XCTAssertNil(PurityText.external(String(repeating: "2001:db8::1 ", count: 100_000), ip: nil))
+
+        // The name of one line may hold the exit of another that is checked only later, or again after it was removed.
+        let list = PurityComparison()
+        func line(_ ip: String) -> PurityResult {
+            PurityResult(ip: ip, checkedAt: Date(), proxyCountryCode: "JP", region: "区 198.51.100.7", city: "城 2001:db8::7", provider: "线 198.51.100.8")
+        }
+        XCTAssertTrue(list.record(line("203.0.113.1")))
+        let id = list.items[0].id
+        XCTAssertTrue(list.rename(id, name: "家 203.0.113.2"))
+        XCTAssertTrue(list.record(line("203.0.113.2")))
+        XCTAssertEqual(list.items.first { $0.id == id }?.customName, "家")
+        XCTAssertTrue(list.remove(id))
+        XCTAssertTrue(list.record(line("203.0.113.1")))
+        let shown = String(describing: list.items)
+        XCTAssertFalse(shown.contains("203.0.113") || shown.contains("198.51.100") || shown.contains("db8"))
+    }
 }

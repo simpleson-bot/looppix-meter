@@ -66,11 +66,9 @@ public final class PurityComparison {
     @discardableResult
     public func rename(_ id: String, name: String?) -> Bool {
         guard let index = slots.firstIndex(where: { $0.item.id == id }) else { return false }
-        let cleaned = Self.cleanCustomName(name).flatMap { label in
-            Self.cleanCustomName(PurityText.removingAddresses(label) { bytes in
-                let digest = Data(SHA256.hash(data: bytes))
-                return slots.contains { $0.key == digest }
-            })
+        let cleaned = Self.cleanCustomName(name) { bytes in
+            let digest = Data(SHA256.hash(data: bytes))
+            return slots.contains { $0.key == digest }
         }
         guard slots[index].item.customName != cleaned else { return false }
         slots[index].item.customName = cleaned
@@ -86,13 +84,23 @@ public final class PurityComparison {
     }
     public func clear() { epoch += 1; slots.removeAll(); items.removeAll() }
 
-    public static func cleanCustomName(_ raw: String?) -> String? {
+    public static func cleanCustomName(_ raw: String?) -> String? { cleanCustomName(raw) { _ in false } }
+    // Addresses go before the name is cut to its length, whether or not their line is in the list yet.
+    static func cleanCustomName(_ raw: String?, known: (Data) -> Bool) -> String? {
         guard let raw else { return nil }
+        let text = visible(PurityText.removingAddresses(visible(PurityText.bounded(raw)), known: known))
+        let name = String(text.prefix(maxCustomNameLength)).trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? nil : name
+    }
+    // One line without invisible characters.
+    private static func visible(_ raw: String) -> String {
         var text = "", gap = false
         for s in raw.unicodeScalars {
             switch s.properties.generalCategory {
             case .control, .lineSeparator, .paragraphSeparator, .spaceSeparator: gap = true; continue
             case .privateUse, .surrogate, .unassigned: continue
+            // Joins emoji, but between plain letters and digits it only hides what they spell.
+            case .format where text.unicodeScalars.last?.isASCII == true: continue
             default: break
             }
             switch s.value {
@@ -103,8 +111,7 @@ public final class PurityComparison {
             gap = false
             text.unicodeScalars.append(s)
         }
-        let name = String(text.prefix(maxCustomNameLength)).trimmingCharacters(in: .whitespaces)
-        return name.isEmpty ? nil : name
+        return text
     }
     public static func medianLatency(_ sites: [PuritySite]) -> Int? {
         let times = sites.filter { $0.sameExit != nil }.compactMap(\.latencyMs).filter { $0 >= 0 }.sorted()
