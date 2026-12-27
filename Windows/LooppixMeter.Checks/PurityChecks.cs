@@ -53,6 +53,8 @@ static class PurityChecks {
         var deadline=TotalTimeout(check);
         await RequestFlow(check);
         await Responses(check);
+        PlaceTexts(check);
+        await Places(check);
         await Failures(check);
         await Cancellation(check);
         await Progress(check);
@@ -205,6 +207,73 @@ static class PurityChecks {
         var (_,partial)=await slow.CheckAsync(null);
         check(timer.Elapsed.TotalSeconds is >=4.8 and <8&&partial is {Score:96}&&partial.Sites[0].Status=="无响应"&&
             partial.Sites.Skip(1).All(s=>s.Status=="一致"),"five-second site timeout, 64 KiB accepted, partial success");
+    }
+
+    static void PlaceTexts(Action<bool,string> check) {
+        PurityResult At(string? code,string? region,string? city)=>new(V4,DateTimeOffset.Now,code,region,city,Proxy:false,Vpn:false,Tor:false,Hosting:false,Compromised:false);
+        foreach(var (r,text) in new[]{
+            (At("US","New York","New York"),"美国 · 纽约 · 支持"),(At("US","New York",null),"美国 · 纽约州 · 支持"),(At("US",null,null),"美国 · 支持"),
+            (At("us","WASHINGTON","seattle"),"美国 · 西雅图 · 支持"),(At("US","Washington",null),"美国 · 华盛顿州 · 支持"),(At("US","District of Columbia","Washington"),"美国 · 华盛顿 · 支持"),
+            (At("SG","Central Singapore","Singapore"),"新加坡 · 支持"),(At("SG","Singapore",null),"新加坡 · 支持"),(At("HK","Hong Kong","Hong Kong"),"中国香港 · 不支持"),
+            (At("HK",null,"Hong Kong"),"中国香港 · 不支持"),(At("MO",null,"Macau"),"中国澳门 · 不支持"),(At("LU",null,"Luxembourg"),"卢森堡 · 支持"),(At("TW",null,"Taipei"),"中国台湾 · 台北 · 支持"),
+            // The same name in another country, and names missing from the table, stay as they came.
+            (At("GB",null,"London"),"英国 · 伦敦 · 支持"),(At("CA","Ontario","London"),"加拿大 · London · 支持"),(At("US",null,"Paris"),"美国 · Paris · 支持"),
+            (At("US","Nowhere",null),"美国 · Nowhere · 支持"),(At("BR",null,"São Paulo"),"巴西 · 圣保罗 · 支持"),(At("RU",null,"Moscow"),"俄罗斯 · 莫斯科 · 不支持"),(At(null,"New York","New York"),"没查到")
+        }) {
+            check(PurityText.Region(r)==text,"region text "+text+" / "+PurityText.Region(r));
+            var bare=r with{Region=null,City=null};
+            check(r.Score==bare.Score&&r.Grade==bare.Grade&&r.Deductions.SequenceEqual(bare.Deductions)&&PurityText.ResultDetail(r)==PurityText.ResultDetail(bare),"place never changes the score "+text);
+        }
+        foreach(var (raw,name) in new (string?,string?)[]{
+            (null,null),("",null),(" \r\n\t ",null),("-",null),("\0\u001b",null),("  New\r\n\tYork ","New York"),("New\u2028York\u0085","New York"),("New York\u202e\u200b\u2066","New York"),
+            ("\u0007Bell\u001b[31m","Bell [31m"),("Sa\u0303o Paulo","São Paulo"),("a"+new string('\u0301',50)+"b","á\u0301b"),("\ud800Rome","Rome"),(new string('x',79),new string('x',79)),
+            (new string('x',5000),new string('x',79)+"…"),("東京","東京")
+        })check(PlaceNames.Clean(raw)==name,"clean place "+(name??"null")+" / "+PlaceNames.Clean(raw));
+        using var stream=typeof(PlaceNames).Assembly.GetManifestResourceStream("place-names.json")!;
+        using var doc=JsonDocument.Parse(stream);
+        check(doc.RootElement.EnumerateObject().Select(p=>p.Name).SequenceEqual(["cities","regions"]),"place table layout");
+        foreach(var kind in doc.RootElement.EnumerateObject())foreach(var country in kind.Value.EnumerateObject()) {
+            var names=country.Value.EnumerateObject().ToArray();
+            check(country.Name.Length==2&&country.Name.All(char.IsAsciiLetterUpper)&&PurityText.ChineseCountry(country.Name).Any(c=>c>=0x4e00)&&
+                names.Length==names.Select(n=>n.Name.ToLowerInvariant()).Distinct().Count()&&
+                names.All(n=>PlaceNames.Clean(n.Name)==n.Name&&n.Value.GetString() is {Length:>1} chinese&&chinese.All(c=>c is >='\u4e00' and <='\u9fff')),"place table "+kind.Name+" "+country.Name);
+        }
+        check(doc.RootElement.GetProperty("regions").GetProperty("US").EnumerateObject().Count()==51,"all US states and DC");
+    }
+
+    // The place is kept only if proxycheck and the sites behind the main exit agree on the country.
+    static async Task Places(Action<bool,string> check) {
+        async Task<PurityResult> Ask(string? lookup,string city,params string[] traces) {
+            using var client=new PurityClient(new FakeHandler((req,_)=>{
+                int i=Array.IndexOf(Hosts,req.RequestUri!.Host);
+                return Task.FromResult(Reply(i<0?Lookup(code:lookup).Replace("\"country_code\"","\"region_name\":\"New York\",\"city_name\":"+city+",\"country_code\""):traces[Math.Min(i,traces.Length-1)]));
+            }));
+            var (state,r)=await client.CheckAsync(null);
+            check(state==PurityState.Ready&&r is not null,"place lookup ready");
+            return r!;
+        }
+        string At(string? loc,string ip=V4)=>$"ip={ip}"+(loc is null?"":"\nloc="+loc);
+        const string ny="\"New York\"";
+        foreach(var (name,lookup,traces,text) in new (string,string?,string[],string)[]{
+            ("match","us",[At("US")],"美国 · 纽约 · 支持"),
+            ("mismatch","US",[At("DE")],"美国 · 支持"),
+            ("no lookup country",null,[At("US")],"美国 · 支持"),
+            ("no trace country","US",[At(null)],"美国 · 支持"),
+            ("only other exit matches","US",[At("US","8.8.8.8"),At("DE")],"美国 · 支持"),
+            ("only other exit differs","US",[At("DE","8.8.8.8"),At("US")],"美国 · 纽约 · 支持"),
+            ("other exit has the only country","US",[At("US","8.8.8.8"),At(null)],"美国 · 支持"),
+            ("some main sites without country","US",[At(null),At("US")],"美国 · 纽约 · 支持"),
+            ("main sites disagree","US",[At("DE"),At("US")],"美国 · 支持"),
+            ("unsupported","RU",[At("RU")],"俄罗斯 · New York · 不支持")
+        }) {
+            var r=await Ask(lookup,ny,traces);
+            check(PurityText.Region(r)==text&&(r.City is null)==(r.Region is null)&&(r.City is null)==(PurityText.Place(r) is null),"place "+name+": "+PurityText.Region(r));
+        }
+        check(PurityText.Region(await Ask("US","null",At("US")))=="美国 · 纽约州 · 支持","state without a city");
+        check(PurityText.Region(await Ask("US","42",At("US")))=="美国 · 纽约州 · 支持","city that is no text");
+        check(PurityText.Region(await Ask("US","\"\\ud800\"",At("US")))=="美国 · 纽约州 · 支持","broken text does not fail the check");
+        check(PurityText.Region(await Ask("US","\"new\\n\\u0000york\\u202e\"",At("US")))=="美国 · 纽约 · 支持","control characters removed on arrival");
+        check((await Ask("US","\""+new string('x',9000)+"\"",At("US"))).City is {Length:PlaceNames.MaxLength},"length limited on arrival");
     }
 
     static async Task Failures(Action<bool,string> check) {

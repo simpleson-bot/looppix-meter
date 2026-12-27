@@ -46,7 +46,7 @@ sealed partial class MeterWindow:Window {
     }
     // A new version adds a small dot and nothing else, so the panel keeps its size and layout.
     Button SettingsButton(){
-        var notice=app.UpdateNotice;var b=Ui.Button(app,"☷ 设置",notice is null?app.ShowSettings:app.ShowUpdate,10.5);AutomationProperties.SetAutomationId(b,"settings-open");if(notice is null)return b;
+        var notice=app.UpdateNotice;var b=Ui.Button(app,"☷ 设置",()=>{if(notice is null)app.ShowSettings(fromPanel:true);else app.ShowUpdate(fromPanel:true);},10.5);AutomationProperties.SetAutomationId(b,"settings-open");if(notice is null)return b;
         var label=(Control)b.Content!;b.Content=null;var dot=Ui.Dot(Ui.Good(app.Dark));AutomationProperties.SetAutomationId(dot,"update-dot");
         b.Content=new StackPanel{Orientation=Orientation.Horizontal,Spacing=6,Children={label,dot}};AutomationProperties.SetName(b,"设置，有新版本");ToolTip.SetTip(b,notice);return b;
     }

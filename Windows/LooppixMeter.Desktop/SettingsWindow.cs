@@ -11,7 +11,11 @@ using Microsoft.Win32;
 namespace LooppixMeter.Desktop;
 sealed partial class SettingsWindow:Window {
     readonly MeterApp app;Preferences P=>app.Controller.Prefs;Border root=null!;
-    public SettingsWindow(MeterApp app){this.app=app;Title="Looppix Meter · 设置";Width=420;Height=620;CanResize=false;WindowStartupLocation=WindowStartupLocation.CenterScreen;Ui.Fit(this);KeyDown+=(_,e)=>{if(e.Key==Key.Escape)Close();};WatchUpdates();Build();}
+    public SettingsWindow(MeterApp app){this.app=app;Title="Looppix Meter · 设置";Width=420;Height=620;CanResize=false;WindowStartupLocation=WindowStartupLocation.CenterScreen;Ui.Fit(this);KeyDown+=(_,e)=>{if(e.Key!=Key.Escape)return;e.Handled=true;if(FromPanel)app.LeaveSettings();else Close();};WatchUpdates();Build();}
+    // Opened from the panel, Esc and the arrow both lead back to it. Opened from the tray, Esc only closes.
+    internal bool FromPanel{get;set{field=value;NameBack();}}
+    Button? back;
+    void NameBack(){if(back is null)return;var name=FromPanel?"返回面板（Esc）":"返回面板";ToolTip.SetTip(back,name);AutomationProperties.SetName(back,name);}
     public void RefreshColors(){if(root is not null)Build();}
     TextBlock? agyStatus,keyStatus,keyNotice,saveStatus;TextBox? keyInput;Button? keyClear;string? keyError;CheckBox? agyOn;bool syncing;
     // Less-used choices, folded away until asked for or until the program they point to cannot be found.
@@ -89,7 +93,9 @@ sealed partial class SettingsWindow:Window {
     void Build(){
         // Rebuilding must not throw the user back to the top, drop the keyboard position or lose a half-typed key.
         var offset=scroll?.Offset??default;var typed=keyInput?.Text;var focused=FocusManager?.GetFocusedElement() as Control;var focusId=focused is null?null:AutomationProperties.GetAutomationId(focused);var ring=focused is not null&&((IPseudoClasses)focused.Classes).Contains(":focus-visible");
-        var body=new StackPanel{Spacing=14,Margin=new Thickness(20,14,20,18)};body.Children.Add(Ui.Text(app,"设置",18,true));
+        var body=new StackPanel{Spacing=14,Margin=new Thickness(20,2,20,18)};
+        // Outside the scrolling part, so the way back is always in view.
+        back=Ui.IconButton(app,Icons.Back,"settings-back","",app.LeaveSettings);NameBack();var header=Ui.BackHeader(app,"设置",back,14);DockPanel.SetDock(header,Dock.Top);
         saveStatus=Ui.Wrapped(app,app.Controller.SaveError??"",11,Palette.Readable("#F24A4F",app.Dark,Ui.Surface(app.Dark)));saveStatus.IsVisible=app.Controller.SaveError is not null;saveStatus.Margin=new Thickness(22,10);DockPanel.SetDock(saveStatus,Dock.Bottom);
         var show=new CheckBox{Content="托盘显示百分比",IsChecked=P.ShowPercentage,FontSize=12*P.FontScale};show.IsCheckedChanged+=(_,_)=>{P.ShowPercentage=show.IsChecked==true;Save();};ToolTip.SetTip(show,"在托盘图标上一直显示剩余百分比");
         var login=new CheckBox{Content="登录时启动",IsChecked=Startup.Enabled,FontSize=12*P.FontScale,IsEnabled=OperatingSystem.IsWindows()&&!Program.Preview};login.IsCheckedChanged+=(_,_)=>{try{Startup.Set(login.IsChecked==true);}catch{Ui.Dialog(app,"设置提示",Ui.Text(app,"启动项未能保存，请检查系统权限。",12)).Show();login.IsChecked=Startup.Enabled;}};ToolTip.SetTip(login,"登录 Windows 后自动启动");
@@ -102,7 +108,7 @@ sealed partial class SettingsWindow:Window {
         if(!string.IsNullOrEmpty(typed))keyInput!.Text=typed;
         foreach(var f in new[]{codexMore!,agyMore!})SetOpen(f.Group,open.Contains(f.Group));OpenOnTrouble();
         scroll=new ScrollViewer{Content=body,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled};
-        root=new Border{Background=Ui.Brush(Ui.Surface(app.Dark)),Child=new DockPanel{Children={saveStatus,scroll}}};Content=root;Background=Ui.Brush(Ui.Surface(app.Dark));
+        root=new Border{Background=Ui.Brush(Ui.Surface(app.Dark)),Child=new DockPanel{Children={header,saveStatus,scroll}}};Content=root;Background=Ui.Brush(Ui.Surface(app.Dark));
         if(!IsVisible)return;UpdateLayout();scroll.Offset=offset;
         if(!string.IsNullOrEmpty(focusId))root.GetVisualDescendants().OfType<Control>().FirstOrDefault(c=>AutomationProperties.GetAutomationId(c)==focusId)?.Focus(ring?NavigationMethod.Tab:NavigationMethod.Unspecified);
     }

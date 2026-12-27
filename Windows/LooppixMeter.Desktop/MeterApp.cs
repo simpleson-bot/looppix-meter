@@ -32,7 +32,7 @@ public sealed class MeterApp:Application {
     }base.OnFrameworkInitializationCompleted();}
     internal NativeMenu TrayMenu(){
         var menu=new NativeMenu();void Item(string title,Action action){var item=new NativeMenuItem(title);item.Click+=(_,_)=>action();menu.Add(item);}
-        Item("打开面板",ShowPanel);Item("用量分析…",()=>ShowAnalysis());Item("设置…",ShowSettings);if(UpdateNotice is {} notice)Item(notice,ShowUpdate);menu.Add(new NativeMenuItemSeparator());Item("退出",Exit);return menu;
+        Item("打开面板",ShowPanel);Item("用量分析…",()=>ShowAnalysis());Item("设置…",()=>ShowSettings());if(UpdateNotice is {} notice)Item(notice,()=>ShowUpdate());menu.Add(new NativeMenuItemSeparator());Item("退出",Exit);return menu;
     }
     internal string? UpdateNotice=>Controller.Updates is {ShouldNotify:true,Release:{} r}?"有新版本 "+r.Version:null;
     string? shownNotice;
@@ -51,12 +51,21 @@ public sealed class MeterApp:Application {
     internal double? TrayNumber=>Controller.Prefs.ShowPercentage?Controller.TrayTool?.Snapshot?.Tightest?.Remaining:null;
     internal MeterWindow? Panel=>panel;
     // Alt+F4 really closes the panel; a closed window can never be shown again, so the next opening needs a new one.
-    public void ShowPanel(){if(panel is null){panel=new MeterWindow(this);panel.Closed+=(_,_)=>panel=null;}if(panel.IsVisible){panel.Hide();return;}panel.Refresh();panel.Show();panel.PositionAtTray();panel.Activate();_ =Controller.RefreshAll(opened:true);}
+    public void ShowPanel(){if(panel?.IsVisible==true){panel.Hide();return;}OpenPanel();_ =Controller.RefreshAll(opened:true);}
+    MeterWindow OpenPanel(){if(panel is null){panel=new MeterWindow(this);panel.Closed+=(_,_)=>panel=null;}panel.Refresh();panel.Show();panel.PositionAtTray();panel.Activate();return panel;}
     public void ShowAnalysis(string? project=null,string? task=null){panel?.Hide();if(analysis is null){analysis=new AnalysisWindow(this);analysis.Closed+=(_,_)=>analysis=null;}analysis.Select(project,task);analysis.Show();analysis.Activate();}
-    public void ShowSettings()=>ShowSettings(false);
     internal SettingsWindow? Settings=>settings;
-    public void ShowSettings(bool focusKey){panel?.Hide();if(settings is null){settings=new SettingsWindow(this);settings.Closed+=(_,_)=>settings=null;}settings.Show();settings.Activate();if(focusKey)settings.FocusKey();}
-    public void ShowUpdate(){ShowSettings(false);settings?.FocusUpdate();}
+    // The latest way in decides what Esc does, also when the window is already open.
+    public void ShowSettings(bool focusKey=false,bool fromPanel=false){panel?.Hide();if(settings is null){settings=new SettingsWindow(this);settings.Closed+=(_,_)=>settings=null;}settings.FromPanel=fromPanel;settings.Show();settings.Activate();if(focusKey)settings.FocusKey();}
+    public void ShowUpdate(bool fromPanel=false){ShowSettings(fromPanel:fromPanel);settings?.FocusUpdate();}
+    // The panel keeps its page and results while hidden. It comes up before settings closes, so that Windows does not hand
+    // the focus to another program in between. Returning to it reads nothing; from the tray it counts as opening the panel.
+    internal void LeaveSettings(){
+        // A colour window belongs to settings and is finished first; Windows blocks the arrow behind it anyway.
+        if(exiting||settings is not {OwnedWindows.Count:0} window)return;
+        var opened=OpenPanel();if(window.FromPanel)opened.FocusSettingsEntry();else _ =Controller.RefreshAll(opened:true);
+        window.Close();
+    }
     public async void ShowAbout(){var w=Ui.Dialog(this,"关于 Looppix Meter",new TextBlock{Text=AboutText,TextWrapping=TextWrapping.Wrap,Foreground=Ui.Brush(Ui.Ink(Dark))});w.Show();await Task.CompletedTask;}
     internal static readonly string AboutText=MeterVersion.Name+" Windows 测试版 · LOOPPIX STUDIO\n\n读取 Codex 和 Antigravity 两个工具的剩余额度，平时每五分钟更新一次。Antigravity 可在设置里关闭。\nToken 分布只统计本机 Codex 的输入＋输出（含缓存），不等于会员额度扣减。\n网络纯净度只在你点“检测”时联网，先访问 6 个 AI 相关网站，再把出口地址发给 proxycheck.io 查询，结果不保存。\n不上传对话，不读取登录凭据，不使用重置机会。\n\n非 OpenAI、Google 官方产品。\n当前版本未进行 Windows 代码签名。";
     bool exiting;internal bool Exiting=>exiting;
@@ -244,7 +253,7 @@ static class Demo {
         new("3p-weekly","Claude and GPT models","Claude and GPT models",61.5,10080,DateTimeOffset.Now.AddDays(4)),new("3p-5h","Claude and GPT models","Claude and GPT models",46,300,DateTimeOffset.Now.AddHours(2))],DateTimeOffset.Now,false,null);
     // 203.0.113.0/24 is reserved for documentation and never belongs to a real visitor.
     public static PurityResult Purity(PurityGrade grade) {
-        var sample=new PurityResult("203.0.113.24",DateTimeOffset.Now,"JP","Tokyo","Chiyoda","示例宽带","Residential",false,false,false,false,false,false);
+        var sample=new PurityResult("203.0.113.24",DateTimeOffset.Now,"JP","Tokyo","Tokyo","示例宽带","Residential",false,false,false,false,false,false);
         var result=grade switch {
             PurityGrade.A=>sample with {Warp=true},
             PurityGrade.B=>sample with {Vpn=true},
@@ -258,11 +267,11 @@ static class Demo {
         return WithSites(result);
     }
     // Sites listed in other left through a second exit, those in silent never answered.
-    static PurityResult WithSites(PurityResult r,int[]? other=null,int[]? silent=null)=>r with {Sites=PurityClient.Targets.Select((t,i)=>
+    static PurityResult WithSites(PurityResult r,int[]? other=null,int[]? silent=null,string? seen=null)=>PurityEvaluator.CheckPlace(r with {Sites=PurityClient.Targets.Select((t,i)=>
         silent?.Contains(i)==true?new PuritySite(t.Name,null,null,"无响应"):
-        new PuritySite(t.Name,65+i*10,r.CountryCode,r.Supported==false?"不支持地区":other?.Contains(i)==true?"出口不同":"一致",other?.Contains(i)!=true)).ToArray()};
+        new PuritySite(t.Name,65+i*10,seen??r.CountryCode,r.Supported==false?"不支持地区":other?.Contains(i)==true?"出口不同":"一致",other?.Contains(i)!=true)).ToArray()},r.CountryCode);
     internal static PurityStep Step(PuritySite s)=>s.SameExit is null?new(s.Name,PurityStepState.Silent):new(s.Name,PurityStepState.Answered,s.LatencyMs,s.CountryCode);
-    internal static readonly string[] PurityScenes=["two-exits","unsupported","partial","partial-deducted","no-response","unmarked","needs-key","mixed"];
+    internal static readonly string[] PurityScenes=["two-exits","unsupported","partial","partial-deducted","no-response","unmarked","needs-key","mixed","city","city-long","city-mismatch","city-none"];
     internal static (PurityState State,PurityResult? Result) PurityScene(string scene) {
         var clean=Purity(PurityGrade.APlus);
         var unmarked=new PurityResult("203.0.113.61",clean.CheckedAt,"US",Warp:false);
@@ -276,6 +285,12 @@ static class Demo {
             "needs-key"=>(PurityState.NeedsKey,WithSites(unmarked)),
             // An unsupported region, a second exit and a silent site at the same time.
             "mixed"=>(PurityState.Ready,WithSites(clean with {CountryCode="HK",Region=null,City=null,ExitCount=2,Proxy=true},other:[4],silent:[2])),
+            "city"=>(PurityState.Ready,WithSites(clean with {CountryCode="US",Region="New York",City="New York"})),
+            // One of the longest place names there is, in a single word.
+            "city-long"=>(PurityState.Ready,WithSites(clean with {CountryCode="GB",Region="Wales",City="Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch"})),
+            // The sites see another country than proxycheck, so its city is not shown.
+            "city-mismatch"=>(PurityState.Ready,WithSites(clean with {CountryCode="US",Region="New York",City="New York"},seen:"DE")),
+            "city-none"=>(PurityState.Ready,WithSites(clean with {CountryCode="US",Region=null,City=null})),
             _=>throw new ArgumentException("Unknown purity scene "+scene)
         };
     }
