@@ -94,6 +94,32 @@ enum PurityScene: String, CaseIterable {
     }
 }
 
+// The software update group in every state, for --update, the preview images and the checks.
+enum UpdateScene: String, CaseIterable {
+    case available, long, later, current, failed, checking, cancelled, disabled
+
+    @MainActor func apply(to model: MeterModel) {
+        model.expandUpdate()
+        model.previewUpdateNotes = nil
+        switch self {
+        case .available: model.updates.simulate(.available)
+        case .long:
+            let lines = (1...24).map { "\($0). 模拟的更新说明，用来看文字很长时能不能自己滚动。" }
+            // Must stay plain text: neither bold nor a link.
+            model.previewUpdateNotes = "**不是粗体** [不是链接](https://example.com)\n" + lines.joined(separator: "\n")
+            model.updates.simulate(.available)
+        case .later:
+            model.updates.simulate(.available)
+            model.collapseUpdate()
+        case .current: model.updates.simulate(.current)
+        case .failed: model.updates.simulate(.failed)
+        case .checking: model.updates.simulate(.checking)
+        case .cancelled: model.updates.simulate(.cancelled)
+        case .disabled: model.updates.simulate(.disabled)
+        }
+    }
+}
+
 extension MeterModel {
     // Preview only: simulated quota and purity, no agy, no network, no Keychain.
     static func demo(

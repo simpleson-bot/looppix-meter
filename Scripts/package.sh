@@ -12,18 +12,18 @@ ditto "$app" "$meter_stage/Looppix Meter.app"
 ln -s /Applications "$meter_stage/Applications"
 cp README.md "$meter_stage/使用说明.md"
 cp Docs/隐私说明.md "$meter_stage/隐私说明.md"
-ditto -c -k --sequesterRsrc --keepParent "$app" "$project_root/dist/Looppix-Meter-0.9.7-beta-arm64.zip"
-hdiutil create -volname 'Looppix Meter Test' -srcfolder "$meter_stage" -ov -format UDZO "$project_root/dist/Looppix-Meter-0.9.7-beta-arm64.dmg"
+ditto -c -k --sequesterRsrc --keepParent "$app" "$project_root/dist/Looppix-Meter-0.9.8-beta-arm64.zip"
+hdiutil create -volname 'Looppix Meter Test' -srcfolder "$meter_stage" -ov -format UDZO "$project_root/dist/Looppix-Meter-0.9.8-beta-arm64.dmg"
 python3 - <<'PY'
 from pathlib import Path
 import zipfile,hashlib
 root=Path.cwd()
-with zipfile.ZipFile(root/'dist/Looppix-Meter-0.9.7-source.zip','w',zipfile.ZIP_DEFLATED) as archive:
+with zipfile.ZipFile(root/'dist/Looppix-Meter-0.9.8-source.zip','w',zipfile.ZIP_DEFLATED) as archive:
  for p in sorted(root.rglob('*')):
   rel=p.relative_to(root)
   if any(part in ['.build','dist','.git','.DS_Store','__pycache__','bin','obj'] for part in rel.parts) or not p.is_file():continue
   archive.write(p,'looppix-meter/'+str(rel))
-with zipfile.ZipFile(root/'dist/Looppix-Meter-0.9.7-beta-arm64.zip') as archive:
+with zipfile.ZipFile(root/'dist/Looppix-Meter-0.9.8-beta-arm64.zip') as archive:
  packed=[n for n in archive.namelist() if n.endswith('/Contents/Resources/place-names.json')]
  assert len(packed)==1 and archive.read(packed[0])==(root/'Assets/place-names.json').read_bytes(),'place names missing from the app zip'
 files=sorted((root/'dist').glob('*.zip'))+sorted((root/'dist').glob('*.dmg'))

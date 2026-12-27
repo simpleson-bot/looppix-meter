@@ -153,7 +153,7 @@ struct PurityPage: View {
             }.controlSize(.large).disabled(!model.purityCheckEnabled).focused($checkFocused)
         }
     }
-    private static let green = Color(red: 0x15 / 255.0, green: 0x7F / 255.0, blue: 0x50 / 255.0)
+    static let green = Color(red: 0x15 / 255.0, green: 0x7F / 255.0, blue: 0x50 / 255.0)
     private func announce(_ text: String) {
         guard !model.isPreview, let window = NSApp.keyWindow else { return }
         NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [

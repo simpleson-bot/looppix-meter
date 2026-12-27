@@ -30,6 +30,26 @@ for theme in ['light', 'dark']:
         assert metrics[theme+'-purity-low-'+size]['height'] <= 420.5 < metrics[theme+'-purity-font-'+size]['height'], (theme, size)
     assert all(metrics[name] == {'width': 420, 'height': 560} for name in settings), (theme, [metrics[name] for name in settings])
     print(theme, 'purity pages:', len(pages), 'low-screen pages:', len(low), 'settings pages:', len(settings))
+scenes = ['available', 'long', 'later', 'current', 'failed', 'checking', 'cancelled', 'disabled']
+for theme in ['light', 'dark']:
+    # The dot next to the settings menu must not move anything: same bounds as the same panel without it.
+    for tool in ['codex', 'antigravity']:
+        for size in ['standard', 'extraLarge']:
+            dotted, plain = theme+'-update-panel-'+tool+'-'+size, theme+'-tools-'+tool+'-'+size
+            assert metrics[dotted] == metrics[plain], (dotted, metrics[dotted], metrics[plain])
+            assert (root / (dotted+'.png')).read_bytes() != (root / (plain+'.png')).read_bytes(), 'no dot drawn: '+dotted
+    pages = {name: metrics[theme+'-update-'+name] for name in scenes + [name+'-extraLarge' for name in ['available', 'long', 'failed']]}
+    for name, bound in pages.items():
+        assert (root / (theme+'-update-'+name+'.png')).stat().st_size > 0, 'missing preview: '+name
+        # Drawn at full length, so the group at the bottom is never cut off by scrolling.
+        assert bound['width'] == 420, (theme, name, bound)
+    height = {name: bound['height'] for name, bound in pages.items()}
+    assert height['current'] < height['later'] < height['available'] < height['long'], (theme, height)
+    assert height['current'] < height['failed'], (theme, height)
+    # Long notes scroll inside their own box of at most 150 points.
+    for suffix in ['', '-extraLarge']:
+        assert height['long'+suffix] - height['available'+suffix] < 150, (theme, height)
+    print(theme, 'update pages:', len(pages), 'panels with and without the dot: same bounds')
 if len(sys.argv) > 2:
     previous = json.loads((pathlib.Path(sys.argv[2]) / 'render-metrics.json').read_text())
     for theme in ['light', 'dark']:

@@ -940,6 +940,99 @@ import Foundation
             check(!probing.antigravity.enabled, "user choice wins over late background agy probe")
             probing.stop()
 
+            // New version notice: the dot and the menu item both follow updateNotice.
+            let savedAuto = UserDefaults.standard.object(forKey: "autoCheckUpdates") as? Bool
+            let savedSkip = UserDefaults.standard.object(forKey: "skippedUpdateBuild") as? Int
+            func quiet() -> AntigravityService { AntigravityService(demo: nil, enabled: false) }
+            let probe = UpdateProbe()
+            let page = URL(string: "https://github.com/simpleson-bot/looppix-meter/releases/tag/mac-v1.2.3")!
+            let newer = UpdateRelease(version: "1.2.3", build: 42, publishedAt: Date(), notes: "**一** [二](https://example.com)\n", releasePageURL: page)
+            probe.next = newer
+            let service = UpdateService(version: "0.9.8", build: 19, settings: probe, now: { Date() }, load: { try probe.answer() })
+            let updating = MeterModel(executableResolver: { nil }, antigravityService: quiet(), purityService: PurityService(demo: nil, keyStore: MemoryPurityKeyStore()), updateService: service, defaults: probeDefaults, allowAntigravityAutoStart: false)
+            updating.openURL = { probe.opened.append($0) }
+            updating.onAnnounceUpdate = { probe.spoken.append($0) }
+            func settled() async {
+                for _ in 0..<200 { if !service.busy { break }; try? await Task.sleep(nanoseconds: 10_000_000) }
+            }
+            check(updating.updateNotice == nil && updating.settingsSpoken == "设置" && updating.settingsHelp == "设置", "no notice before a check")
+            check(updating.updateStatusText == "本次启动后还没有检查", "the first status says that nothing was checked")
+            updating.checkUpdates()
+            check(service.state == .checking && updating.updateStatusText == "正在检查更新…" && probe.spoken.isEmpty, "a manual check is shown while it runs")
+            await settled()
+            check(updating.updateNotice == "1.2.3" && updating.settingsSpoken == "设置，有新版本" && updating.settingsHelp == "设置，有新版本 1.2.3", "a new version brings the notice")
+            check(updating.updateStatusText.hasPrefix("上次检查：今天 ") && probe.spoken == ["有新版本 1.2.3。"], "the manual result is read out once")
+            check(updating.updateNotes == "**一** [二](https://example.com)", "release notes stay literal text")
+            check(probe.opened.isEmpty, "finding a version opens nothing")
+            updating.openUpdatePage()
+            check(probe.opened == [page], "the download button opens the address from the service")
+            updating.collapseUpdate()
+            check(updating.updateCollapsed && updating.updateNotice == "1.2.3", "later folds the details and keeps the notice")
+            updating.expandUpdate()
+            check(!updating.updateCollapsed, "the folded version can be opened again")
+            updating.collapseUpdate()
+            var settingsShown = 0
+            updating.onShowToolSettings = { settingsShown += 1 }
+            updating.showUpdate()
+            check(settingsShown == 1 && updating.updateRevealPending && !updating.updateCollapsed, "the menu item opens settings at the update group")
+            probe.next = nil
+            updating.checkUpdates()
+            await settled()
+            check(service.state == .failed && updating.updateNotice == "1.2.3" && probe.spoken.last?.hasPrefix("没能检查更新。") == true, "a failed manual check is reported and keeps the known version")
+            updating.openReleasesPage()
+            check(probe.opened == [page, MeterModel.releasesPage], "the failure button opens the fixed page")
+            updating.updates.skip()
+            check(updating.updateNotice == nil && probe.skippedUpdateBuild == 42 && service.release == nil, "skipping removes the notice")
+            probe.next = newer
+            updating.checkUpdates()
+            await settled()
+            check(service.release?.build == 42 && updating.updateNotice == nil, "a skipped version can be looked up without a notice")
+            updating.networkChanged(false)
+            let loadsBeforeOffline = probe.loads
+            updating.checkUpdates()
+            check(service.state == .failed && probe.loads == loadsBeforeOffline, "the existing network state reaches the update service")
+            updating.stop()
+            check(probe.opened.count == 2, "links open only after a click")
+
+            let unknown = MeterModel(executableResolver: { nil }, antigravityService: quiet(), purityService: PurityService(demo: nil, keyStore: MemoryPurityKeyStore()), updateService: UpdateService(version: nil, build: nil, settings: probe, now: { Date() }, load: { try probe.answer() }), defaults: probeDefaults, allowAntigravityAutoStart: false)
+            let loadsBeforeDisabled = probe.loads
+            unknown.checkUpdates()
+            check(!unknown.updates.enabled && probe.loads == loadsBeforeDisabled && unknown.updateNotice == nil && unknown.updateStatusText.contains("已停用"), "without a version the checks are off and say so")
+            unknown.stop()
+
+            // Previews neither connect nor save, even if they are handed real settings.
+            let previewProbe = UpdateProbe()
+            previewProbe.next = newer
+            let shown = MeterModel(updateService: UpdateService(version: "0.9.8", build: 19, settings: previewProbe, preview: true, now: { Date() }, load: { try previewProbe.answer() }), preview: true)
+            shown.openURL = { previewProbe.opened.append($0) }
+            shown.start()
+            shown.checkUpdates()
+            check(shown.updates.state == .current && shown.updateStatusText.hasPrefix("已是最新版本 · 今天 "), "a preview check ends at once")
+            for scene in UpdateScene.allCases {
+                scene.apply(to: shown)
+                let notice = scene == .available || scene == .long || scene == .later
+                check((shown.updateNotice != nil) == notice && shown.updateCollapsed == (scene == .later), "preview scene \(scene.rawValue)")
+            }
+            UpdateScene.available.apply(to: shown)
+            check(previewProbe.opened.isEmpty, "a preview opens nothing by itself")
+            shown.openUpdatePage()
+            check(previewProbe.opened == [MeterModel.releasesPage], "the preview download button opens the fixed page")
+            shown.updates.setAutoCheck(false)
+            shown.updates.skip()
+            check(shown.updateNotice == nil && previewProbe.loads == 0 && previewProbe.autoCheckUpdates && previewProbe.skippedUpdateBuild == 0, "a preview never connects or saves")
+            shown.stop()
+
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+            func moment(_ month: Int, _ day: Int, _ hour: Int) -> Date {
+                calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour, minute: 5))!
+            }
+            let noon = moment(3, 1, 12)
+            check(UpdateFormat.when(moment(3, 1, 0), now: noon, calendar: calendar) == "今天 00:05", "time today")
+            check(UpdateFormat.when(moment(2, 28, 23), now: noon, calendar: calendar) == "昨天 23:05", "time yesterday")
+            check(UpdateFormat.when(moment(2, 27, 9), now: noon, calendar: calendar) == "2月27日 09:05", "earlier time")
+            check((UserDefaults.standard.object(forKey: "autoCheckUpdates") as? Bool) == savedAuto && (UserDefaults.standard.object(forKey: "skippedUpdateBuild") as? Int) == savedSkip, "tests must never modify the real update settings")
+
             // Item 3: Ensure owner's real UserDefaults antigravity keys were never modified
             check((UserDefaults.standard.object(forKey: "antigravityEnabled") as? Bool) == originalAgyEnabled, "tests must never modify real UserDefaults antigravityEnabled")
             check(UserDefaults.standard.string(forKey: "antigravityPath") == originalAgyPath, "tests must never modify real UserDefaults antigravityPath")
@@ -949,5 +1042,20 @@ import Foundation
             exit(1)
         }
         print("PASS: \(count) app model color/state/settings checks; preview mode does not save settings")
+    }
+}
+
+// In-memory update settings and a fake answer, so that no check connects or saves.
+@MainActor final class UpdateProbe: UpdateSettings {
+    var autoCheckUpdates = true
+    var skippedUpdateBuild = 0
+    var next: UpdateRelease?
+    var loads = 0
+    var opened: [URL] = []
+    var spoken: [String] = []
+    func answer() throws -> UpdateRelease {
+        loads += 1
+        guard let next else { throw UpdateError.connection }
+        return next
     }
 }
