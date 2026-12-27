@@ -51,6 +51,7 @@ if(Option("--owner") is {} ownerFolder)return OwnerPreview.Export(app,Path.GetFu
 if(Option("--update-shots") is {} shotFolder)return OwnerPreview.ExportUpdates(app,Path.GetFullPath(shotFolder));
 if(Option("--claude-shots") is {} claudeFolder)return OwnerPreview.ExportClaude(app,Path.GetFullPath(claudeFolder));
 if(Option("--page-shots") is {} pageFolder)return OwnerPreview.ExportPages(app,Path.GetFullPath(pageFolder));
+if(Option("--scene-shots") is {} sceneFolder)return OwnerPreview.ExportScenes(app,Path.GetFullPath(sceneFolder),Option("--only")??"");
 if(Option("--usage-shots") is {} usageFolder)return OwnerPreview.ExportUsage(app,Path.GetFullPath(usageFolder));
 if(Option("--purity-shots") is {} purityFolder)return OwnerPreview.ExportPurity(app,Path.GetFullPath(purityFolder));
 var onlyTheme=Option("--theme");var onlySize=Option("--size");
@@ -299,7 +300,7 @@ void Notice(string tag){
    Rect Box(Visual v)=>new Rect(v.Bounds.Size).TransformToAABB(v.TransformToVisual(w)!.Value);
    var places=string.Join('|',w.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsEffectivelyVisible).Select(t=>t.Text+Box(t).Position));
    var button=w.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetAutomationId(b)=="settings-open");var mark=w.GetVisualDescendants().OfType<Border>().FirstOrDefault(b=>AutomationProperties.GetAutomationId(b)=="update-dot");
-   Expect((mark is not null)==dot,scene+" dot");Expect(AutomationProperties.GetName(button)==(dot?"设置，有新版本":"☷ 设置"),scene+" spoken as "+AutomationProperties.GetName(button));
+   Expect((mark is not null)==dot,scene+" dot");Expect(AutomationProperties.GetName(button)==(dot?"设置，有新版本":"设置"),scene+" spoken as "+AutomationProperties.GetName(button));
    if(mark is not null){
     using var shot=w.CaptureRenderedFrame()!;var at=Box(mark);if(tool=="codex")shot.Save(Path.Combine(folder,tag.Replace("-","-main-dot-")+".png"),PngBitmapEncoderOptions.Default);
     Expect(Layout.Contrast(Pixels.At(shot,at.Center.X,at.Center.Y),Pixels.At(shot,at.Right+5,at.Center.Y))>=3,"dot is visible");
@@ -557,6 +558,7 @@ void Interactions(){
  SettingsBack();
  WeeklyPicture();
  WeeklySources();
+ Keyboard();
  Comparing();
  SettingsPlace();
  Updates();
@@ -591,7 +593,7 @@ void ClaudePages(){
  void Press(Window w,string id){Find(w,id).Focus(NavigationMethod.Tab);w.KeyPress(Key.Enter,RawInputModifiers.None,PhysicalKey.Enter,null);w.KeyRelease(Key.Enter,RawInputModifiers.None,PhysicalKey.Enter,null);Jobs();}
  MeterWindow Open(){var w=new MeterWindow(app);w.Refresh();w.Show();Jobs();return w;}
  Scenes.Claude(app,"ready");app.Controller.Prefs.SelectedTool=new Preferences().SelectedTool;var w=Open();Check(w.Tool==QuotaToolId.Codex&&Tabs(w).Length==3,"Codex stays the first page although its tab is last");w.Close();
- Check(MeterApp.AboutText.Contains("Claude、Antigravity 和 Codex"),"about lists the tools in order");
+ Check(MeterApp.AboutText.Contains("Claude、Antigravity 和 Codex")&&MeterApp.AboutText.Contains("只统计本机 Claude Code 和 Codex 的记录"),"about lists the tools in order");
  Scenes.Claude(app,"ready");w=Open();
  Check(w.Tool==QuotaToolId.Claude&&Texts(w).Contains("38.0")&&Texts(w).Contains("当前关注 · Claude · 5 小时额度")&&Texts(w).Contains("5 小时额度")&&Texts(w).Contains("每周额度")&&Texts(w).Contains("88.0%"),"claude page shows both limits");
  Check(!Texts(w).Any(t=>t.Contains("all models")||t.Contains("重置机会")||t.Contains("任务")||t.Contains("后用完")),"claude page has nothing of the other tools and no forecast without data");
@@ -690,7 +692,7 @@ void QuotaSettings(){
  Toggle(s,"alert-low");Check(p is {LowQuotaAlerts:false,RecoveryAlerts:false}&&By<CheckBox>(s,"alert-recovery") is {IsChecked:false,IsEnabled:false}&&saves==3,"no first notice, no second one");
  // Claude cannot be found: no tab in the panel, but the group with everything needed is here.
  Check(!app.Controller.ClaudeVisible&&By<CheckBox>(s,"claude-on").IsChecked==false&&Says(s,"claude-status")=="当前状态：没有找到 Claude Code。已安装的话，请在“高级”里选择 claude.exe。"&&s.IsOpen("Claude")&&By<Button>(s,"claude-pick").IsEffectivelyVisible&&By<Button>(s,"claude-folder-pick").IsEffectivelyVisible,"claude group is there without Claude");
- Check(AutomationProperties.GetHelpText(By<CheckBox>(s,"claude-on"))=="通过 Claude Code 读取，不读登录信息，不消耗额度。"&&Says(s,"claude-path")=="自动查找"&&Says(s,"claude-folder")=="默认位置"&&Spoken(s,"claude-path")=="Claude Code 程序，自动查找"&&Says(s,"claude-path-problem") is null&&Says(s,"claude-folder-problem") is null,"claude group by default");
+ Check(AutomationProperties.GetHelpText(By<CheckBox>(s,"claude-on"))=="通过 Claude Code 读取，不读登录信息，不消耗额度。关闭后也不再统计本机 Claude Code 的 Token。"&&Says(s,"claude-path")=="自动查找"&&Says(s,"claude-folder")=="默认位置"&&Spoken(s,"claude-path")=="Claude Code 程序，自动查找"&&Says(s,"claude-path-problem") is null&&Says(s,"claude-folder-problem") is null,"claude group by default");
  Toggle(s,"claude-on");Check(p.ClaudeEnabled==true&&saves==4&&Says(s,"claude-status")!.StartsWith("当前状态：没有找到 Claude Code"),"switched on by hand, still not found");
  // Real files and folders of this check, then ones that cannot be used.
  var dir=Directory.CreateTempSubdirectory("looppix-visual-");
@@ -991,6 +993,35 @@ void Comparing(){
  }
  app.PrepareVisualCheck();
 }
+// Rebuilding a window must not take the keyboard away from where it was.
+void Keyboard(){
+ void Jobs(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}
+ string? On(Window w)=>w.FocusManager?.GetFocusedElement() is Control f?AutomationProperties.GetAutomationId(f):null;
+ Control Id(Window w,string id)=>w.GetVisualDescendants().OfType<Control>().First(c=>AutomationProperties.GetAutomationId(c)==id);
+ void Hit(Window w,Key key,PhysicalKey physical){w.KeyPress(key,RawInputModifiers.None,physical,null);if(w.IsVisible)w.KeyRelease(key,RawInputModifiers.None,physical,null);Jobs();}
+ void Enter(Window w,string id){Id(w,id).Focus(NavigationMethod.Tab);Hit(w,Key.Enter,PhysicalKey.Enter);}
+ app.PrepareVisualCheck();var c=app.Controller;c.Usage=Demo.Tasks();var a=new AnalysisWindow(app);a.Select(null,null);a.Show();Jobs();
+ foreach(var id in new[]{"usage-by-conversation","usage-by-task","usage-Claude","usage-Codex"}){Enter(a,id);Check(On(a)==id,"analysis keeps the keyboard on "+id+", now "+On(a));}
+ var project=a.GetVisualDescendants().OfType<Button>().Select(b=>AutomationProperties.GetAutomationId(b)).First(x=>x?.StartsWith("usage-project-")==true&&x!="usage-project-")!;Enter(a,project);Check(On(a)==project,"and on the project");
+ var rank=a.GetVisualDescendants().OfType<Button>().Select(b=>AutomationProperties.GetAutomationId(b)).First(x=>x?.StartsWith("usage-rank-")==true)!;Enter(a,rank);Check(On(a)==rank&&Id(a,"usage-detail-close").IsVisible,"and on the opened task");
+ Enter(a,"usage-detail-close");Check(On(a)==rank,"closing the details goes back to the task, now "+On(a));
+ Enter(a,rank);Id(a,"usage-detail-close").Focus(NavigationMethod.Tab);Hit(a,Key.Escape,PhysicalKey.Escape);Check(a.IsVisible&&On(a)==rank,"so does Esc");
+ a.Refresh();Jobs();Check(On(a)==rank,"new records leave it there");
+ var range=(ComboBox)Id(a,"usage-range");range.Focus(NavigationMethod.Tab);Hit(a,Key.Down,PhysicalKey.ArrowDown);Check(((ComboBox)Id(a,"usage-range")).SelectedIndex==2&&On(a)=="usage-range","ranges by arrow keys, now "+On(a));
+ range=(ComboBox)Id(a,"usage-range");range.IsDropDownOpen=true;Jobs();a.Refresh();Jobs();Check(ReferenceEquals(range,Id(a,"usage-range"))&&range.IsDropDownOpen,"an open list stays open");
+ range.IsDropDownOpen=false;Jobs();Check(!ReferenceEquals(range,Id(a,"usage-range"))&&((ComboBox)Id(a,"usage-range")).SelectedIndex==2,"and is brought up to date when closed");a.Close();
+ // Without records there is a reason and no zeros, as for Claude.
+ string[] Words()=>a.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsEffectivelyVisible).Select(t=>t.Text??"").ToArray();
+ var records=c.Usage;foreach(var (files,says) in new[]{(0,"暂未找到可读取的任务记录"),(3,"这段时间没有已结算任务，可切换时间范围。")}){c.Usage=new([],files,0,0,0,0);a=new AnalysisWindow(app);a.Select(null,null);a.Show();Jobs();Check(Words().Contains(says)&&!Words().Any(t=>t.StartsWith("0 Token")||t.StartsWith("占全部")),"empty Codex analysis: "+string.Join('|',Words()));a.Close();}c.Usage=records;
+ var w=new MeterWindow(app);w.SelectTool(QuotaToolId.Codex);w.Show();Jobs();
+ foreach(var id in new[]{"by-task","by-project"}){Enter(w,id);Check(On(w)==id,"panel keeps the keyboard on "+id+", now "+On(w));}w.Close();
+ // The small dialogs: text in the chosen size, closed by Enter or Esc, the button in view on a low screen.
+ foreach(var size in new[]{"standard","extraLarge"})foreach(var key in new[]{Key.Escape,Key.Enter}){
+  c.Prefs.FontSize=size;var d=app.About();d.Show();d.MaxHeight=300;Jobs();foreach(var problem in Layout.Problems(d,true))Check(false,"about "+size+": "+problem);
+  var close=Id(d,"dialog-close");Check(new Rect(d.Bounds.Size).Contains(new Rect(close.Bounds.Size).TransformToAABB(close.TransformToVisual(d)!.Value)),"about: button in view");
+  Hit(d,key,key==Key.Enter?PhysicalKey.Enter:PhysicalKey.Escape);Check(!d.IsVisible,"about closes by "+key);if(d.IsVisible)d.Close();}
+ app.PrepareVisualCheck();
+}
 // Whose records the weekly picture is about: both, Claude or Codex. What is chosen counts for this window only.
 void WeeklySources(){
  void Jobs(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}
@@ -1231,7 +1262,7 @@ static class Scenes {
  public static void Until(Func<bool> done){var stop=DateTime.UtcNow.AddSeconds(5);while(!done()&&DateTime.UtcNow<stop){Dispatcher.UIThread.RunJobs();Thread.Sleep(2);}if(!done())throw new Exception("Simulated check did not finish");Dispatcher.UIThread.RunJobs();}
  static void Check(MeterApp app,PurityState state,PurityResult? result){var c=app.Controller;c.DemoClock+=TimeSpan.FromMinutes(5);c.DemoCheck=()=>Task.FromResult((state,result));_=c.CheckPurityAsync();Until(()=>!c.Purity.Busy);if(c.Purity.State!=state)throw new Exception("Expected "+state);c.DemoClock+=TimeSpan.FromMinutes(1);}
  static MeterWindow Panel(MeterApp app,bool purity=false,string tool="codex"){app.Controller.Prefs.SelectedTool=tool;var w=new MeterWindow(app);if(purity)w.OpenPurity();else w.Refresh();return w;}
- public static void Fresh(MeterApp app,Action<Preferences>? saveAction=null,ClaudeService? claude=null){var old=app.Controller.Prefs;app.PrepareVisualCheck(saveAction:saveAction,claude:claude);var p=app.Controller.Prefs;p.Theme=old.Theme;p.FontSize=old.FontSize;p.Background=old.Background;p.UsagePalette=old.UsagePalette;p.CustomColors=old.CustomColors;app.ApplyTheme();Dispatcher.UIThread.RunJobs();}
+ public static void Fresh(MeterApp app,Action<Preferences>? saveAction=null,ClaudeService? claude=null,MeterService? codex=null,AntigravityService? antigravity=null){var old=app.Controller.Prefs;app.PrepareVisualCheck(antigravity,saveAction:saveAction,codex:codex,claude:claude);var p=app.Controller.Prefs;p.Theme=old.Theme;p.FontSize=old.FontSize;p.Background=old.Background;p.UsagePalette=old.UsagePalette;p.CustomColors=old.CustomColors;app.ApplyTheme();Dispatcher.UIThread.RunJobs();}
  public static void Claude(MeterApp app,string scene,Action<Preferences>? saveAction=null){Fresh(app,saveAction,Demo.Claude(scene));app.Controller.Prefs.SelectedTool="claude";if(scene=="missing")app.Controller.Prefs.ClaudePath=Demo.ClaudePath;}
  static T After<T>(MeterApp app,T w) where T:Window{w.Closed+=(_,_)=>Fresh(app);return w;}
  static MeterWindow ClaudePanel(MeterApp app,string scene,double? minutes=null,string tool="claude"){Claude(app,scene);if(minutes is {} m)app.Controller.DemoEstimate=Demo.Estimate(m);return After(app,Panel(app,tool:tool));}
@@ -1318,6 +1349,13 @@ static class Scenes {
   ("purity-compare-running",()=>Compare(app,5,state:"running")),
   ("purity-compare-failed",()=>Compare(app,5,state:"failed")),
   ("purity-compare-previous",()=>Compare(app,5,state:"previous")),
+  ..new[]{MeterState.Missing,MeterState.Login,MeterState.Offline,MeterState.Unavailable,MeterState.UpdateRequired}.SelectMany(state=>new (string,Func<Window>)[]{
+   ("codex-"+state,()=>{var m=new MeterService(_=>throw new ReaderException(state));m.Refresh();Until(()=>!m.Busy);Fresh(app,codex:m);return After(app,Panel(app));}),
+   ("antigravity-"+state,()=>{var m=new AntigravityService(_=>Task.FromResult<string?>("agy.exe"),(_,_)=>throw new ReaderException(state));m.Refresh();Until(()=>!m.Busy);Fresh(app,antigravity:m);return After(app,Panel(app,tool:"antigravity"));})}),
+  ("codex-no-records",()=>{Fresh(app);app.Controller.Usage=new([],0,0,0,0,0);return After(app,Panel(app));}),
+  ("analysis-codex-empty",()=>{Fresh(app);app.Controller.Usage=new([],0,0,0,0,0);var w=new AnalysisWindow(app);w.Select(null,null);return After(app,w);}),
+  ("analysis-codex-task",()=>{Fresh(app);var w=new AnalysisWindow(app);w.Select(null,app.Controller.Usage.Tasks[0].Id);return After(app,w);}),
+  ("about",()=>app.About()),
   ("weekly",()=>Weekly(app,"weekly")),
   ("weekly-names",()=>Weekly(app,"weekly",names:true)),
   ("weekly-partial",()=>Weekly(app,"weekly-partial")),
@@ -1490,6 +1528,16 @@ static class OwnerPreview {
    Shoot("17-网络页对比-检测中","purity-compare-running");Shoot("18-网络页对比-检测失败","purity-compare-failed");Shoot("19-网络页对比-上次结果","purity-compare-previous");
    foreach(var (file,names) in new[]{("9-导出图-隐藏项目名",false),("10-导出图-显示项目名",true)})
     File.WriteAllBytes(Path.Combine(folder,file+(theme=="dark"?"-深色":"-浅色")+".png"),WeeklyCard.Png(WeeklyCard.Draw(WeeklyReportBuilder.Build(Demo.Weekly(),names).Report!,theme=="dark")));
+  }
+  return 0;
+ }
+ // Any scenes, for looking around: --only name[:size[:height]],... in both themes.
+ public static int ExportScenes(MeterApp app,string folder,string scenes){
+  Directory.CreateDirectory(folder);
+  foreach(var theme in new[]{"dark","light"})foreach(var one in scenes.Split(',',StringSplitOptions.RemoveEmptyEntries)){
+   var part=one.Split(':');var p=app.Controller.Prefs;p.Theme=theme;p.FontSize=part.Length>1?part[1]:"standard";p.Background="solid";app.ApplyTheme();Dispatcher.UIThread.RunJobs();
+   var w=Scenes.All(app).First(x=>x.Name==part[0]).Open();app.Controller.Prefs.Theme=theme;app.Controller.Prefs.FontSize=part.Length>1?part[1]:"standard";w.SetRenderScaling(2);w.Show();if(part.Length>2)w.MaxHeight=double.Parse(part[2]);Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(20);Dispatcher.UIThread.RunJobs();
+   w.CaptureRenderedFrame()!.Save(Path.Combine(folder,one.Replace(':','-')+"-"+theme+".png"),PngBitmapEncoderOptions.Default);w.Close();Dispatcher.UIThread.RunJobs();
   }
   return 0;
  }

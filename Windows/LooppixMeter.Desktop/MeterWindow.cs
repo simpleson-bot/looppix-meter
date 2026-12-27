@@ -48,17 +48,19 @@ sealed partial class MeterWindow:Window {
         var root=new StackPanel();if(purityPage){root.Children.Add(PurityHeader());root.Children.Add(PurityBody());Present(root,background);return;}
         purityCheckButton=null;progressView=null;
         var brand=new StackPanel{Orientation=Orientation.Horizontal,Spacing=9,Children={Brand.Mark(Ui.Brush(Ui.Ink(app.Dark))),Ui.Column(Ui.Text(app,"L O O P P I X",10.5,true),Ui.Text(app,"Meter",10,color:Ui.Secondary(app.Dark)))}};
-        var refresh=Ui.Button(app,"↻",()=>_ =RefreshTool(),15,"刷新 "+Tool.DisplayName()+" 额度（最短间隔 15 秒）");refresh.IsEnabled=!ToolBusy;AutomationProperties.SetName(refresh,"刷新 "+Tool.DisplayName()+" 额度");AutomationProperties.SetAutomationId(refresh,"refresh");
+        var refresh=Ui.Button(app,"↻",()=>_ =RefreshTool(),15,"刷新 "+Tool.DisplayName()+" 额度（最短间隔 15 秒）");refresh.IsEnabled=!ToolBusy;AutomationProperties.SetName(refresh,"刷新 "+Tool.DisplayName()+" 额度");AutomationProperties.SetAutomationId(refresh,"refresh");refresh.Margin=Out(right:5);
         var shield=Ui.Button(app,"",OpenPurity,help:"网络纯净度");shield.Content=new StackPanel{Orientation=Orientation.Horizontal,Spacing=5,Children={Ui.Icon(app,Icons.Shield,14),Ui.Text(app,"网络",11)}};shield.Padding=new Thickness(7,2);shield.VerticalContentAlignment=VerticalAlignment.Center;shield.Background=Ui.Brush(app.Dark?"#2B2C30":"#ECECE9");AutomationProperties.SetName(shield,"网络纯净度");AutomationProperties.SetAutomationId(shield,"purity-open");
         var right=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8,Children={shield,refresh}};if(!TabsVisible)right.Children.Insert(0,Ui.Text(app,"CODEX",9.5,true,color:Ui.Secondary(app.Dark)));
         brand.VerticalAlignment=VerticalAlignment.Center;right.VerticalAlignment=VerticalAlignment.Center;var header=Ui.Row(brand,right);header.Height=48;header.Margin=new Thickness(22,0);root.Children.Add(header);if(TabsVisible)root.Children.Add(Tabs());
         root.Children.Add(Body());
-        var footer=Ui.Row(SettingsButton(),Ui.Button(app,"关于",app.ShowAbout,10.5));footer.Height=38;footer.Margin=new Thickness(22,0);root.Children.Add(footer);
+        var settings=SettingsButton();settings.Margin=Out(left:5);var about=Ui.Button(app,"关于",app.ShowAbout,10.5);about.Margin=Out(right:5);var footer=Ui.Row(settings,about);footer.Height=38;footer.Margin=new Thickness(22,0);root.Children.Add(footer);
         Present(root,background);
     }
+    // Buttons that are only a word: their padding goes beyond the edge, so that the word lines up with the cards.
+    static Thickness Out(double left=0,double right=0)=>new(-left,0,-right,0);
     // A new version adds a small dot and nothing else, so the panel keeps its size and layout.
     Button SettingsButton(){
-        var notice=app.UpdateNotice;var b=Ui.Button(app,"☷ 设置",()=>{if(notice is null)app.ShowSettings(fromPanel:true);else app.ShowUpdate(fromPanel:true);},10.5);AutomationProperties.SetAutomationId(b,"settings-open");if(notice is null)return b;
+        var notice=app.UpdateNotice;var b=Ui.Button(app,"☷ 设置",()=>{if(notice is null)app.ShowSettings(fromPanel:true);else app.ShowUpdate(fromPanel:true);},10.5);AutomationProperties.SetName(b,"设置");AutomationProperties.SetAutomationId(b,"settings-open");if(notice is null)return b;
         var label=(Control)b.Content!;b.Content=null;var dot=Ui.Dot(Ui.Good(app.Dark));AutomationProperties.SetAutomationId(dot,"update-dot");
         b.Content=new StackPanel{Orientation=Orientation.Horizontal,Spacing=6,Children={label,dot}};AutomationProperties.SetName(b,"设置，有新版本");ToolTip.SetTip(b,notice);return b;
     }
@@ -84,7 +86,7 @@ sealed partial class MeterWindow:Window {
             if(claude){
                 if(state==MeterState.Missing)empty.Children.Add(Ui.Button(app,"打开设置",()=>app.ShowSettings(fromPanel:true)));
                 if(state is MeterState.Missing or MeterState.Login)empty.Children.Add(Ui.Button(app,"安装与登录说明 ↗",()=>Ui.OpenUrl("https://code.claude.com/docs/zh-CN/setup")));
-            }else if(!codex){if(state is MeterState.Login or MeterState.UpdateRequired)empty.Children.Add(Ui.Button(app,"安装与登录说明 ↗",()=>Ui.OpenUrl("https://antigravity.google/docs/install/")));}else if(state is MeterState.Missing or MeterState.Login)empty.Children.Add(Ui.Button(app,"打开 Codex／安装指引 ↗",()=>_ =M.OpenCodex()));parts.Add(empty);
+            }else if(!codex){if(state is MeterState.Login or MeterState.UpdateRequired)empty.Children.Add(Ui.Button(app,"安装与登录说明 ↗",()=>Ui.OpenUrl("https://antigravity.google/docs/install/")));}else if(state is MeterState.Missing or MeterState.Login)empty.Children.Add(Ui.Button(app,"打开 Codex／安装指引 ↗",()=>_ =M.OpenCodex()));foreach(var b in empty.Children.OfType<Button>())b.Margin=Out(left:5);parts.Add(empty);
         }
         if(claude){if(snapshot is not null&&snapshot.Windows.Count>0)parts.Add(ClaudeCard(snapshot,state.IsQuota()||state==MeterState.Incomplete));}
         else if(!codex){if(snapshot is not null&&snapshot.Windows.Count>0)parts.AddRange(Groups(snapshot,state.IsQuota()||state==MeterState.Incomplete));}
@@ -149,11 +151,14 @@ sealed partial class MeterWindow:Window {
     // Spare is the room the other list (projects or tasks) would need, so that switch does not move the panel either.
     (Control Section,double Spare) Distribution(){var recent=UsageSummary.Filter(M.Usage.Tasks,7,DateTimeOffset.Now).Where(x=>x.Tokens.Total>0).ToList();long total=recent.Sum(x=>x.Tokens.Total);List<UsagePart> Parts(bool byTask)=>UsageSummary.Compact(byTask?recent.OrderByDescending(x=>x.Tokens.Total).ThenBy(x=>x.Id,StringComparer.Ordinal).Select(x=>new UsagePart(x.Id,x.Title,x.Tokens.Total,x.Instruction?.Text??"这条旧记录没有可靠关联的指令。")).ToList():UsageSummary.Projects(recent)).ToList();var parts=Parts(tasks);int Rows(int count)=>Math.Max(1,(count+1)/2);var rows=Rows(parts.Count);var spare=(Math.Max(rows,Rows(Parts(!tasks).Count))-rows)*18;
         var switches=new StackPanel{Orientation=Orientation.Horizontal,Children={Ui.Button(app,tasks?"项目":"✓ 项目",()=>{tasks=false;Refresh();},10.5),Ui.Button(app,tasks?"✓ 任务":"任务",()=>{tasks=true;Refresh();},10.5)}};
-        var section=new StackPanel{Margin=new Thickness(0,6,0,0),Children={Ui.Row(Ui.Button(app,"Token 分布 ›",()=>app.ShowAnalysis(tool:QuotaToolId.Codex),11),switches)}};
+        // The tick moves with the choice; the ids do not, so the keyboard stays on the button.
+        switches.Margin=Out(right:5);foreach(var (i,id,name) in new[]{(0,"by-project","项目"),(1,"by-task","任务")}){AutomationProperties.SetAutomationId(switches.Children[i],id);AutomationProperties.SetName(switches.Children[i],name+(tasks==(i==1)?"，已选中":""));}
+        var section=new StackPanel{Margin=new Thickness(0,6,0,0),Children={Ui.Row(ToAnalysis(QuotaToolId.Codex),switches)}};
         section.Children.Add(Shares(parts,total,rows,M.IndexedAt is null?"正在整理本机任务记录…":M.Usage.Files==0?"暂未找到可读取的任务记录":"近 7 天暂无已结算用量",
             "近 7 天 · 本机输入＋输出 Token（含缓存），不等于会员额度扣减。",part=>app.ShowAnalysis(!tasks&&!part.Other?part.Id:null,tasks&&!part.Other?part.Id:null,QuotaToolId.Codex)));
         return (section,spare);
     }
+    Button ToAnalysis(QuotaToolId tool){var b=Ui.Button(app,"Token 分布 ›",()=>app.ShowAnalysis(tool:tool),11);b.Margin=Out(left:5);AutomationProperties.SetName(b,"Token 分布，打开用量分析");AutomationProperties.SetAutomationId(b,"analysis-open");return b;}
     // Claude Code writes down projects and replies but no tasks, so there is nothing to switch to.
     Control ClaudeDistribution(){
         var now=DateTimeOffset.Now;var gap=M.ClaudeUsageGap(7,now);var parts=new List<UsagePart>();var secondary=Ui.Secondary(app.Dark);
@@ -161,7 +166,7 @@ sealed partial class MeterWindow:Window {
         var card=Shares(parts,parts.Sum(x=>x.Total),Math.Max(1,(parts.Count+1)/2),gap??"","近 7 天 · 本机 Claude Code 记录，不等于会员额度。\n总量＝输入＋缓存写入＋缓存读取＋输出，网页版和其他电脑不算。",
             part=>app.ShowAnalysis(part.Other?null:part.Id,tool:QuotaToolId.Claude));
         var note=Ui.Text(app,M.ClaudeUsage.Incomplete?"部分记录读不到，只统计了已知用量":"本机 Claude Code 记录，不等于会员额度",10,color:secondary);note.Margin=new Thickness(0,5,0,0);AutomationProperties.SetAutomationId(note,"token-note");
-        var section=Ui.Column(Ui.Row(Ui.Button(app,"Token 分布 ›",()=>app.ShowAnalysis(tool:QuotaToolId.Claude),11),Ui.Text(app,"近 7 天",10,color:secondary)),card,note);section.Margin=new Thickness(0,6,0,0);return section;
+        var section=Ui.Column(Ui.Row(ToAnalysis(QuotaToolId.Claude),Ui.Text(app,"近 7 天",10,color:secondary)),card,note);section.Margin=new Thickness(0,6,0,0);return section;
     }
     // One bar for all, then up to four parts in two columns, for either tool.
     Control Shares(List<UsagePart> parts,long total,int rows,string nothing,string help,Action<UsagePart> open){
@@ -169,7 +174,7 @@ sealed partial class MeterWindow:Window {
         var grid=new Grid{RowDefinitions=new RowDefinitions(rows>1?"3,4,18,18":"3,4,18"),ColumnDefinitions=new ColumnDefinitions("*,*")};
         if(total>0){var bar=new Grid{Height=3,ClipToBounds=true};for(int i=0;i<parts.Count;i++){bar.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(parts[i].Total,GridUnitType.Star)));var segment=new Border{Background=Ui.Brush(colors[i]),Margin=new Thickness(0,0,.5,0)};Grid.SetColumn(segment,i);bar.Children.Add(segment);}Grid.SetColumnSpan(bar,2);grid.Children.Add(bar);
             for(int i=0;i<parts.Count;i++){var index=i;var part=parts[i];var textColor=Palette.Readable(colors[i],app.Dark);var name=Ui.Text(app,part.Title,10.5);var marker=new Border{Width=6,Height=6,Background=Ui.Brush(colors[i]),CornerRadius=new CornerRadius(1.5),VerticalAlignment=VerticalAlignment.Center};var label=new Grid{ColumnDefinitions=new ColumnDefinitions("6,4,*,Auto")};label.Children.Add(marker);Grid.SetColumn(name,2);label.Children.Add(name);var share=Ui.Text(app,UsageSummary.Percentage(part.Total,total),12,true,textColor);Grid.SetColumn(share,3);label.Children.Add(share);
-                var b=Ui.Button(app,"",()=>open(part));Avalonia.Automation.AutomationProperties.SetName(b,part.Title+"，"+UsageSummary.Percentage(part.Total,total));b.Content=label;b.Height=18;b.Padding=new Thickness(0);b.HorizontalContentAlignment=HorizontalAlignment.Stretch;b.Margin=new Thickness(index%2==0?0:7,0,index%2==0?7:0,0);ToolTip.SetTip(b,part.Title+"\n"+part.Help+"\n"+part.Total.ToString("N0")+" Token\n近 7 天 · 本机 Token，非会员额度扣减");Grid.SetColumn(b,i%2);Grid.SetRow(b,i/2+2);grid.Children.Add(b);}
+                var b=Ui.Button(app,"",()=>open(part));Avalonia.Automation.AutomationProperties.SetName(b,part.Title+"，"+UsageSummary.Percentage(part.Total,total));AutomationProperties.SetAutomationId(b,"share-"+part.Id);b.Content=label;b.Height=18;b.Padding=new Thickness(0);b.HorizontalContentAlignment=HorizontalAlignment.Stretch;b.Margin=new Thickness(index%2==0?0:7,0,index%2==0?7:0,0);ToolTip.SetTip(b,part.Title+"\n"+part.Help+"\n"+part.Total.ToString("N0")+" Token\n近 7 天 · 本机 Token，非会员额度扣减");Grid.SetColumn(b,i%2);Grid.SetRow(b,i/2+2);grid.Children.Add(b);}
         }else{var empty=Ui.Text(app,nothing,10.5,color:Ui.Secondary(app.Dark));Grid.SetColumnSpan(empty,2);Grid.SetRowSpan(empty,3);grid.Children.Add(empty);}
         var card=Ui.Card(app,grid,8);card.Padding=new Thickness(8,6);card.Height=19+18*rows;ToolTip.SetTip(card,help);return card;
     }

@@ -52,7 +52,7 @@ sealed partial class SettingsWindow {
         var standard=Ui.Outlined(app,"恢复默认位置","claude-folder-auto",()=>PickClaudeFolder(null),"改回 Claude Code 默认的登录资料位置");
         claudeMore=More("Claude",claudeProgram.Row,claudeProgram.Problem,Pair(pick,auto),claudeFolder.Row,claudeFolder.Problem,Pair(folder,standard));
         ShowClaude();
-        return Section("Claude",claudeOn,Hint(claudeOn,"通过 Claude Code 读取，不读登录信息，不消耗额度。"),claudeStatus,claudeMore.Toggle,claudeMore.Content);
+        return Section("Claude",claudeOn,Hint(claudeOn,"通过 Claude Code 读取，不读登录信息，不消耗额度。关闭后也不再统计本机 Claude Code 的 Token。"),claudeStatus,claudeMore.Toggle,claudeMore.Content);
     }
     // Null goes back to looking for it. A file that cannot be used changes nothing.
     internal void PickClaude(string? path){

@@ -35,7 +35,7 @@ public static class States {
         if(tool==QuotaToolId.Claude)return state switch {
             MeterState.Login=>"请先在 Claude Code 登录，再刷新。",
             MeterState.Missing=>"没有找到 Claude Code。请到设置里重新选择 claude.exe，或恢复自动查找。",
-            MeterState.Disabled=>"已关闭 Claude 额度读取。",
+            MeterState.Disabled=>"已关闭 Claude 额度读取和本机 Token 统计。",
             MeterState.Loading=>"正在读取本机 Claude 的额度。",
             MeterState.Paused=>"上次读取时，Claude Code 报告了对话轮次或费用，可能会消耗额度，所以先停了。要恢复，点面板右上角的 ↻，或到设置里把“读取 Claude 额度”关掉再打开。",
             MeterState.Incomplete=>"只读到一部分额度，下面是已读到的。请稍后刷新核对。",

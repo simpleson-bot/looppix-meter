@@ -136,8 +136,9 @@ public sealed class MeterApp:Application {
             if(window.FromPanel&&opened.IsVisible&&opened.FocusManager?.GetFocusedElement() is null)opened.FocusSettingsEntry();
         });
     }
-    public async void ShowAbout(){var w=Ui.Dialog(this,"关于 Looppix Meter",new TextBlock{Text=AboutText,TextWrapping=TextWrapping.Wrap,Foreground=Ui.Brush(Ui.Ink(Dark))});w.Show();await Task.CompletedTask;}
-    internal static readonly string AboutText=MeterVersion.Name+" Windows 测试版 · LOOPPIX STUDIO\n\n读取 Claude、Antigravity 和 Codex 的剩余额度，平时每五分钟更新一次。Claude 和 Antigravity 可在设置里关闭。\nClaude 额度通过本机 Claude Code 的 /usage 命令读取。\nToken 分布只统计本机 Codex 的输入＋输出（含缓存），不等于会员额度扣减。\n网络纯净度只在你点“检测”时联网，先访问 6 个 AI 相关网站，再把出口地址发给 proxycheck.io 查询，结果不保存。\n不上传对话，不读取登录凭据，不使用重置机会。\n\n非 OpenAI、Anthropic、Google 官方产品。\n当前版本未进行 Windows 代码签名。";
+    public void ShowAbout()=>About().Show();
+    internal Window About()=>Ui.Dialog(this,"关于 Looppix Meter",Ui.Wrapped(this,AboutText,12,Ui.Ink(Dark)));
+    internal static readonly string AboutText=MeterVersion.Name+" Windows 测试版 · LOOPPIX STUDIO\n\n读取 Claude、Antigravity 和 Codex 的剩余额度，平时每五分钟更新一次。Claude 和 Antigravity 可在设置里关闭。\nClaude 额度通过本机 Claude Code 的 /usage 命令读取。\nToken 分布只统计本机 Claude Code 和 Codex 的记录（含缓存），不等于会员额度扣减。\n网络纯净度只在你点“检测”时联网，先访问 6 个 AI 相关网站，再把出口地址发给 proxycheck.io 查询，结果不保存。\n不上传对话，不读取登录凭据，不使用重置机会。\n\n非 OpenAI、Anthropic、Google 官方产品。\n当前版本未进行 Windows 代码签名。";
     bool exiting;internal bool Exiting=>exiting;
     public async void Exit(){if(exiting)return;exiting=true;wait?.Unregister(null);showEvent?.Dispose();Controller.QuotaAlerts-=OnQuotaAlerts;notifications?.Dispose();tray?.Dispose();await Controller.DisposeAsync();if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime d)d.Shutdown();}
 }
