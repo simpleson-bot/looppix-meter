@@ -8,7 +8,14 @@ import MeterCore
         let args = CommandLine.arguments
         return args.contains("--preview") || args.contains("--render-previews") || args.contains("--surface-demo") || args.contains("--analysis-demo")
     }()
-    private let model: MeterModel = AppDelegate.isPreviewLaunch ? MeterModel.demo() : MeterModel()
+    // Only this model may start programs, read records and send notices.
+    private let model: MeterModel = AppDelegate.isPreviewLaunch ? AppDelegate.previewModel() : MeterModel(live: true)
+    private static func previewModel() -> MeterModel {
+        let args = CommandLine.arguments
+        guard let at = args.firstIndex(of: "--scene"), args.count > at + 1 else { return PanelScene.codex.model() }
+        if let scene = CompareScene(rawValue: args[at + 1].replacingOccurrences(of: "compare-", with: "")) { return scene.model() }
+        return (PanelScene(rawValue: args[at + 1]) ?? .codex).model()
+    }
     private var item: NSStatusItem!
     private let panel = StatusPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
     private var panelHost: ClearMeterHost<MeterWindowContent>!
@@ -17,8 +24,12 @@ import MeterCore
     private var demoWindow: NSWindow?
     private var analysisWindow: NSWindow?
     private var toolSettingsWindow: NSWindow?
+    private var weeklyWindow: NSWindow?
+    private lazy var weekly: WeeklyShareModel = WeeklyShareModel(outlet: AppDelegate.isPreviewLaunch ? nil : SystemWeeklyOutlet())
+    private var quitting = false
     private lazy var keyForm: PurityKeyForm = PurityKeyForm(model: self.model)
-    private let analysis = UsageAnalysisModel()
+    // A preview gets made-up tasks and never opens a record.
+    private let analysis: UsageAnalysisModel = AppDelegate.isPreviewLaunch ? UsageAnalysisModel.sample() : UsageAnalysisModel()
     private var usageSubscription: AnyCancellable?
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -52,46 +63,66 @@ import MeterCore
         }
         panel.onEscape = { [weak self] in
             guard let self else { return }
-            if self.model.frostControlsVisible { self.model.frostControlsVisible = false }
+            if self.model.renamingID != nil { self.model.endRename(save: false) }
+            else if self.model.frostControlsVisible { self.model.frostControlsVisible = false }
             else if self.model.resetDetailsVisible { self.model.resetDetailsVisible = false }
             else if self.model.purityPageVisible { self.model.closePurityPage() }
             else { self.closePanel() }
         }
-        model.onChange = { [weak self] in self?.updateItem() }
+        model.onChange = { [weak self] in self?.modelChanged() }
         model.onShowColorPicker = { [weak self] in self?.closePanel() }
-        model.onShowAnalysis = { [weak self] in self?.showAnalysis() }
-        model.onShowToolSettings = { [weak self] in self?.showToolSettings(fromPanel: true) }
+        model.onShowAnalysis = { [weak self] in
+            guard let self else { return }
+            // An open window keeps the project someone is looking at.
+            if self.analysisWindow?.isVisible != true { self.analysis.tool = self.model.analysisTool }
+            self.showAnalysis()
+        }
+        model.onShowWeekly = { [weak self] in self?.showWeekly() }
+        model.onOpenPanel = { [weak self] in
+            guard let self else { return }
+            if self.panel.isVisible { self.positionPanel() } else { self.openPanel(refresh: true) }
+        }
+        model.onShowToolSettings = { [weak self] in
+            guard let self else { return }
+            self.showToolSettings(fromPanel: self.panel.isVisible)
+        }
         model.onAnnounceUpdate = { [weak self] text in
             guard let window = self?.toolSettingsWindow, window.isVisible else { return }
             NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
                 .announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue
             ])
         }
-        model.onLeaveToolSettings = { [weak self] escape in self?.leaveToolSettings(escape: escape) }
-        model.onShowUsagePart = { [weak self] grouping, part in
+        model.onLeaveToolSettings = { [weak self] in self?.leaveToolSettings() }
+        model.onShowUsagePart = { [weak self] tool, grouping, part in
             guard let self else { return }
-            self.analysis.days = 7; self.analysis.byConversation = false
-            self.analysis.selectedProject = grouping == .projects && part?.isOther == false ? part?.id : nil
-            if grouping == .tasks, let part, !part.isOther { self.analysis.selectedRankID = part.id }
+            let chosen = part?.isOther == false ? part?.id : nil
+            self.analysis.open(tool, project: grouping == .projects ? chosen : nil, task: grouping == .tasks ? chosen : nil)
             self.showAnalysis()
         }
-        usageSubscription = analysis.$updatedAt.compactMap { $0 }.sink { [weak self] date in
+        if !AppDelegate.isPreviewLaunch { usageSubscription = analysis.$updatedAt.compactMap { $0 }.sink { [weak self] date in
             guard let self else { return }
-            self.model.usageDistribution = UsageDistribution.make(tasks: self.analysis.tasks, titles: self.analysis.titles, now: date, fileCount: self.analysis.fileCount)
-        }
+            self.model.codexFileCount = self.analysis.fileCount
+            self.model.usageDistribution = UsageDistribution.make(
+                tasks: self.analysis.tasks, titles: self.analysis.titles, now: date, fileCount: self.analysis.fileCount,
+                recordsMissing: self.analysis.skippedRecords > 0 || self.analysis.unreadableFiles > 0
+            )
+            // This arrives just before the new date is stored.
+            DispatchQueue.main.async { [weak self] in self?.updateWeekly() }
+        } }
         let center = NSWorkspace.shared.notificationCenter
         observers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.model.sleep(); self?.analysis.pause() } })
         observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.model.wake(); self?.analysis.start() } })
         let args = CommandLine.arguments
         if let index = args.firstIndex(of: "--preview"), args.count > index + 1, let state = MeterState(rawValue: args[index + 1]) {
-            model.applyPreview(state)
+            if !args.contains("--scene") { model.applyPreview(state) }
             if let at = args.firstIndex(of: "--update"), args.count > at + 1, let scene = UpdateScene(rawValue: args[at + 1]) {
                 scene.apply(to: model)
-                if args.contains("--show-settings") { model.updateRevealPending = true }
+                if args.contains("--show-settings") { model.settingsReveal = .update }
             }
         } else if !args.contains("--render-previews") && !args.contains("--surface-demo") && !args.contains("--analysis-demo") { model.start(); analysis.start() }
         updateItem()
-        if args.contains("--show-analysis") { showAnalysis() }
+        if args.contains("--show-analysis") { analysis.tool = model.analysisTool; showAnalysis() }
+        if args.contains("--show-weekly") { showWeekly() }
         if args.contains("--show-settings") { showToolSettings(fromPanel: false) }
         if args.contains("--analysis-demo") { model.applyPreview(.green); showAnalysis(sample: UsageAnalysisModel.sample(empty: args.contains("--empty"))) }
         if args.contains("--surface-demo") { model.applyPreview(.green); demoWindow = makeSurfaceDemo(theme: args.contains("--light") ? "light" : "dark") }
@@ -113,50 +144,84 @@ import MeterCore
             }
             window.center(); analysisWindow = window
         }
-        if sample == nil { analysis.refresh() }
+        if sample == nil {
+            analysis.refresh()
+            if !AppDelegate.isPreviewLaunch { checkClaudeProject() }
+        }
         NSApp.activate(ignoringOtherApps: true); analysisWindow?.makeKeyAndOrderFront(nil)
+    }
+    private func checkClaudeProject() {
+        analysis.checkClaudeProject(model.claudeUsage, folder: ClaudeLocator.configDirectory(model.claudeFolder))
+    }
+    private func modelChanged() {
+        updateItem()
+        if !AppDelegate.isPreviewLaunch { checkClaudeProject() }
+        updateWeekly()
+    }
+    // Every opening starts with hidden project names. The window keeps itself up to date while it is open.
+    private func showWeekly() {
+        closePanel()
+        if weeklyWindow == nil {
+            let window = UsageAnalysisWindow(contentRect: NSRect(origin: .zero, size: WeeklyView.size), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+            window.title = "Looppix Meter · 分享周报"; window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: WeeklyView(share: weekly, meter: model))
+            window.center(); weeklyWindow = window
+        }
+        weeklyWindow?.appearance = model.preferredAppearance
+        if weeklyWindow?.isVisible != true { weekly.reset() }
+        if !AppDelegate.isPreviewLaunch { analysis.refresh() }
+        NSApp.activate(ignoringOtherApps: true); weeklyWindow?.makeKeyAndOrderFront(nil)
+        updateWeekly()
+    }
+    private func updateWeekly() {
+        guard let weeklyWindow, weeklyWindow.isVisible else { return }
+        let records = AppDelegate.isPreviewLaunch ? WeeklyScene.all.records() : WeeklyRecords.take(analysis, model)
+        weekly.update(records, dark: model.usesDarkPalette)
     }
     // Opening this window only asks whether a key exists; the key itself is read when the user presses the check button.
     // From the panel it takes the panel's place; from anywhere else it opens in the middle.
     private func showToolSettings(fromPanel: Bool) {
-        model.settingsFromPanel = fromPanel
+        model.settingsOpened(fromPanel: fromPanel)
         let window: NSWindow = toolSettingsWindow ?? makeToolSettingsWindow()
         toolSettingsWindow = window
         window.appearance = model.preferredAppearance
         let alreadyOpen = window.isVisible
         if !alreadyOpen { keyForm.reset() }
         if fromPanel, let screen = panel.screen ?? NSScreen.main {
-            let size = window.frameRect(forContentRect: NSRect(origin: .zero, size: ToolSettingsView.size)).size
-            window.setFrame(SettingsPlacement.frame(size: size, panel: panel.frame, visible: screen.visibleFrame), display: alreadyOpen)
+            window.setFrame(SettingsPlacement.frame(size: ToolSettingsView.size, panel: panel.frame, visible: screen.visibleFrame), display: alreadyOpen)
         } else if !alreadyOpen {
             window.center()
         }
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
         // Only now, so that the desktop does not flash between the two.
         closePanel()
-        Task { @MainActor [weak self] in await self?.model.prepareToolSettings() }
+        Task { @MainActor [weak self] in
+            await self?.model.prepareToolSettings()
+            await self?.model.refreshNotificationAccess()
+        }
     }
+    // An ordinary titled window, so that keyboard, VoiceOver and the close button work as everywhere else.
+    // Its title bar is see-through and without text; the title stays for VoiceOver and the window list.
     private func makeToolSettingsWindow() -> UsageAnalysisWindow {
-        let window = UsageAnalysisWindow(contentRect: NSRect(origin: .zero, size: ToolSettingsView.size), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        let window = UsageAnalysisWindow(contentRect: NSRect(origin: .zero, size: ToolSettingsView.size), styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.animationBehavior = .none
+        window.titlebarAppearsTransparent = true; window.titleVisibility = .hidden
         window.title = "Looppix Meter · 设置"; window.isReleasedWhenClosed = false
         let host = NSHostingView(rootView: ToolSettingsView(model: model, form: keyForm))
         // The window decides the height; a small screen gets a shorter one and the content scrolls.
         host.sizingOptions = [.minSize]
         window.contentView = host
-        window.onEscape = { [weak self] in self?.leaveToolSettings(escape: true) }
+        window.onEscape = { [weak self] in self?.leaveToolSettings() }
         return window
     }
-    // The arrow always leads to the panel, Esc only if the panel led here. The panel kept its page and results
-    // while hidden, and coming back reads nothing. The window's own close button never gets here.
-    private func leaveToolSettings(escape: Bool) {
+    // The arrow and Esc both lead to the panel. It kept its page and results while hidden, and going back to it
+    // reads nothing. If the settings were opened from elsewhere, this is a new opening. The close button only closes.
+    private func leaveToolSettings() {
         guard let window = toolSettingsWindow, window.isVisible else { return }
-        if model.settingsFromPanel || !escape {
-            openPanel(refresh: !model.settingsFromPanel)
-            // Present the panel before dismissing the settings window underneath it.
-            panel.displayIfNeeded()
-            CATransaction.flush()
-        }
+        openPanel(refresh: !model.settingsFromPanel)
+        // Present the panel before dismissing the settings window underneath it.
+        panel.displayIfNeeded()
+        CATransaction.flush()
         window.close()
     }
     // The lowest remaining valid tool decides colour and number; purity never does.
@@ -180,6 +245,7 @@ import MeterCore
         panel.appearance = appearance
         analysisWindow?.appearance = appearance
         toolSettingsWindow?.appearance = appearance
+        weeklyWindow?.appearance = appearance
         DispatchQueue.main.async { [weak self] in self?.positionPanel() }
     }
     private func positionPanel() {
@@ -220,6 +286,19 @@ import MeterCore
         else if !panel.isVisible { togglePanel() }
         return false
     }
+    // Reads that are still running get a moment to end their programs. The main thread stays free meanwhile.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if AppDelegate.isPreviewLaunch { return .terminateNow }
+        if quitting { return .terminateLater }
+        quitting = true
+        analysis.pause()
+        closePanel()
+        Task { @MainActor [weak self] in
+            await self?.model.shutDown()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
     func applicationWillTerminate(_ notification: Notification) {
         model.stop(); analysis.pause()
         if let outsideMonitor { NSEvent.removeMonitor(outsideMonitor) }
@@ -230,8 +309,7 @@ import MeterCore
         demoWindow != nil
     }
     private func renderPreviews(to directory: URL) {
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        var metrics: [String: [String: Double]] = [:]
+        let writer = PreviewWriter(directory: directory)
         func render(_ preview: MeterModel, theme: String, name: String, controls: Bool = false, toolSettings: Bool = false, fullLength: Bool = false) {
             let view = Group {
                 if controls {
@@ -240,22 +318,8 @@ import MeterCore
                     ToolSettingsView(model: preview, form: PurityKeyForm(model: preview), fullLength: fullLength)
                 } else if preview.frostControlsVisible { MeterWindowContent(model: preview) }
                 else { MeterPanel(model: preview) }
-            }.environment(\.colorScheme, theme == "dark" ? .dark : .light)
-                .environment(\.controlActiveState, .key)
-            let host = NSHostingView(rootView: view)
-            host.frame = CGRect(origin: .zero, size: host.fittingSize)
-            metrics[theme + "-" + name] = ["width": host.frame.width, "height": host.frame.height]
-            let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
-            window.appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
-            window.contentView = host
-            host.layoutSubtreeIfNeeded(); window.displayIfNeeded()
-            if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
-                host.cacheDisplay(in: host.bounds, to: rep)
-                if let png = rep.representation(using: .png, properties: [:]) {
-                    try? png.write(to: directory.appendingPathComponent("\(theme)-\(name).png"))
-                }
             }
-            window.contentView = nil
+            writer.save(view, theme: theme, name: name)
         }
         for theme in ["light", "dark"] {
             for state in MeterState.allCases {
@@ -378,33 +442,25 @@ import MeterCore
                     }
                     demo.selectedRankID = demo.ranks.first?.id
                 }
-                let view = UsageAnalysisView(analysis: demo, meter: preview).environment(\.colorScheme, theme == "dark" ? .dark : .light)
-                let host = NSHostingView(rootView: view); host.frame = NSRect(x: 0, y: 0, width: 740, height: 600)
-                let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
-                window.appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua); window.contentView = host
-                host.layoutSubtreeIfNeeded(); window.displayIfNeeded()
-                if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
-                    host.cacheDisplay(in: host.bounds, to: rep)
-                    if let png = rep.representation(using: .png, properties: [:]) { try? png.write(to: directory.appendingPathComponent("\(theme)-analysis-\(variant).png")) }
-                }
-                metrics[theme + "-analysis-" + variant] = ["width": 740, "height": 600]
-                window.contentView = nil
+                writer.save(UsageAnalysisView(analysis: demo, meter: preview), theme: theme, name: "analysis-" + variant, size: CGSize(width: 740, height: 600))
             }
         }
-        if let data = try? JSONSerialization.data(withJSONObject: metrics, options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: directory.appendingPathComponent("render-metrics.json"))
-        }
+        PreviewScenes.render(writer)
+        writer.finish()
         print("Rendered light/dark states, text sizes and reset-credit variants to \(directory.path)")
     }
 }
 
 if CommandLine.arguments.contains("--check-resources") {
-    // Run by build.sh and package.sh on the finished app: the place names must come from inside the bundle.
+    // Run by build.sh and package.sh on the finished app: both tables must come from inside the bundle.
     let file = PlaceNames.bundledURL?.standardizedFileURL.path ?? ""
     let folder = Bundle.main.bundleURL.standardizedFileURL.path + "/Contents/Resources/"
+    let networks = HostingNetworks.bundledURL?.standardizedFileURL.path ?? ""
+    let listed = networks.hasPrefix(folder) && HostingNetworks.count == 12_538 && Bundle.main.url(forResource: "ipverse-as-metadata", withExtension: "txt") != nil
     let found = file.hasPrefix(folder) && PlaceNames.isLoaded && PlaceNames.city("US", "New York") == "纽约" && PlaceNames.region("US", "New York") == "纽约州"
     print(found ? "Bundled place names: OK" : "Bundled place names: MISSING")
-    exit(found ? 0 : 1)
+    print(listed ? "Bundled hosting networks: OK (\(HostingNetworks.count))" : "Bundled hosting networks: MISSING OR WRONG (\(HostingNetworks.count))")
+    exit(found && listed ? 0 : 1)
 } else if CommandLine.arguments.contains("--check-usage") {
     let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CODEX_HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex").path)
     let cache = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Looppix Meter/usage-index-v2.json")

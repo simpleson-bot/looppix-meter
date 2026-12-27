@@ -18,8 +18,15 @@ import ServiceManagement
     @Published private(set) var purityAddressVisible = false
     // Room below the menu bar. A purity page that is taller than this scrolls.
     @Published var panelRoom: CGFloat = .infinity
-    // The latest way into the settings window decides what Esc does there.
+    // Settings opened in place of the panel: going back to it is no new opening and reads nothing.
     @Published var settingsFromPanel = false
+    // Counts every opening of the settings window, which then starts at the top.
+    @Published var settingsOpenings = 0
+    // Where the settings window should scroll to instead. Cleared by the page once it is there.
+    @Published var settingsReveal: SettingsGroup?
+    @Published var openAdvanced: Set<QuotaToolId> = []
+    // Tools whose trouble already unfolded their "高级" once; the user may fold it again.
+    var troubleShown: Set<QuotaToolId> = []
     @Published var showPercentage: Bool = UserDefaults.standard.bool(forKey: "showPercentage") {
         didSet { if !isPreview { UserDefaults.standard.set(showPercentage, forKey: "showPercentage") }; onChange?() }
     }
@@ -43,7 +50,7 @@ import ServiceManagement
         default: return nil
         }
     }
-    private var usesDarkPalette: Bool {
+    var usesDarkPalette: Bool {
         (preferredAppearance ?? NSApp?.effectiveAppearance)?.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     }
     @Published var textSizeRaw: String = UserDefaults.standard.string(forKey: "textSize") ?? "standard" {
@@ -146,23 +153,33 @@ import ServiceManagement
 
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
     @Published var settingError: String?
+    @Published var loginError: String?
+    @Published var codexPathError: String?
     @Published var antigravityPathError: String?
     @Published private(set) var antigravitySearching = false
+    @Published var claudePathError: String?
+    @Published var claudeFolderError: String?
+    @Published private(set) var claudeSearching = false
     @Published var selectedToolRaw: String = "codex" {
         didSet {
-            if selectedToolRaw != "codex" && selectedToolRaw != "antigravity" { selectedToolRaw = "codex"; return }
+            if QuotaToolId(rawValue: selectedToolRaw) == nil { selectedToolRaw = "codex"; return }
             if !isPreview { defaults.set(selectedToolRaw, forKey: "selectedTool") }
             onChange?()
         }
     }
     var selectedTool: QuotaToolId { QuotaToolId(rawValue: selectedToolRaw) ?? .codex }
-    // Without a usable second tool the panel stays exactly the Codex panel it always was.
-    var toolTabsVisible: Bool {
-        let status = antigravity.status
-        return status.enabled && status.state != .missing
+    // False until the user picks a tab. Older versions saved no such mark; see toolChosen in ToolChoice.swift.
+    var toolChosenSaved = false {
+        didSet { if !isPreview { defaults.set(toolChosenSaved, forKey: "toolChosen") } }
     }
-    var visibleTool: QuotaToolId { toolTabsVisible ? selectedTool : .codex }
-    var visibleToolBusy: Bool { visibleTool == .codex ? isRefreshing : antigravity.busy }
+    // The page picked for a user who never chose one. Kept, so that it does not change under their eyes. Never saved.
+    var automaticTool: QuotaToolId?
+    var visibleToolBusy: Bool { isBusy(visibleTool) }
+    // Both notices are on for everyone who never switched them off.
+    @Published private(set) var lowQuotaAlerts = true
+    @Published private(set) var recoveryAlerts = true
+    @Published private(set) var notificationsDenied = false
+    // Read by the services on threads of their own.
     private final class PathBox: @unchecked Sendable {
         private let lock = NSLock()
         private var path: String?
@@ -192,12 +209,48 @@ import ServiceManagement
             }
         }
     }
-    private let defaults: UserDefaults
+    var claudePath: String? {
+        get { storedClaudePath.value }
+        set { storedClaudePath.value = newValue; store(newValue, forKey: "claudePath") }
+    }
+    var claudeFolder: String? {
+        get { storedClaudeFolder.value }
+        set { storedClaudeFolder.value = newValue; store(newValue, forKey: "claudeConfigDirectory") }
+    }
+    private(set) var claudeEnabledPreference: Bool? {
+        didSet { if !isPreview { defaults.set(claudeEnabledPreference, forKey: "claudeEnabled") } }
+    }
+    private func store(_ value: String?, forKey key: String) {
+        guard !isPreview else { return }
+        if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+    }
+    let defaults: UserDefaults
     private let allowAntigravityAutoStart: Bool
+    private let storedClaudePath: PathBox
+    private let storedClaudeFolder: PathBox
+    let claude: ClaudeService
+    // Off unless this model reads Claude for real or a check hands in its own service.
+    private let claudeManaged: Bool
+    private let claudeProbe: @Sendable (String?) -> String?
+    private var claudeProbeGeneration = 0
+    private var claudeProbeTask: Task<Void, Never>?
+    // Checks the folder without opening it. Previews use made-up paths that do not exist.
+    var claudeFolderValid: (String?) -> Bool = { ClaudeLocator.validConfigDirectory($0) }
+    private var claudeMonitor: ClaudeUsageMonitor?
+    @Published var claudeUsage = ClaudeUsageState()
+    // Set by the scan of the Codex records.
+    @Published var codexFileCount: Int?
+    private let quotaMonitor = QuotaMonitor()
+    private let notifier: QuotaNotifier?
+    // Made-up forecasts for the preview, which takes no samples.
+    var previewEstimates: [String: QuotaEstimate] = [:]
+    // Seconds shown on the refresh button of the preview, which reads nothing.
+    var previewWait: Int?
     private let storedAntigravityPath: PathBox
     private var storedAntigravityEnabled: Bool?
     let antigravity: AntigravityService
     let purity: PurityService
+    // The order used everywhere: tabs, menu bar text and settings. Claude is left out while it has no page.
     var tools: [QuotaToolStatus] {
         let codexState = displayedState
         let codexStatus = QuotaToolStatus(
@@ -210,11 +263,12 @@ import ServiceManagement
             statusTitle: codexState.title(for: .codex),
             statusDetail: codexState.detail(for: .codex)
         )
-        return [codexStatus, antigravity.status]
+        let rest = [antigravity.status, codexStatus]
+        return claudeVisible ? [claude.status] + rest : rest
     }
-    var trayTool: QuotaToolStatus? { QuotaSummary.selectTrayTool(tools) }
-    var trayState: MeterState { QuotaSummary.trayState(tools) }
-    var trayTooltip: String { "Looppix Meter\n" + QuotaSummary.trayText(tools) }
+    var trayTool: QuotaToolStatus? { QuotaSummary.selectTrayTool(trayTools) }
+    var trayState: MeterState { QuotaSummary.trayState(trayTools) }
+    var trayTooltip: String { "Looppix Meter\n" + QuotaSummary.trayText(trayTools) }
     var purityState: PurityState { purity.state }
     var purityResult: PurityResult? { purity.result }
     var purityProgress: [PurityStep]? { purity.progress }
@@ -224,12 +278,21 @@ import ServiceManagement
     var hasPurityKey: Bool { purity.hasKey }
     var canClearPurityKey: Bool { purity.canClearKey }
     var purityKeyState: PurityKeyState { purity.keyState }
+    // This run's exits, only in memory. See PurityCompare.swift.
+    let comparison = PurityComparison()
+    @Published var comparisonItems: [PurityComparisonItem] = []
+    @Published var comparisonOpen = false
+    // A name being typed lives here, so that a refresh of the panel does not lose it.
+    @Published var renamingID: String?
+    @Published var renameText = ""
     var onChange: (() -> Void)?
     var onShowColorPicker: (() -> Void)?
     var onShowAnalysis: (() -> Void)?
+    var onShowWeekly: (() -> Void)?
+    var onOpenPanel: (() -> Void)?
     var onShowToolSettings: (() -> Void)?
-    var onLeaveToolSettings: ((_ escape: Bool) -> Void)?
-    var onShowUsagePart: ((UsageGrouping, UsageDistribution.Part?) -> Void)?
+    var onLeaveToolSettings: (() -> Void)?
+    var onShowUsagePart: ((QuotaToolId, UsageGrouping, UsageDistribution.Part?) -> Void)?
     // Read out for VoiceOver once a check the user asked for has ended.
     var onAnnounceUpdate: ((String) -> Void)?
     // Only ever called from a button. Replaced in checks, so that no browser opens there.
@@ -238,8 +301,7 @@ import ServiceManagement
     let updates: UpdateService
     // "以后再说" folds this one version away; a newer one unfolds by itself.
     @Published private(set) var collapsedUpdateBuild: Int?
-    // Set by the menu item, cleared by the settings page once it has scrolled there.
-    @Published var updateRevealPending = false
+    var updateRevealPending: Bool { settingsReveal == .update }
     // The simulated release always has the same short notes; previews may show others.
     var previewUpdateNotes: String?
     private var awaitingUpdateResult = false
@@ -250,6 +312,7 @@ import ServiceManagement
     private var lastRouteSignature: String?
     private var online = true, sleeping = false, stopped = false
     private var lastAttempt: Date?
+    private var codexFailures = 0
     private var job: Task<Void, Never>?
     private var generation = 0
     private var agyProbeGeneration = 0
@@ -265,6 +328,11 @@ import ServiceManagement
         purityService: PurityService? = nil,
         purityKeyStore: PurityKeyStore? = nil,
         updateService: UpdateService? = nil,
+        claudeService: ClaudeService? = nil,
+        claudeProbe: (@Sendable (String?) -> String?)? = nil,
+        claudeUsageCache: URL? = nil,
+        notifier: QuotaNotifier? = nil,
+        live: Bool = false,
         defaults: UserDefaults = .standard,
         allowAntigravityAutoStart: Bool = MeterModel.antigravityAutoStartEnabled,
         preview: Bool = false
@@ -275,8 +343,37 @@ import ServiceManagement
         self.defaults = defaults
         self.allowAntigravityAutoStart = allowAntigravityAutoStart
         self.isPreview = preview
-        let initialSelectedTool = preview ? "codex" : (defaults.string(forKey: "selectedTool") == "antigravity" ? "antigravity" : "codex")
-        _selectedToolRaw = Published(initialValue: initialSelectedTool)
+        let savedTool = defaults.string(forKey: "selectedTool").flatMap { QuotaToolId(rawValue: $0) }
+        _selectedToolRaw = Published(initialValue: preview ? "codex" : (savedTool ?? .codex).rawValue)
+        toolChosenSaved = !preview && defaults.bool(forKey: "toolChosen")
+        if preview { self.notifier = nil }
+        else if let notifier { self.notifier = notifier }
+        else if live { self.notifier = SystemQuotaNotifier() }
+        else { self.notifier = nil }
+        let low = preview ? true : (defaults.object(forKey: "lowQuotaAlerts") as? Bool ?? true)
+        let recovery = preview ? true : (defaults.object(forKey: "recoveryAlerts") as? Bool ?? true)
+        _lowQuotaAlerts = Published(initialValue: low)
+        _recoveryAlerts = Published(initialValue: low && recovery)
+        // Claude: a check that hands in nothing gets a tool that is not there, never the real one of this Mac.
+        let claudeBox = PathBox(preview ? nil : defaults.string(forKey: "claudePath"))
+        let folderBox = PathBox(preview ? nil : defaults.string(forKey: "claudeConfigDirectory"))
+        let claudeChoice = preview ? nil : (defaults.object(forKey: "claudeEnabled") as? Bool)
+        self.storedClaudePath = claudeBox
+        self.storedClaudeFolder = folderBox
+        self.claudeEnabledPreference = claudeChoice
+        self.claudeManaged = !preview && (live || claudeService != nil)
+        self.claudeProbe = claudeProbe ?? { custom in live ? ClaudeLocator.find(custom: custom) : nil }
+        if let claudeService {
+            self.claude = claudeService
+        } else if live && !preview {
+            self.claude = ClaudeService(
+                resolver: { ClaudeLocator.find(custom: claudeBox.value) },
+                fetcher: { path, token in try ClaudeClient().fetch(path: path, configDir: folderBox.value, cancelToken: token) },
+                enabled: claudeChoice == true
+            )
+        } else {
+            self.claude = ClaudeService(demo: nil, enabled: false)
+        }
         let initialPath = preview ? nil : defaults.string(forKey: "antigravityPath")
         let initialEnabled = preview ? nil : (defaults.object(forKey: "antigravityEnabled") as? Bool)
         let pathBox = PathBox(initialPath)
@@ -315,12 +412,26 @@ import ServiceManagement
             self.updates = UpdateService(version: MeterVersion.bundled, build: MeterVersion.build)
         }
         super.init()
+        quotaMonitor.configure(lowEnabled: lowQuotaAlerts, recoveryEnabled: recoveryAlerts)
+        let usageCache = claudeUsageCache ?? (live ? ClaudeUsageIndex.defaultCacheURL : nil)
+        if !preview, let usageCache {
+            claudeMonitor = ClaudeUsageMonitor(cacheURL: usageCache, changed: { [weak self] in
+                Task<Void, Never> { @MainActor [weak self] in self?.claudeUsageChanged() }
+            })
+        }
+        self.notifier?.onOpen = { [weak self] tool in self?.openFromNotice(tool) }
+        self.claude.onChange = { [weak self] in
+            Task<Void, Never> { @MainActor [weak self] in
+                guard let self, !self.stopped else { return }
+                self.syncClaudeUsage()
+                self.quotaChanged()
+            }
+        }
         self.updates.onChange = { [weak self] in self?.updateChanged() }
         self.antigravity.onChange = { [weak self] in
             Task<Void, Never> { @MainActor [weak self] in
                 guard let self, !self.stopped else { return }
-                self.objectWillChange.send()
-                self.onChange?()
+                self.quotaChanged()
             }
         }
         self.purity.onProgress = { [weak self] in
@@ -362,14 +473,26 @@ import ServiceManagement
             Task<Void, Never> { @MainActor [weak self] in
                 guard let self, !self.stopped else { return }
                 if self.state.isQuota, let s = self.snapshot, !s.isFresh(at: Date()) { self.state = .stale; self.onChange?() }
+                self.claude.retryPauseSave()
                 self.refresh()
                 if self.allowAntigravityAutoStart {
                     _ = self.antigravity.refresh()
                 }
+                if self.claudeManaged { _ = self.claude.refresh() }
+                // Also catches a figure that has just become too old.
+                self.quotaChanged()
             }
         }
         updates.start(online: online)
         refresh()
+        syncClaudeUsage()
+        if claudeManaged {
+            if claudeEnabledPreference == nil {
+                probeClaude(customPath: claudePath)
+            } else {
+                _ = claude.refresh()
+            }
+        }
         if allowAntigravityAutoStart {
             if antigravityEnabledPreference == nil {
                 probeAntigravity(customPath: antigravityPath)
@@ -400,13 +523,15 @@ import ServiceManagement
     func networkChanged(_ available: Bool) {
         guard !stopped, !isPreview else { return }
         let previous = online; online = available
+        quotaMonitor.pause()
         if allowAntigravityAutoStart {
             antigravity.network(available)
         }
+        if claudeManaged { claude.network(available) }
         purity.network(available)
         updates.network(available)
         if !online { interrupt(); state = .offline; onChange?() }
-        else if !previous { lastAttempt = nil; refresh(manual: true) }
+        else if !previous { forgetCodexAttempts(); refresh() }
     }
     func networkAddressChanged() {
         guard !stopped, !isPreview else { return }
@@ -416,11 +541,19 @@ import ServiceManagement
         guard !isPreview, !stopped else { return }
         refresh(manual: manual, panelOpened: panelOpened)
         _ = antigravity.refresh(manual: manual, panelOpened: panelOpened)
+        // Only the user's own click on the visible page may lift a pause, so this never counts as one.
+        if claudeManaged { _ = claude.refresh(manual: manual && !claude.paused, panelOpened: panelOpened) }
     }
     func checkPurity() async {
         guard !isPreview, !stopped, !sleeping else { return }
         purityAddressVisible = false
+        let epoch = comparison.epoch
+        let before = purity.result?.checkedAt
         await purity.check()
+        // Only what this very check found: a stopped check brings the earlier result back.
+        guard !stopped, purity.state == .ready, !purity.resultIsPrevious, let result = purity.result, result.checkedAt != before else { return }
+        comparison.record(result, expectedEpoch: epoch)
+        comparisonChanged()
     }
     func refreshPurityKeyState() async {
         guard !isPreview, !stopped else { return }
@@ -432,14 +565,44 @@ import ServiceManagement
     func clearPurityKey() async throws {
         try await purity.clearKey()
     }
+    // Only from the user's click on a tab: this choice is saved.
     func selectTool(_ tool: QuotaToolId) {
         resetDetailsVisible = false
+        toolChosenSaved = true
         selectedToolRaw = tool.rawValue
     }
-    func refreshVisibleTool() {
-        guard !isPreview, !stopped else { return }
-        if visibleTool == .codex { refresh(manual: true) }
-        else { _ = antigravity.refresh(manual: true) }
+    // "tool" is the page the button was drawn for. If another one has come up since, the click is dropped and the
+    // panel is drawn again. Otherwise a page that changed by itself could lift the pause of Claude.
+    func refreshTool(_ tool: QuotaToolId) {
+        guard !stopped else { return }
+        guard tool == visibleTool, toolPages.contains(where: { $0.id == tool }) else {
+            objectWillChange.send()
+            onChange?()
+            return
+        }
+        guard !isPreview, !isBusy(tool), refreshWait(tool) == 0 else { return }
+        switch tool {
+        case .codex: refresh(manual: true)
+        case .antigravity: _ = antigravity.refresh(manual: true)
+        case .claude: _ = claude.refresh(manual: true)
+        }
+        objectWillChange.send()
+    }
+    func isBusy(_ tool: QuotaToolId) -> Bool {
+        switch tool {
+        case .codex: return isRefreshing
+        case .antigravity: return antigravity.busy
+        case .claude: return claude.busy
+        }
+    }
+    // Whole seconds until ↻ does something again.
+    func refreshWait(_ tool: QuotaToolId) -> Int {
+        if isPreview { return previewWait ?? 0 }
+        switch tool {
+        case .codex: return RefreshPolicy.waitSeconds(now: Date(), lastAttempt: lastAttempt)
+        case .antigravity: return antigravity.waitSeconds
+        case .claude: return claude.waitSeconds
+        }
     }
     func openPurityPage() {
         resetDetailsVisible = false; frostControlsVisible = false
@@ -449,6 +612,7 @@ import ServiceManagement
     }
     // A running check goes on, so its result is there when the page is opened again.
     func closePurityPage() {
+        endRename(save: true)
         purityAddressVisible = false
         purityPageVisible = false
         onChange?()
@@ -459,6 +623,7 @@ import ServiceManagement
     }
     // Hiding the panel masks the address again but keeps the page and a running check.
     func panelClosed() {
+        endRename(save: true)
         resetDetailsVisible = false; frostControlsVisible = false
         purityAddressVisible = false
     }
@@ -482,7 +647,10 @@ import ServiceManagement
     func expandUpdate() { collapsedUpdateBuild = nil }
     func showUpdate() {
         collapsedUpdateBuild = nil
-        updateRevealPending = true
+        showSettings(at: .update)
+    }
+    func showSettings(at group: SettingsGroup? = nil) {
+        settingsReveal = group
         onShowToolSettings?()
     }
     // The address always comes from the verified release. A preview has none and shows the general page instead.
@@ -496,23 +664,13 @@ import ServiceManagement
         guard purityKeyState != .ready, purityKeyState != .unreadable else { return }
         await refreshPurityKeyState()
     }
-    // An automatic search that found nothing is not the same as a tool the user switched off.
-    var antigravityStatusText: String {
-        let status = antigravity.status
-        if !status.enabled && antigravityEnabledPreference == nil && !isPreview {
-            if antigravitySearching { return "正在查找 agy…" }
-            return antigravityPath == nil
-                ? "没有自动找到 agy，暂不读取。已安装的话，请选择 agy。"
-                : "所选的 agy 不能使用，暂不读取。请重新选择，或恢复自动查找。"
-        }
-        return "当前状态：" + status.statusTitle + "。" + (status.state.isQuota ? "" : status.statusDetail)
-    }
     func setAntigravityEnabled(_ enabled: Bool) {
         agyProbeGeneration += 1
         agyProbeTask?.cancel()
         agyProbeTask = nil
         antigravitySearching = false
         antigravityEnabledPreference = enabled
+        quotaMonitor.pause(.antigravity)
         if !isPreview {
             antigravity.setEnabled(enabled)
         }
@@ -527,6 +685,7 @@ import ServiceManagement
         antigravitySearching = false
         antigravityPathError = nil
         antigravityPath = path
+        quotaMonitor.forget(.antigravity)
         if !isPreview {
             if automatic {
                 antigravity.awaitPath()
@@ -537,6 +696,135 @@ import ServiceManagement
         }
         objectWillChange.send()
         onChange?()
+    }
+    func setClaudeEnabled(_ enabled: Bool) {
+        endClaudeProbe()
+        claudeEnabledPreference = enabled
+        quotaMonitor.pause(.claude)
+        // Switched on again by the user: the one way besides ↻ out of a pause.
+        claude.setEnabled(enabled)
+        claudeSettingChanged()
+    }
+    // Nil goes back to looking for it. A file that cannot be used changes nothing.
+    func setClaudePath(_ path: String?) {
+        if let path, !claudeProgramValid(path) {
+            claudePathError = "这个文件不能用，设置没有改。请选本机磁盘上的 claude，不能是网络位置。"
+            return
+        }
+        claudePathError = nil
+        let automatic = claudeEnabledPreference == nil
+        endClaudeProbe()
+        quotaMonitor.forget(.claude)
+        // The old read ends before the new place is known, so that nothing runs with half of each.
+        if claudeManaged { claude.awaitPath() }
+        claudePath = path
+        if claudeManaged {
+            if automatic { probeClaude(customPath: path) } else { claude.reconnect() }
+        }
+        claudeSettingChanged()
+    }
+    func setClaudeFolder(_ path: String?) {
+        guard claudeFolderValid(path) else {
+            claudeFolderError = "这个文件夹不能用，设置没有改。请选本机磁盘上的文件夹，不能是网络位置。"
+            return
+        }
+        claudeFolderError = nil
+        quotaMonitor.forget(.claude)
+        let waiting = claudeSearching
+        if claudeManaged { claude.awaitPath() }
+        claudeFolder = path
+        // While the first lookup still runs, it starts the read itself.
+        if claudeManaged && !waiting { claude.reconnect() }
+        claudeSettingChanged()
+    }
+    // Replaced in previews, whose paths are made up.
+    var claudeProgramValid: (String) -> Bool = { ClaudeLocator.find(custom: $0) != nil }
+    private func claudeSettingChanged() {
+        syncClaudeUsage()
+        objectWillChange.send()
+        onChange?()
+    }
+    private func endClaudeProbe() {
+        claudeProbeGeneration += 1
+        claudeProbeTask?.cancel()
+        claudeProbeTask = nil
+        claudeSearching = false
+    }
+    @discardableResult
+    func probeClaude(customPath: String?) -> Task<Void, Never> {
+        guard claudeManaged, !stopped else { return Task<Void, Never> {} }
+        endClaudeProbe()
+        let generation = claudeProbeGeneration
+        claudeSearching = true
+        let probe = claudeProbe
+        let timeout = agyProbeTimeout
+        let task = Task<Void, Never> { [weak self] in
+            let found = await Self.runBoundedProbe(probe: probe, customPath: customPath, timeout: timeout)
+            guard let self, !self.stopped, !Task.isCancelled, self.claudeProbeGeneration == generation else { return }
+            self.claudeSearching = false
+            guard self.claudeEnabledPreference == nil else { return }
+            if found != nil && self.claude.enabled {
+                self.claude.reconnect()
+            } else {
+                // A chosen program that is gone keeps its page, which says so. None of this is the user's click.
+                self.claude.setEnabled(found != nil || customPath != nil, userAction: false)
+            }
+            self.claudeSettingChanged()
+        }
+        claudeProbeTask = task
+        return task
+    }
+    // The records are only read while Claude is switched on and the Mac is awake. A pause does not stop them.
+    private func syncClaudeUsage() {
+        guard let claudeMonitor, !stopped else { return }
+        let folder = URL(fileURLWithPath: ClaudeLocator.configDirectory(claudeFolder))
+        claudeMonitor.select(claude.enabled && !sleeping ? folder : nil)
+        claudeUsage = claudeMonitor.state
+    }
+    private func claudeUsageChanged() {
+        guard !stopped, let claudeMonitor else { return }
+        claudeUsage = claudeMonitor.state
+        onChange?()
+    }
+    func setQuotaAlerts(low: Bool, recovery: Bool) {
+        lowQuotaAlerts = low
+        // Without the first notice there is nothing to recover from.
+        recoveryAlerts = low && recovery
+        if !isPreview {
+            defaults.set(lowQuotaAlerts, forKey: "lowQuotaAlerts")
+            defaults.set(recoveryAlerts, forKey: "recoveryAlerts")
+        }
+        quotaMonitor.configure(lowEnabled: lowQuotaAlerts, recoveryEnabled: recoveryAlerts)
+    }
+    func refreshNotificationAccess() async {
+        guard let notifier else { return }
+        let access = await notifier.access()
+        notificationsDenied = access == .denied
+    }
+    func estimate(_ tool: QuotaToolId, window: QuotaWindow) -> QuotaEstimate? {
+        if isPreview { return previewEstimates[tool.rawValue + "|" + window.id] }
+        return quotaMonitor.estimate(tool, windowID: window.id)
+    }
+    // Something about a quota changed. Notices wait until the last reader is done and then go out together.
+    private func quotaChanged() {
+        objectWillChange.send()
+        onChange?()
+        guard !isPreview, !stopped, !sleeping, !isRefreshing, !antigravity.busy, !claude.busy else { return }
+        let alerts = quotaMonitor.observe(tools)
+        guard let first = alerts.first, let notice = QuotaNotice.format(alerts) else { return }
+        guard let notifier else { quotaMonitor.deliveryFailed(alerts); return }
+        Task<Void, Never> { @MainActor [weak self] in
+            let sent = await notifier.deliver(notice, tool: first.tool)
+            guard let self else { return }
+            if !sent { self.quotaMonitor.deliveryFailed(alerts) }
+            await self.refreshNotificationAccess()
+        }
+    }
+    private func openFromNotice(_ tool: QuotaToolId) {
+        guard !stopped else { return }
+        closePurityPage()
+        if toolPages.contains(where: { $0.id == tool }) { selectTool(tool) }
+        onOpenPanel?()
     }
     @discardableResult
     func probeAntigravity(customPath: String?) -> Task<Void, Never> {
@@ -558,6 +846,7 @@ import ServiceManagement
             } else {
                 self.antigravity.setEnabled(found != nil)
             }
+            self.quotaChanged()
         }
         agyProbeTask = task
         return task
@@ -602,11 +891,26 @@ import ServiceManagement
             box.finish(nil)
         }
     }
+    // Codex follows the same rules as the other two: 15 seconds between clicks, longer pauses after failures.
+    private func shouldReadCodex(manual: Bool, panelOpened: Bool) -> Bool {
+        RefreshPolicy.shouldRefreshWithBackoff(
+            now: Date(),
+            lastAttempt: lastAttempt,
+            fetchedAt: snapshot?.fetchedAt,
+            consecutiveFailures: codexFailures,
+            panelOpened: panelOpened,
+            manual: manual,
+            signedOut: state == .login
+        )
+    }
+    private func forgetCodexAttempts() { lastAttempt = nil; codexFailures = 0 }
     func refresh(manual: Bool = false, panelOpened: Bool = false) {
         guard !isPreview, !stopped, !sleeping, online, !isRefreshing,
-              RefreshPolicy.shouldRefresh(now: Date(), lastAttempt: lastAttempt, fetchedAt: snapshot?.fetchedAt, panelOpened: panelOpened, manual: manual) else { return }
-        guard let path = codexPath else { state = .missing; onChange?(); return }
-        lastAttempt = Date(); isRefreshing = true
+              shouldReadCodex(manual: manual, panelOpened: panelOpened) else { return }
+        lastAttempt = Date()
+        // Looking for the program only checks a few files, so not finding it does not count as a failed read.
+        guard let path = codexPath else { state = .missing; quotaChanged(); return }
+        isRefreshing = true
         if snapshot == nil { state = .loading }
         generation += 1; let requestGeneration = generation
         let previousJob = job
@@ -621,31 +925,40 @@ import ServiceManagement
             guard self.generation == requestGeneration, !self.stopped else { return }
             self.isRefreshing = false
             switch result {
-            case .success(let snapshot): self.snapshot = snapshot; self.state = snapshot.state
+            case .success(let snapshot):
+                self.snapshot = snapshot
+                self.state = snapshot.state
+                let readable = snapshot.state.isQuota || snapshot.state == .incomplete
+                self.codexFailures = readable ? 0 : self.codexFailures + 1
             case .failure(let error):
+                if let readerError = error as? ReaderError, readerError == .cancelled { return }
+                self.codexFailures += 1
                 switch error as? ReaderError {
                 case .login: self.state = .login
                 case .missing: self.state = .missing
-                case .cancelled: return
                 default: self.state = .unavailable
                 }
             }
-            self.onChange?()
+            self.quotaChanged()
         }
     }
-    private func interrupt(waitForExit: Bool = false) {
-        generation += 1; reader.cancel(waitForExit: waitForExit); job?.cancel(); isRefreshing = false
+    private func interrupt() {
+        generation += 1; reader.cancel(); job?.cancel(); isRefreshing = false
     }
     func reconnect() {
         guard !isPreview, !stopped else { return }
-        interrupt(); lastAttempt = nil
-        refresh(manual: true)
+        quotaMonitor.forget(.codex)
+        interrupt(); forgetCodexAttempts()
+        refresh()
     }
     func sleep() {
         guard !stopped else { return }
         sleeping = true; interrupt(); state = .stale
+        quotaMonitor.pause()
         if !isPreview {
             antigravity.sleep()
+            if claudeManaged { claude.sleep() }
+            syncClaudeUsage()
             purity.networkChanged()
             updates.sleep(true)
         }
@@ -653,26 +966,62 @@ import ServiceManagement
     }
     func wake() {
         guard !stopped, !isPreview else { return }
-        sleeping = false; lastAttempt = nil
+        sleeping = false; forgetCodexAttempts()
+        quotaMonitor.pause()
         if allowAntigravityAutoStart {
             antigravity.wake()
         }
+        if claudeManaged { claude.wake() }
+        syncClaudeUsage()
         purity.networkChanged()
         updates.sleep(false)
         if !online { state = .offline; onChange?(); return }
-        refresh(manual: true)
+        refresh()
     }
+    // Tells everything to end and returns at once. Quitting also waits, see shutDown.
     func stop() {
+        guard !stopped else { return }
         stopped = true
         agyProbeGeneration += 1
         agyProbeTask?.cancel(); agyProbeTask = nil
+        endClaudeProbe()
         timer?.invalidate()
         monitor.cancel()
-        antigravity.stop(waitUpTo: 0.75)
+        antigravity.stop()
+        claude.stop()
         purity.stop()
         updates.stop()
-        interrupt(waitForExit: true)
+        interrupt()
         job = nil
+    }
+    // The programs this app started get up to three seconds to go, all at the same time and off the main thread.
+    // The records of Claude are written out in the same time. "limit" is the end of it, whatever happens.
+    func shutDown(limit: TimeInterval = 4) async {
+        stop()
+        let codex = reader, agy = antigravity, claudeQuota = claude, records = claudeMonitor
+        await ExitWait.run([
+            { codex.cancel(waitForExit: true) },
+            { agy.stop(waitUpTo: 3) },
+            { claudeQuota.stop(waitUpTo: 3) },
+            { _ = records?.stop(waitUpTo: 3) }
+        ], limit: limit)
+    }
+    func chooseClaudeExecutable() {
+        let picker = NSOpenPanel()
+        picker.title = "选择 Claude Code 命令行程序（claude），不是 Claude 桌面版"
+        picker.message = "请选择可执行的 claude 文件；不要选择登录凭据文件。"
+        picker.canChooseFiles = true; picker.canChooseDirectories = false; picker.showsHiddenFiles = true
+        picker.treatsFilePackagesAsDirectories = false
+        // Keep a link as it is: npm needs the folder it stands in.
+        picker.resolvesAliases = false
+        if picker.runModal() == .OK, let path = picker.url?.path { setClaudePath(path) }
+    }
+    func chooseClaudeFolder() {
+        let picker = NSOpenPanel()
+        picker.title = "选择 Claude Code 配置文件夹（通常为用户目录下 .claude）"
+        picker.message = "Claude Code 换过配置文件夹位置时才需要选。"
+        picker.canChooseFiles = false; picker.canChooseDirectories = true; picker.showsHiddenFiles = true
+        if picker.runModal() == .OK, let path = picker.url?.path { setClaudeFolder(path) }
     }
     func chooseAntigravityExecutable() {
         let picker = NSOpenPanel()
@@ -682,18 +1031,22 @@ import ServiceManagement
         picker.treatsFilePackagesAsDirectories = false
         if picker.runModal() == .OK, let path = picker.url?.path {
             guard AntigravityLocator.resolve(path) != nil else {
-                antigravityPathError = "所选文件不是可执行的 agy 命令，请重新选择。"
+                antigravityPathError = "这个文件不能用，设置没有改。请选可执行的 agy。"
                 return
             }
             setAntigravityPath(path)
         }
     }
-    func toggleLogin(_ enabled: Bool) {
+    // The panel shows a problem as a dialog, the settings window right below the switch.
+    func toggleLogin(_ enabled: Bool, inSettings: Bool = false) {
+        guard !isPreview else { return }
+        var problem: String?
         do {
             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             launchAtLogin = SMAppService.mainApp.status == .enabled
-            settingError = SMAppService.mainApp.status == .requiresApproval ? "请在系统设置的“登录项”中允许 Looppix Meter。" : nil
-        } catch { settingError = "登录时启动设置未生效。请将 App 移至应用程序文件夹后重试。" }
+            if SMAppService.mainApp.status == .requiresApproval { problem = "请在系统设置的“登录项”中允许 Looppix Meter。" }
+        } catch { problem = "登录时启动设置未生效。请将 App 移至应用程序文件夹后重试。" }
+        if inSettings { loginError = problem } else { settingError = problem }
     }
     func chooseExecutable() {
         let picker = NSOpenPanel()
@@ -701,16 +1054,30 @@ import ServiceManagement
         picker.canChooseFiles = true; picker.canChooseDirectories = false; picker.showsHiddenFiles = true
         picker.treatsFilePackagesAsDirectories = false
         if picker.runModal() == .OK, let path = picker.url?.path {
-            guard CodexLocator.resolve(path) != nil else { settingError = "所选项目中没有找到 Codex 命令。请选择 Codex 应用，或可执行的 codex 文件。"; return }
-            defaults.set(path, forKey: "codexPath"); reconnect()
+            guard CodexLocator.resolve(path) != nil else { codexPathError = "这个文件不能用，设置没有改。请选 Codex 应用，或可执行的 codex 文件。"; return }
+            setCodexPath(path)
         }
     }
+    var savedCodexPath: String? { isPreview ? nil : defaults.string(forKey: "codexPath") }
+    func setCodexPath(_ path: String?) {
+        codexPathError = nil
+        store(path, forKey: "codexPath")
+        objectWillChange.send()
+        reconnect()
+    }
     func openCodex() {
+        guard !isPreview else { return }
         for path in CodexApplications.paths {
             let url = URL(fileURLWithPath: path)
             if FileManager.default.fileExists(atPath: url.path) { NSWorkspace.shared.open(url); return }
         }
         NSWorkspace.shared.open(URL(string: "https://developers.openai.com/codex/app/")!)
+    }
+    // States of the settings and the search that a preview cannot get into by itself.
+    func applyPreviewSettings(searching: Bool = false, notificationsDenied denied: Bool = false) {
+        guard isPreview else { return }
+        claudeSearching = searching; antigravitySearching = searching
+        notificationsDenied = denied
     }
     func applyPreview(_ state: MeterState) {
         isPreview = true; self.state = state

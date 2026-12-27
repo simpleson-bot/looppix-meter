@@ -9,7 +9,15 @@ final class UsageAnalysisWindow: NSWindow {
 }
 
 @MainActor final class UsageAnalysisModel: ObservableObject {
-    @Published var tasks: [SettledTask] = []
+    @Published var tasks: [SettledTask] = [] {
+        didSet {
+            firstTasks = tasks.reduce(into: [String: SettledTask]()) { first, task in
+                if let known = first[task.conversationID], known.startedAt <= task.startedAt { return }
+                first[task.conversationID] = task
+            }
+        }
+    }
+    private var firstTasks: [String: SettledTask] = [:]
     @Published var titles: [String: String] = [:]
     @Published var scanning = false
     @Published var updatedAt: Date?
@@ -18,9 +26,15 @@ final class UsageAnalysisWindow: NSWindow {
     @Published var skippedRecords = 0
     @Published var unreadableFiles = 0
     @Published var selectedRankID: String?
-    @Published var days = 7 { didSet { if days != oldValue { selectedRankID = nil; selectedProject = nil } } }
+    @Published var tool: QuotaToolId = .codex {
+        didSet { if tool != oldValue { selectedProject = nil } }
+    }
+    // Another range keeps the project, even one without any usage in it.
+    @Published var days = 7 { didSet { if days != oldValue { selectedRankID = nil } } }
     @Published var selectedProject: String? { didSet { selectedRankID = nil } }
     @Published var byConversation = false { didSet { selectedRankID = nil } }
+    // The folder the chosen Claude project was seen in. Another folder is another set of projects.
+    private var claudeSource: String?
     private var preview = false
     private var timer: Timer?
     private let queue = DispatchQueue(label: "studio.looppix.usage-index", qos: .utility)
@@ -42,7 +56,36 @@ final class UsageAnalysisWindow: NSWindow {
     var total: Int64 { projects.reduce(0) { $0 + $1.total } }
     var filteredTasks: [SettledTask] { eligibleTasks.filter { selectedProject == nil || $0.project == selectedProject } }
     var selectionTotal: Int64 { filteredTasks.reduce(0) { $0 + $1.tokens.total } }
-    var selectionTitle: String { selectedProject.map { $0.isEmpty ? "未记录项目" : URL(fileURLWithPath: $0).lastPathComponent } ?? "全部项目" }
+    var selectionTitle: String { selectedProject.map { TaskUsageSummary.projectName($0) } ?? "全部项目" }
+    // Still chosen, but without usage in these days: shown right below "全部项目".
+    var idleProject: String? {
+        guard let selectedProject, !projects.contains(where: { $0.id == selectedProject }) else { return nil }
+        return selectedProject
+    }
+    var result: UsageIndexResult {
+        UsageIndexResult(tasks: tasks, activeCount: activeCount, fileCount: fileCount, skippedRecords: skippedRecords, unreadableFiles: unreadableFiles)
+    }
+    // From the panel. The project counts from the first time on, before any records were read.
+    func open(_ tool: QuotaToolId, project: String? = nil, task: String? = nil) {
+        self.tool = tool
+        days = 7
+        byConversation = false
+        selectedProject = project
+        selectedRankID = task
+    }
+    // Whether a project is gone for good can only be said while every file can be read.
+    func checkCodexProject() {
+        guard tool == .codex, let selectedProject, updatedAt != nil, unreadableFiles == 0 else { return }
+        if !tasks.contains(where: { $0.project == selectedProject }) { self.selectedProject = nil }
+    }
+    func checkClaudeProject(_ usage: ClaudeUsageState, folder: String) {
+        let changed = claudeSource != nil && claudeSource != folder
+        claudeSource = folder
+        guard tool == .claude, let selectedProject else { return }
+        if changed { self.selectedProject = nil; return }
+        guard !usage.busy, let result = usage.result, result.unreadable == 0, !result.rows.isEmpty || !result.incomplete else { return }
+        if !result.rows.contains(where: { ClaudeAnalysis.same($0.project, selectedProject) }) { self.selectedProject = nil }
+    }
     func start() {
         guard timer == nil else { return }
         refresh()
@@ -61,16 +104,17 @@ final class UsageAnalysisWindow: NSWindow {
                 self.activeCount = result.activeCount; self.fileCount = result.fileCount
                 self.skippedRecords = result.skippedRecords; self.unreadableFiles = result.unreadableFiles
                 self.updatedAt = Date(); self.scanning = false
-                if let selected = self.selectedProject, !self.projects.contains(where: { $0.id == selected }) { self.selectedProject = nil }
+                self.checkCodexProject()
             }
         }
     }
-    func conversationTitle(for task: SettledTask) -> String { titles[task.conversationID] ?? "未命名对话" }
-    func title(for task: SettledTask, number: Int? = nil) -> String {
-        if let instruction = task.instruction, !instruction.title.isEmpty { return instruction.title }
-        return "任务 \(number ?? taskNumber(task)) · 指令不可用"
+    // Orca's introduction is no title for a conversation; the task it was started with is.
+    func conversationTitle(for task: SettledTask) -> String {
+        guard let title = titles[task.conversationID] else { return "未命名对话" }
+        guard title == OrcaTask.unknown else { return title }
+        return firstTasks[task.conversationID]?.title ?? title
     }
-    func taskNumber(_ task: SettledTask) -> Int { tasks.filter { $0.conversationID == task.conversationID && $0.startedAt < task.startedAt }.count + 1 }
+    func title(for task: SettledTask) -> String { task.title }
     var detailRank: Rank? { guard let selectedRankID else { return nil }; return ranks.first { $0.id == selectedRankID } }
     func toggleDetail(_ id: String) { selectedRankID = selectedRankID == id ? nil : id }
     struct Rank: Identifiable {
@@ -82,7 +126,7 @@ final class UsageAnalysisWindow: NSWindow {
     var ranks: [Rank] {
         if byConversation {
             return Dictionary(grouping: filteredTasks, by: { $0.conversationID + "|" + $0.project }).map { key, tasks in
-                Rank(id: key, title: conversationTitle(for: tasks[0]), detail: "\(tasks.count) 次已结算任务 · " + projectName(tasks[0].project), tokens: tasks.reduce(TokenTally()) { $0 + $1.tokens }, partial: tasks.contains { $0.partial }, instruction: nil)
+                Rank(id: key, title: conversationTitle(for: tasks[0]), detail: "\(tasks.count) 次任务 · " + TaskUsageSummary.projectName(tasks[0].project), tokens: tasks.reduce(TokenTally()) { $0 + $1.tokens }, partial: tasks.contains { $0.partial }, instruction: nil)
             }.sorted { $0.tokens.total > $1.tokens.total }
         }
         let numbers = Dictionary(grouping: tasks, by: \.conversationID).values.reduce(into: [String: Int]()) { result, group in
@@ -91,17 +135,21 @@ final class UsageAnalysisWindow: NSWindow {
         return filteredTasks.sorted { $0.tokens.total > $1.tokens.total }.map { task in
             let number = numbers[task.id] ?? 1
             let date = task.completedAt.formatted(.dateTime.month().day().hour().minute())
-            return Rank(id: task.id, title: title(for: task, number: number), detail: "\(conversationTitle(for: task)) · 任务 \(number) · \(date)" + (task.aborted ? " · 已中止" : "") + " · " + projectName(task.project), tokens: task.tokens, partial: task.partial, instruction: task.instruction)
+            return Rank(id: task.id, title: task.title, detail: "\(conversationTitle(for: task)) · 任务 \(number) · \(date)" + (task.aborted ? " · 已中止" : "") + " · " + TaskUsageSummary.projectName(task.project), tokens: task.tokens, partial: task.partial, instruction: task.instruction)
         }
     }
-    private func projectName(_ path: String) -> String { path.isEmpty ? "未记录项目" : URL(fileURLWithPath: path).lastPathComponent }
+    var emptyText: String {
+        if updatedAt == nil { return "正在整理本机任务记录…" }
+        if fileCount == 0 { return "暂未找到可读取的任务记录" }
+        return selectedProject == nil ? "这段时间没有已结束的任务，可切换时间范围。" : ProjectChoice.nothing
+    }
     static func percentage(_ value: Int64, of total: Int64) -> String {
         let share = TaskUsageSummary.share(value, of: total)
         return share > 0 && share < 0.05 ? "<0.1%" : String(format: "%.1f%%", share)
     }
     static func amount(_ value: Int64) -> String { value.formatted(.number.grouping(.automatic)) }
     static func sample(empty: Bool = false) -> UsageAnalysisModel {
-        let model = UsageAnalysisModel(); model.preview = true
+        let model = UsageAnalysisModel(); model.preview = true; model.fileCount = 1
         if !empty {
             for (project, title, amounts) in [("/Projects/Looppix Meter", "优化透明磨砂与外观设置", [420_000, 180_000, 80_000]), ("/Projects/品牌官网", "制作品牌首页与响应式布局", [200_000, 120_000]), ("/Projects/课程制作", "整理课程讲义", [100_000])] {
                 for (i, amount) in amounts.enumerated() {
@@ -126,77 +174,111 @@ struct UsageAnalysisView: View {
     }
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("用量分析").font(.system(size: meter.scaled(20), weight: .semibold))
-                    Text("按每次具体任务查看 Token").font(.system(size: meter.scaled(11))).foregroundStyle(ink)
+            header
+            Divider()
+            if analysis.tool == .claude {
+                ClaudeAnalysisContent(analysis: analysis, meter: meter)
+            } else {
+                HStack(spacing: 0) {
+                    projectList.frame(width: 200)
+                    Divider()
+                    rankList.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                Spacer()
-                Picker("统计时间", selection: $analysis.days) {
-                    Text("今天").tag(1); Text("近 7 天").tag(7); Text("近 30 天").tag(30); Text("全部").tag(0)
-                }.labelsHidden().frame(width: 108).accessibilityLabel("统计时间")
+                Divider()
+                footer
+            }
+        }.font(.system(size: meter.scaled(13))).background(MeterInk.surface(scheme)).frame(width: 740, height: 600)
+    }
+    private var subtitle: String {
+        if analysis.tool == .claude { return "按项目和日期查看 Token" }
+        return analysis.byConversation ? "按每个对话查看 Token" : "按每次具体任务查看 Token"
+    }
+    private var header: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("用量分析").font(.system(size: meter.scaled(20), weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Text(subtitle).font(.system(size: meter.scaled(11))).foregroundStyle(ink).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Picker("工具", selection: $analysis.tool) {
+                Text("Claude").tag(QuotaToolId.claude); Text("Codex").tag(QuotaToolId.codex)
+            }.labelsHidden().pickerStyle(.segmented).frame(width: 140).accessibilityLabel("工具")
+            Button("分享周报") { meter.onShowWeekly?() }.help("把近 7 天的用量做成一张图片")
+            Picker("统计时间", selection: $analysis.days) {
+                Text("今天").tag(1); Text("近 7 天").tag(7); Text("近 30 天").tag(30); Text("全部").tag(0)
+            }.labelsHidden().frame(width: 108).accessibilityLabel("统计时间")
+            if analysis.tool == .codex {
                 Button { analysis.refresh() } label: { Image(systemName: "arrow.clockwise") }
                     .disabled(analysis.scanning).help("重新扫描本机记录").accessibilityLabel("刷新用量分析")
-            }.padding(.horizontal, 22).frame(height: 78)
-            Divider()
-            HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("项目占比").font(.system(size: meter.scaled(11), weight: .medium)).foregroundStyle(ink).padding(.horizontal, 16).padding(.vertical, 15)
-                    List(selection: $analysis.selectedProject) {
-                        projectRow(name: "全部项目", detail: "按 Codex 工作目录", tokens: analysis.total, share: nil).tag(String?.none)
-                        ForEach(analysis.projects) { project in
-                            projectRow(name: project.name, detail: "\(project.tasks.count) 次任务", tokens: project.total, share: TaskUsageSummary.share(project.total, of: analysis.total)).tag(Optional(project.id)).help(project.id)
-                        }
-                    }.listStyle(.sidebar)
-                }.frame(width: 200)
-                Divider()
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(analysis.selectionTitle).font(.system(size: meter.scaled(17), weight: .semibold)).lineLimit(1).help(analysis.selectedProject ?? "全部项目")
-                            Text(UsageAnalysisModel.amount(analysis.selectionTotal) + " Token · \(analysis.filteredTasks.count) 次任务已结算").font(.system(size: meter.scaled(11))).foregroundStyle(ink).lineLimit(1)
-                        }
-                        Spacer(minLength: 8)
-                        Picker("分项方式", selection: $analysis.byConversation) { Text("按任务").tag(false); Text("按对话").tag(true) }
-                            .labelsHidden().pickerStyle(.segmented).frame(width: 134).accessibilityLabel("分项方式")
-                    }.padding(.horizontal, 20).frame(height: 76)
-                    HStack {
-                        Text("按用量从高到低")
-                        Spacer()
-                        Text(analysis.selectedProject == nil ? "占全部项目 Token" : "占当前项目 Token")
-                    }.font(.system(size: meter.scaled(10))).foregroundStyle(ink).padding(.horizontal, 20).padding(.bottom, 8)
-                    if analysis.ranks.isEmpty {
-                        VStack(spacing: 10) {
-                            Image(systemName: analysis.scanning ? "clock" : "chart.bar.xaxis").font(.system(size: 28)).accessibilityHidden(true)
-                            Text(analysis.scanning && analysis.updatedAt == nil ? "首次整理本机记录…" : "暂无已结算任务").fontWeight(.medium)
-                            Text(analysis.fileCount == 0 ? "未找到可读取的本机任务记录。" : "可切换时间范围；任务完成后会计入。").font(.system(size: meter.scaled(12))).multilineTextAlignment(.center).foregroundStyle(ink)
-                        }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(24)
-                    } else {
-                        List(Array(analysis.ranks.enumerated()), id: \.element.id) { index, row in
-                            Button { analysis.toggleDetail(row.id) } label: { taskRow(row, index: index) }
-                                .buttonStyle(.plain).help(rowHelp(row))
-                                .accessibilityLabel(row.title + "，" + share(row))
-                                .listRowSeparator(.hidden)
-                        }.listStyle(.plain)
-                    }
-                    if let row = analysis.detailRank { instructionDetail(row) }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            Divider()
-            VStack(alignment: .leading, spacing: 6) {
+        }.padding(.horizontal, 22).frame(height: 78)
+    }
+    private var projectList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("项目占比").font(.system(size: meter.scaled(11), weight: .medium)).foregroundStyle(ink).padding(.horizontal, 16).padding(.vertical, 15)
+            List(selection: ProjectChoice.binding(analysis, shown: analysis.selectedProject)) {
+                ProjectRow(meter: meter, name: "全部项目", detail: "按 Codex 工作目录", tokens: analysis.total).tag(ProjectChoice.all)
+                if let idle = analysis.idleProject {
+                    ProjectRow(meter: meter, name: TaskUsageSummary.projectName(idle), detail: ProjectChoice.nothing, tokens: nil)
+                        .tag(ProjectChoice.tag(idle)).help(idle)
+                }
+                ForEach(analysis.projects) { project in
+                    ProjectRow(meter: meter, name: project.name, detail: "\(project.tasks.count) 次任务", tokens: project.total,
+                               share: UsageAnalysisModel.percentage(project.total, of: analysis.total))
+                        .tag(ProjectChoice.tag(project.id)).help(project.id)
+                }
+            }.listStyle(.sidebar)
+        }
+    }
+    private var rankList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(analysis.selectionTitle).font(.system(size: meter.scaled(17), weight: .semibold)).lineLimit(1).help(analysis.selectedProject ?? "全部项目")
+                    if !analysis.filteredTasks.isEmpty {
+                        Text(UsageAnalysisModel.amount(analysis.selectionTotal) + " Token · \(analysis.filteredTasks.count) 次任务已结束").font(.system(size: meter.scaled(11))).foregroundStyle(ink).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                Picker("分项方式", selection: $analysis.byConversation) { Text("按任务").tag(false); Text("按对话").tag(true) }
+                    .labelsHidden().pickerStyle(.segmented).frame(width: 134).accessibilityLabel("分项方式")
+            }.padding(.horizontal, 20).frame(height: 76)
+            if analysis.ranks.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: analysis.updatedAt == nil ? "clock" : "chart.bar.xaxis").font(.system(size: 28)).accessibilityHidden(true)
+                    Text(emptyText).fontWeight(.medium).multilineTextAlignment(.center)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(24)
+            } else {
                 HStack {
-                    if analysis.scanning { ProgressView().controlSize(.mini); Text("正在读取新增记录…") }
-                    else if let date = analysis.updatedAt { Text("更新于 " + date.formatted(.dateTime.hour().minute().second())) }
+                    Text("按用量从高到低")
                     Spacer()
-                    Text(analysis.activeCount > 0 ? "\(analysis.activeCount) 个记录中的任务待结算" : "任务结束后自动结算")
-                }
-                Text("本机输入＋输出 Token（含缓存），不等于会员额度扣减。悬停看指令，点击展开详情。")
-                    .fixedSize(horizontal: false, vertical: true)
-                if analysis.skippedRecords > 0 || analysis.unreadableFiles > 0 || analysis.filteredTasks.contains(where: \.partial) {
-                    Text("部分任务记录不完整，仅统计已知用量。").fixedSize(horizontal: false, vertical: true)
-                }
-            }.font(.system(size: meter.scaled(10.5))).foregroundStyle(ink).padding(.horizontal, 22).padding(.vertical, 12)
-        }.font(.system(size: meter.scaled(13))).background(MeterInk.surface(scheme)).frame(width: 740, height: 600)
+                    Text(analysis.selectedProject == nil ? "占全部项目 Token" : "占当前项目 Token")
+                }.font(.system(size: meter.scaled(10))).foregroundStyle(ink).padding(.horizontal, 20).padding(.bottom, 8)
+                List(Array(analysis.ranks.enumerated()), id: \.element.id) { index, row in
+                    Button { analysis.toggleDetail(row.id) } label: { taskRow(row, index: index) }
+                        .buttonStyle(.plain).help(rowHelp(row))
+                        .accessibilityLabel(row.title + "，" + share(row))
+                        .listRowSeparator(.hidden)
+                }.listStyle(.plain)
+            }
+            if let row = analysis.detailRank { instructionDetail(row) }
+        }
+    }
+    private var emptyText: String { analysis.emptyText }
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                if let date = analysis.updatedAt { Text("更新于 " + date.formatted(.dateTime.hour().minute().second())) }
+                else { ProgressView().controlSize(.mini); Text("正在整理本机记录…") }
+                Spacer()
+                Text(analysis.activeCount > 0 ? "\(analysis.activeCount) 个任务还在进行" : "任务结束后自动计入")
+            }
+            Text("本机输入＋输出 Token（含缓存），不等于会员额度扣减。悬停看指令，点击展开详情。")
+                .fixedSize(horizontal: false, vertical: true)
+            if analysis.skippedRecords > 0 || analysis.unreadableFiles > 0 || analysis.filteredTasks.contains(where: \.partial) {
+                Text("部分任务记录不完整，仅统计已知用量。").fixedSize(horizontal: false, vertical: true)
+            }
+        }.font(.system(size: meter.scaled(10.5))).foregroundStyle(ink).padding(.horizontal, 22).padding(.vertical, 12)
     }
     private func share(_ row: UsageAnalysisModel.Rank) -> String {
         row.partial && row.tokens.total == 0 ? "—" : UsageAnalysisModel.percentage(row.tokens.total, of: analysis.selectionTotal)
@@ -241,16 +323,5 @@ struct UsageAnalysisView: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.padding(.horizontal, 20).padding(.vertical, 12).frame(height: 142).background(Color.primary.opacity(0.025))
          .overlay(alignment: .top) { Divider() }
-    }
-    private func projectRow(name: String, detail: String, tokens: Int64, share: Double?) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(name).font(.system(size: meter.scaled(12), weight: .medium)).lineLimit(1)
-                Spacer(minLength: 4)
-                if let share { Text(String(format: "%.1f%%", share)).monospacedDigit().font(.system(size: meter.scaled(10.5))) }
-            }
-            Text(detail).font(.system(size: meter.scaled(10.5))).foregroundStyle(ink).lineLimit(1)
-            Text(UsageAnalysisModel.amount(tokens) + " Token").font(.system(size: meter.scaled(10.5))).monospacedDigit().foregroundStyle(ink).lineLimit(1)
-        }.padding(.vertical, 8).accessibilityElement(children: .combine)
     }
 }

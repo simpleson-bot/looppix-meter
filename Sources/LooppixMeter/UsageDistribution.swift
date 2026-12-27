@@ -20,32 +20,57 @@ struct UsageDistribution: Equatable {
     var total: Int64 = 0
     var message = ""
     var partial = false
+    var isClaude = false
     static let loading = UsageDistribution(message: "正在整理本机任务记录…")
-    static let empty = UsageDistribution(message: "近 7 天暂无已结算用量")
+    static let empty = UsageDistribution(message: "近 7 天没有已结束的任务")
     static let unavailable = UsageDistribution(message: "暂未找到可读取的任务记录")
     func parts(_ grouping: UsageGrouping) -> [Part] { grouping == .projects ? projects : tasks }
-    var help: String { "近 7 天 · 本机已结算任务的输入与输出 Token（含缓存输入）。不是会员额度扣减比例。" + (partial ? "部分记录不完整，仅统计已知用量。" : "") }
-    @MainActor static func make(tasks: [SettledTask], titles: [String: String], now: Date, fileCount: Int, calendar: Calendar = .current) -> UsageDistribution {
+    var help: String {
+        if isClaude {
+            return "近 7 天 · 本机 Claude Code 记录，不等于会员额度。\n总量＝输入＋缓存写入＋缓存读取＋输出，网页版和其他电脑不算。"
+        }
+        let text = "近 7 天 · 本机输入＋输出 Token（含缓存），不等于会员额度扣减。"
+        return text + (partial ? "部分记录读不到，只统计了已知用量。" : "")
+    }
+    private static func compact(_ parts: [Part]) -> [Part] {
+        guard parts.count > 4 else { return parts }
+        let rest = parts.dropFirst(3)
+        let tokens = rest.reduce(Int64(0)) { $0 + $1.tokens }
+        return Array(parts.prefix(3)) + [Part(id: "other", title: "其他（\(rest.count) 项）", tokens: tokens, help: "点击查看全部排名。", isOther: true)]
+    }
+    // Claude Code writes down no tasks, only folders and days.
+    @MainActor static func make(claude: ClaudeUsageState, gap: String?, now: Date) -> UsageDistribution {
+        var result = UsageDistribution(message: gap ?? "", partial: claude.incomplete, isClaude: true)
+        guard gap == nil, let rows = claude.result?.rows else { return result }
+        let recent = ClaudeUsageSummary.filter(rows, days: 7, now: now)
+        let parts = ClaudeUsageSummary.projects(recent).filter { $0.total > 0 }.map { project in
+            Part(id: project.id, title: project.name, tokens: project.total,
+                 help: project.id + "\n" + UsageAnalysisModel.amount(Int64(project.messages)) + " 条回复")
+        }
+        result.projects = compact(parts)
+        result.total = parts.reduce(Int64(0)) { $0 + $1.tokens }
+        return result
+    }
+    @MainActor static func make(tasks: [SettledTask], titles: [String: String], now: Date, fileCount: Int, recordsMissing: Bool = false, calendar: Calendar = .current) -> UsageDistribution {
         let since = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: now)) ?? .distantPast
         let windowTasks = tasks.filter { $0.completedAt >= since && $0.completedAt <= now }
         let recent = windowTasks.filter { $0.tokens.total > 0 }
         let total = recent.reduce(Int64(0)) { $0 + $1.tokens.total }
-        guard total > 0 else { return fileCount == 0 ? .unavailable : .empty }
-        func compact(_ parts: [Part]) -> [Part] {
-            guard parts.count > 4 else { return parts }
-            let rest = parts.dropFirst(3)
-            return Array(parts.prefix(3)) + [Part(id: "other", title: "其他（\(rest.count) 项）", tokens: rest.reduce(0) { $0 + $1.tokens }, help: "点击查看全部排名。", isOther: true)]
+        let partial = recordsMissing || windowTasks.contains(where: \.partial)
+        guard total > 0 else {
+            var nothing = fileCount == 0 ? UsageDistribution.unavailable : UsageDistribution.empty
+            nothing.partial = partial
+            return nothing
         }
         let projects = TaskUsageSummary.projects(recent, since: since).map { project in
-            Part(id: project.id, title: project.name, tokens: project.total, help: (project.id.isEmpty ? "未记录项目目录" : project.id) + "\n\(project.tasks.count) 次已结算任务")
+            Part(id: project.id, title: project.name, tokens: project.total, help: (project.id.isEmpty ? "未记录项目目录" : project.id) + "\n\(project.tasks.count) 次任务已结束")
         }
         let ranked = recent.sorted { $0.tokens.total == $1.tokens.total ? $0.id < $1.id : $0.tokens.total > $1.tokens.total }.map { task in
-            let title = task.instruction.flatMap { $0.title.isEmpty ? nil : $0.title } ?? "任务指令不可用"
-            let project = task.project.isEmpty ? "未记录项目" : URL(fileURLWithPath: task.project).lastPathComponent
+            let project = TaskUsageSummary.projectName(task.project)
             let instruction = task.instruction.map { $0.text + ($0.truncated ? "\n（仅保留前 1200 字）" : "") } ?? "这条旧记录没有可靠关联的指令。"
-            return Part(id: task.id, title: title, tokens: task.tokens.total, help: project + " · " + (titles[task.conversationID] ?? "未命名对话") + "\n" + task.completedAt.formatted(.dateTime.month().day().hour().minute()) + "\n" + instruction)
+            return Part(id: task.id, title: task.title, tokens: task.tokens.total, help: project + " · " + (titles[task.conversationID] ?? "未命名对话") + "\n" + task.completedAt.formatted(.dateTime.month().day().hour().minute()) + "\n" + instruction)
         }
-        return UsageDistribution(projects: compact(projects), tasks: compact(ranked), total: total, partial: windowTasks.contains(where: \.partial))
+        return UsageDistribution(projects: compact(projects), tasks: compact(ranked), total: total, partial: partial)
     }
     @MainActor static var sample: UsageDistribution {
         let sample = UsageAnalysisModel.sample()
