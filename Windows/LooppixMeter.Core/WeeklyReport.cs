@@ -24,14 +24,14 @@ public sealed record WeeklyComparison(long PreviousTokens,double ChangePercent) 
 }
 
 public sealed record WeeklyReport(
-    QuotaToolId Source,
+    IReadOnlyList<QuotaToolId> Sources,
     DateOnly StartDate,
     DateOnly EndDate,
     long TotalTokens,
     long InputTokens,
     long CachedTokens,
     long OutputTokens,
-    int TaskCount,
+    int? TaskCount,
     int ActiveDays,
     IReadOnlyList<WeeklyReportDay> Days,
     WeeklyReportDay PeakDay,
@@ -41,7 +41,13 @@ public sealed record WeeklyReport(
     bool IsIncomplete,
     bool IsSparse,
     bool ProjectNamesShown) {
-    public string SourceName=>Source.DisplayName();
+    // Always Claude first, as everywhere else.
+    public QuotaToolId Source=>Sources[0];
+    public string SourceName=>string.Join(" 和 ",Sources.Select(x=>x.DisplayName()));
+    // Whose records on this computer were counted. For Claude that is Claude Code only, not the web site or the app.
+    public string RecordsName=>string.Join(" 和 ",Sources.Select(x=>x==QuotaToolId.Claude?"Claude Code":x.DisplayName()));
+    // Only Codex records have tasks that could be incomplete.
+    public string IncompleteText=>(Sources is [QuotaToolId.Codex]?"部分任务记录不完整":"部分记录不完整")+"，只统计了已知用量";
     public (string Number,string Unit) HeroNumber=>WeeklyNumbers.Split(TotalTokens);
     public string TotalTokensText=>WeeklyNumbers.Format(TotalTokens);
     public string DateRangeText=>StartDate.Year!=EndDate.Year
@@ -110,40 +116,81 @@ public static class WeeklyReportBuilder {
         QuotaToolId source=QuotaToolId.Codex,
         int unreadableFiles=0,
         int skippedRecords=0) {
-        var tz=timeZone??TimeZoneInfo.Local;
-        var reference=now??DateTimeOffset.Now;
-        var localNow=TimeZoneInfo.ConvertTime(reference,tz);
-        var endDate=DateOnly.FromDateTime(localNow.DateTime);
-        var startDate=endDate.AddDays(-6);
-        var prevEndDate=startDate.AddDays(-1);
-        var prevStartDate=startDate.AddDays(-7);
+        var week=new Week(now,timeZone);
+        return Build([Records(tasks,week,source,unreadableFiles>0||skippedRecords>0)],week,showProjectNames);
+    }
 
-        var deduped=UsageIndex.Deduplicate(tasks);
-        var valid=new List<(SettledTask Task,DateOnly Date)>();
-        DateTimeOffset? earliest=null;
-        foreach(var task in deduped) {
-            if(task.Completed>reference)continue;
-            if(earliest is null||task.Completed<earliest.Value)earliest=task.Completed;
-            var localDate=DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(task.Completed,tz).DateTime);
-            valid.Add((task,localDate));
+    // The chosen tools together; null leaves a tool out. Claude Code keeps no tasks, so with it the report has no task count.
+    public static WeeklyReportResult Build(
+        ClaudeUsageResult? claude,
+        IndexResult? codex,
+        bool showProjectNames=false,
+        DateTimeOffset? now=null,
+        TimeZoneInfo? timeZone=null) {
+        var week=new Week(now,timeZone);
+        var sources=new List<Source>();
+        if(claude is not null)sources.Add(Records(claude,week));
+        if(codex is not null)sources.Add(Records(codex.Tasks,week,QuotaToolId.Codex,codex.Unreadable>0||codex.Skipped>0));
+        return Build(sources,week,showProjectNames);
+    }
+
+    // What one tool used in one project on one day, whatever its records look like.
+    readonly record struct Row(DateOnly Date,string Project,long Input,long Cached,long Output) {
+        public long Total=>Input+Output;
+    }
+    // WholePrevious: the records reach back to the start of the previous week, so that week is not just a part of itself.
+    sealed record Source(QuotaToolId Tool,List<Row> Rows,int? Tasks,bool WholePrevious,bool Incomplete);
+    sealed class Week {
+        public readonly DateTimeOffset Now;
+        public readonly TimeZoneInfo Zone;
+        public readonly DateOnly Start,End;
+        public DateOnly PreviousStart=>Start.AddDays(-7);
+        public Week(DateTimeOffset? now,TimeZoneInfo? zone) {
+            Zone=zone??TimeZoneInfo.Local;Now=now??DateTimeOffset.Now;
+            End=DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Now,Zone).DateTime);Start=End.AddDays(-6);
         }
+        public bool Has(DateOnly date)=>date>=Start&&date<=End;
+        public bool PreviousHas(DateOnly date)=>date>=PreviousStart&&date<Start;
+    }
 
-        var currentTasks=valid.Where(x=>x.Date>=startDate&&x.Date<=endDate).ToList();
-        var totalTokens=currentTasks.Sum(x=>x.Task.Tokens.Total);
+    static Source Records(IEnumerable<SettledTask> tasks,Week week,QuotaToolId tool,bool unread) {
+        var rows=new List<Row>();
+        DateTimeOffset? earliest=null;
+        var count=0;
+        var partial=false;
+        foreach(var task in UsageIndex.Deduplicate(tasks)) {
+            if(task.Completed>week.Now)continue;
+            if(earliest is null||task.Completed<earliest.Value)earliest=task.Completed;
+            var date=DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(task.Completed,week.Zone).DateTime);
+            rows.Add(new(date,task.Project,task.Tokens.Input,Math.Min(task.Tokens.Input,task.Tokens.Cached),task.Tokens.Output));
+            if(!week.Has(date))continue;
+            count++;
+            partial|=task.Partial;
+        }
+        return new(tool,rows,count,earliest<=StartOfDay(week.PreviousStart,week.Zone),partial||unread);
+    }
+    // Claude rows carry local dates only: a record on the first day itself does not prove that the day is whole.
+    static Source Records(ClaudeUsageResult claude,Week week)=>new(QuotaToolId.Claude,
+        claude.Rows.Select(x=>new Row(x.Day,x.Project,x.Tokens.Input,x.Tokens.CacheRead,x.Tokens.Output)).ToList(),
+        null,claude.Rows.Any(x=>x.Day<week.PreviousStart),claude.Incomplete);
+
+    // Codex alone keeps telling paths apart exactly, as its other lists do. Otherwise two spellings of one Windows folder are one project.
+    static string Folder(string path)=>(path.StartsWith(@"\\?\")?path[4..]:path).Replace('/','\\').TrimEnd('\\').ToUpperInvariant();
+
+    static WeeklyReportResult Build(List<Source> sources,Week week,bool showProjectNames) {
+        var startDate=week.Start;
+        var current=sources.SelectMany(x=>x.Rows).Where(x=>week.Has(x.Date)).ToList();
+        var totalTokens=current.Sum(x=>x.Total);
         if(totalTokens<=0)return WeeklyReportResult.Empty;
 
         long inputTokens=0,cachedTokens=0,outputTokens=0;
         var dayTotals=new long[7];
-        var partialInWindow=false;
-        foreach(var (task,date) in currentTasks) {
-            inputTokens+=task.Tokens.Input;
-            cachedTokens+=Math.Min(task.Tokens.Input,task.Tokens.Cached);
-            outputTokens+=task.Tokens.Output;
-            partialInWindow|=task.Partial;
-            var index=date.DayNumber-startDate.DayNumber;
-            if((uint)index<7)dayTotals[index]+=task.Tokens.Total;
+        foreach(var row in current) {
+            inputTokens+=row.Input;
+            cachedTokens+=row.Cached;
+            outputTokens+=row.Output;
+            dayTotals[row.Date.DayNumber-startDate.DayNumber]+=row.Total;
         }
-        cachedTokens=Math.Min(inputTokens,cachedTokens);
 
         var peakIndex=0;
         for(var i=1;i<7;i++)if(dayTotals[i]>dayTotals[peakIndex])peakIndex=i;
@@ -156,10 +203,16 @@ public static class WeeklyReportBuilder {
         }
 
         // Group by full directory path so identically named folders under different roots remain distinct.
-        var grouped=currentTasks
-            .Where(x=>x.Task.Tokens.Total>0)
-            .GroupBy(x=>x.Task.Project,StringComparer.Ordinal)
-            .Select(g=>(Path:g.Key,Total:g.Sum(x=>x.Task.Tokens.Total)))
+        // One folder in several spellings is named by the most used one.
+        var exact=sources.All(x=>x.Tool==QuotaToolId.Codex);
+        var grouped=current
+            .Where(x=>x.Total>0)
+            .GroupBy(x=>x.Project,StringComparer.Ordinal)
+            .Select(g=>(Path:g.Key,Total:g.Sum(x=>x.Total)))
+            .OrderByDescending(x=>x.Total)
+            .ThenBy(x=>x.Path,StringComparer.Ordinal)
+            .GroupBy(x=>exact?x.Path:Folder(x.Path),StringComparer.Ordinal)
+            .Select(g=>(g.First().Path,Total:g.Sum(x=>x.Total)))
             .OrderByDescending(x=>x.Total)
             .ThenBy(x=>x.Path,StringComparer.Ordinal)
             .ToList();
@@ -180,9 +233,8 @@ public static class WeeklyReportBuilder {
         }
 
         WeeklyComparison? comparison=null;
-        var prevWeekStart=StartOfDay(prevStartDate,tz);
-        if(earliest is {} first&&first<=prevWeekStart) {
-            var previousTotal=valid.Where(x=>x.Date>=prevStartDate&&x.Date<=prevEndDate).Sum(x=>x.Task.Tokens.Total);
+        if(sources.All(x=>x.WholePrevious)) {
+            var previousTotal=sources.SelectMany(x=>x.Rows).Where(x=>week.PreviousHas(x.Date)).Sum(x=>x.Total);
             if(previousTotal>0) {
                 var change=(totalTokens-previousTotal)/(double)previousTotal*100.0;
                 comparison=new(previousTotal,change);
@@ -190,11 +242,11 @@ public static class WeeklyReportBuilder {
         }
 
         var cachedShare=Math.Clamp(UsageSummary.Share(cachedTokens,totalTokens),0,100);
-        var taskCount=currentTasks.Count;
+        int? taskCount=sources.Any(x=>x.Tasks is null)?null:sources.Sum(x=>x.Tasks);
         var report=new WeeklyReport(
-            Source:source,
+            Sources:sources.Select(x=>x.Tool).ToArray(),
             StartDate:startDate,
-            EndDate:endDate,
+            EndDate:week.End,
             TotalTokens:totalTokens,
             InputTokens:inputTokens,
             CachedTokens:cachedTokens,
@@ -206,7 +258,7 @@ public static class WeeklyReportBuilder {
             CachedSharePercent:cachedShare,
             Projects:projectList.AsReadOnly(),
             Comparison:comparison,
-            IsIncomplete:partialInWindow||unreadableFiles>0||skippedRecords>0,
+            IsIncomplete:sources.Any(x=>x.Incomplete),
             IsSparse:taskCount<3||activeDays<=1,
             ProjectNamesShown:showProjectNames);
         return new(WeeklyReportStatus.Ready,report);

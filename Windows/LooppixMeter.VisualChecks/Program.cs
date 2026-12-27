@@ -556,6 +556,7 @@ void Interactions(){
  SettingsPage();
  SettingsBack();
  WeeklyPicture();
+ WeeklySources();
  Comparing();
  SettingsPlace();
  Updates();
@@ -974,6 +975,45 @@ void Comparing(){
  c.DemoClock+=TimeSpan.FromMinutes(5);w.Refresh();Jobs();By<Button>("compare-clear").Focus(NavigationMethod.Tab);Hit(Key.Enter,PhysicalKey.Enter);Check(c.PurityComparisons.Count==0&&Part().Length==0&&c.Purity.Result is not null&&Focus()=="purity-check","clear leaves the result, focus "+Focus());
  Hit(Key.Escape,PhysicalKey.Escape);Check(!w.PurityOpen&&w.IsVisible,"esc leaves the page as before");c.Changed-=Changed;w.Close();app.PrepareVisualCheck();
 }
+// Whose records the weekly picture is about: both, Claude or Codex. What is chosen counts for this window only.
+void WeeklySources(){
+ void Jobs(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}
+ var c=app.Controller;WeeklyWindow w=null!;RadioButton From(string id)=>w.GetVisualDescendants().OfType<RadioButton>().First(b=>AutomationProperties.GetAutomationId(b)=="weekly-from-"+id);
+ string State()=>string.Join(' ',new[]{"All","Claude","Codex"}.Select(id=>id+(From(id).IsEnabled?"":"-")+(From(id).IsChecked==true?"*":"")));
+ string Said()=>AutomationProperties.GetName(w.GetVisualDescendants().OfType<Image>().First(i=>AutomationProperties.GetAutomationId(i)=="weekly-picture"))??"";
+ string? Text(string id)=>w.GetVisualDescendants().OfType<TextBlock>().First(t=>AutomationProperties.GetAutomationId(t)==id) is {IsVisible:true} t?t.Text:null;
+ void Open(string codex,string? claude){w=Scenes.Weekly(app,codex,claude:claude);c=app.Controller;w.Show();Jobs();}
+ string[] Words(WeeklyReport r)=>WeeklyCard.Build(r,false).GetLogicalDescendants().OfType<TextBlock>().Select(t=>t.Text??"").ToArray();
+ // The start depends on who has figures; what has none cannot be chosen and says why.
+ foreach(var (codex,claude,state) in new[]{("weekly","ready","All* Claude Codex"),("weekly","quiet","All- Claude- Codex*"),("weekly","none","All- Claude- Codex*"),("weekly","busy","All- Claude- Codex*"),("weekly-none","ready","All- Claude* Codex-"),("weekly-none","quiet","All- Claude- Codex-")}){
+  Open(codex,claude);Check(State()==state,$"weekly sources with {codex}/{claude}: {State()}");
+  Check(new[]{"All","Claude","Codex"}.All(id=>From(id).IsEnabled==(ToolTip.GetTip(From(id)) is null)&&(From(id).IsEnabled||ToolTip.GetShowOnDisabled(From(id)))),"what cannot be chosen says why");w.Close();}
+ Open("weekly",null);Check(State()=="All- Claude- Codex*"&&ToolTip.GetTip(From("Claude")) as string=="Claude：没有找到 Claude Code","without Claude it is the Codex picture as before");w.Close();
+ // Nothing at all, and nothing yet.
+ Open("weekly-none","quiet");Check(Text("weekly-reason")=="近 7 天没有用量，还不能做周报。","neither has figures");c.DemoClaudeUsage=Demo.ClaudeUse("busy");w.Refresh();Jobs();Check(Text("weekly-reason")!.StartsWith("正在整理"),"still reading");
+ c.DemoClaudeUsage=Demo.ClaudeUse("ready");w.Refresh();Jobs();Check(State()=="All- Claude* Codex-"&&Text("weekly-reason") is null,"figures arriving in the open window");w.Close();
+ // Choosing: each source has its own picture and file name; the choice stays while records change and is gone with the window.
+ Open("weekly","ready");var saved=new List<(string Name,byte[] Png)>();w.ToFile=(n,b)=>{saved.Add((n,b));return Task.FromResult(true);};
+ foreach(var id in new[]{"All","Claude","Codex"}){From(id).IsChecked=true;Jobs();w.Save();}
+ Check(saved.Select(s=>s.Name).SequenceEqual(new[]{"claude-codex","claude","codex"}.Select(x=>$"looppix-{x}-weekly-{DateTime.Today:yyyyMMdd}.png"))&&saved.Select(s=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(s.Png))).Distinct().Count()==3,"file names "+string.Join(",",saved.Select(s=>s.Name)));
+ var codexAlone=WeeklyCard.Png(WeeklyCard.Draw(WeeklyReportBuilder.Build(c.Usage).Report!,app.Dark));Check(saved[2].Png.SequenceEqual(codexAlone),"the Codex picture is the one it was before");
+ From("Claude").IsChecked=true;Jobs();Check(Said().Contains("，Claude，2160 万 Token")&&!Said().Contains("任务"),"claude spoken without tasks: "+Said());
+ c.Usage=Demo.Tasks();w.Refresh();Jobs();Check(State()=="All Claude* Codex","new records keep the choice");
+ c.DemoClaudeUsage=Demo.ClaudeUse("busy");w.Refresh();Jobs();Check(State()=="All- Claude- Codex*","a choice without figures gives way");c.DemoClaudeUsage=Demo.ClaudeUse("ready");w.Refresh();Jobs();Check(State()=="All Claude* Codex","and comes back with them");
+ c.SetClaudeEnabled(false);w.Refresh();Jobs();Check(State()=="All- Claude- Codex*"&&ToolTip.GetTip(From("Claude")) as string=="Claude：已关闭 Claude 读取","switched off in between");w.Close();
+ Open("weekly","ready");Check(State()=="All* Claude Codex"&&w.GetVisualDescendants().OfType<CheckBox>().Single().IsChecked==true,"next time both again, names hidden");
+ // A text size change rebuilds the window and keeps the choice.
+ From("Claude").IsChecked=true;Jobs();c.Prefs.FontSize="extraLarge";w.Refresh();Jobs();Check(State()=="All Claude* Codex","choice survives a rebuild");c.Prefs.FontSize="standard";
+ c.DemoClaudeUsage=Demo.ClaudeUse("partial");w.Refresh();Jobs();Check(Text("weekly-hint")=="部分记录不完整，只统计了已知用量，图上也写明了。","incomplete Claude records");
+ From("Codex").IsChecked=true;Jobs();Check(Text("weekly-hint") is null,"which do not touch the Codex picture");w.Close();
+ // The words on the picture, also with the longest possible line at the bottom.
+ var use=Demo.ClaudeUse("partial").Result!;var tasks=Demo.Weekly();
+ foreach(var (r,name,records) in new[]{(WeeklyReportBuilder.Build(use,tasks).Report!,"Claude 和 Codex","Claude Code 和 Codex"),(WeeklyReportBuilder.Build(use,null).Report!,"Claude","Claude Code"),(WeeklyReportBuilder.Build(null,tasks).Report!,"Codex","Codex")}){
+  var words=Words(r);var alone=name=="Codex";Check(words.Contains($"我这周用 {name} 处理了")&&words.Contains($"只统计本机 {records}，含缓存 {r.CachedShareText}，不等于会员额度")&&words.Contains("次任务")==alone&&words.Contains("天在用")&&words.Contains("部分记录不完整，只统计了已知用量")!=alone,"weekly words "+name);
+  foreach(var dark in new[]{false,true}){var host=new Window{Width=1080,Height=1350,SizeToContent=SizeToContent.Manual,Content=WeeklyCard.Build(r with{CachedSharePercent=100},dark)};host.Show();Jobs();foreach(var problem in Layout.Problems(host))Check(false,$"weekly card {name} {dark}: {problem}");checks++;host.Close();}
+ }
+ app.PrepareVisualCheck();
+}
 // The weekly picture: always the same pixels, hidden names by default, nothing private in the file, and both ways out.
 void WeeklyPicture(){
  void Jobs(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}
@@ -1196,7 +1236,10 @@ static class Scenes {
   var sites=Demo.PurityScene("partial").Result!.Sites;foreach(var i in new[]{4,0,3,5,1,2}.Take(done)){var step=Demo.Step(sites[i]);c.DemoReport!(country is null||step.LatencyMs is null?step:step with{LatencyMs=4999,CountryCode=country});}
   return Panel(app,true);
  }
- static WeeklyWindow Weekly(MeterApp app,string scene,bool names=false){Fresh(app);app.Controller.Usage=Demo.Weekly(scene);var w=new WeeklyWindow(app);if(names)w.GetLogicalDescendants().OfType<CheckBox>().Single().IsChecked=false;return After(app,w);}
+ // claude: which made-up Claude records there are besides those of Codex; from: the source chosen by the user.
+ public static WeeklyWindow Weekly(MeterApp app,string scene,bool names=false,string? claude=null,string? from=null){
+  if(claude is null)Fresh(app);else{Claude(app,"ready");app.Controller.DemoClaudeUsage=Demo.ClaudeUse(claude);}
+  app.Controller.Usage=Demo.Weekly(scene);var w=new WeeklyWindow(app);if(from is not null)w.GetLogicalDescendants().OfType<RadioButton>().Single(b=>AutomationProperties.GetAutomationId(b)=="weekly-from-"+from).IsChecked=true;if(names)w.GetLogicalDescendants().OfType<CheckBox>().Single().IsChecked=false;return After(app,w);}
  // One tool's records in the analysis window, or a Claude page with other records than usual.
  public static AnalysisWindow Analysis(MeterApp app,string scene,QuotaToolId tool=QuotaToolId.Claude,string? project=null){
   Claude(app,"ready");var c=app.Controller;if(scene=="off")c.SetClaudeEnabled(false);else c.DemoClaudeUsage=Demo.ClaudeUse(scene);c.Usage=Demo.Weekly(scene=="partial"?"weekly-partial":"weekly");
@@ -1256,6 +1299,13 @@ static class Scenes {
   ("weekly-names",()=>Weekly(app,"weekly",names:true)),
   ("weekly-partial",()=>Weekly(app,"weekly-partial")),
   ("weekly-none",()=>Weekly(app,"weekly-none")),
+  ("weekly-all",()=>Weekly(app,"weekly",claude:"ready")),
+  ("weekly-all-names",()=>Weekly(app,"weekly",names:true,claude:"ready")),
+  ("weekly-all-partial",()=>Weekly(app,"weekly",claude:"partial")),
+  ("weekly-claude",()=>Weekly(app,"weekly",claude:"ready",from:"Claude")),
+  ("weekly-codex",()=>Weekly(app,"weekly",claude:"ready",from:"Codex")),
+  ("weekly-only-claude",()=>Weekly(app,"weekly-none",claude:"ready")),
+  ("weekly-nothing",()=>Weekly(app,"weekly-none",claude:"quiet")),
   ("settings-tools",()=>new SettingsWindow(app)),
   ("settings-full",()=>new SettingsWindow(app)),
   ("settings-full-advanced",()=>Advanced(app)),
@@ -1424,7 +1474,8 @@ static class OwnerPreview {
   Directory.CreateDirectory(folder);var only=Option("--only");
   foreach(var theme in new[]{"dark","light"})foreach(var (file,scene,size) in new[]{
    ("1-Claude页","claude-ready","standard"),("2-Claude页-没有记录","claude-tokens-none","standard"),("3-Claude页-部分记录读不到","claude-tokens-partial","standard"),("4-Claude页-额度读不到","claude-login","standard"),
-   ("5-用量分析-Claude","analysis-claude-ready","standard"),("6-用量分析-Claude-选中项目","analysis-claude-project","standard"),("7-用量分析-Claude-已关闭读取","analysis-claude-off","standard"),("8-用量分析-Codex","analysis-codex","standard"),("9-用量分析-Claude-最大字号","analysis-claude-partial","extraLarge")}){
+   ("5-用量分析-Claude","analysis-claude-ready","standard"),("6-用量分析-Claude-选中项目","analysis-claude-project","standard"),("7-用量分析-Claude-已关闭读取","analysis-claude-off","standard"),("8-用量分析-Codex","analysis-codex","standard"),("9-用量分析-Claude-最大字号","analysis-claude-partial","extraLarge"),
+   ("10-周报-全部","weekly-all","standard"),("11-周报-Claude","weekly-claude","standard"),("12-周报-Codex","weekly-codex","standard"),("13-周报-全部-记录不完整-最大字号","weekly-all-partial","extraLarge")}){
    if(only is not null&&!only.Split(',').Contains(file.Split('-')[0]))continue;
    var p=app.Controller.Prefs;p.Theme=theme;p.FontSize=size;p.Background="solid";app.ApplyTheme();Dispatcher.UIThread.RunJobs();
    var window=Scenes.All(app).First(x=>x.Name==scene).Open();window.SetRenderScaling(2);window.Show();Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(20);Dispatcher.UIThread.RunJobs();

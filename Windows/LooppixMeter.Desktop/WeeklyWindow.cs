@@ -12,8 +12,10 @@ using System.Globalization;
 namespace LooppixMeter.Desktop;
 // Shows the very picture that is copied or saved. Nothing chosen here is remembered: names are hidden again next time.
 sealed class WeeklyWindow:Window {
-    readonly MeterApp app;bool hide=true;bool? dark;
-    (bool Dark,double Font)? built;(IndexResult Usage,DateTimeOffset? Indexed,DateTime Day,bool Hide,bool Dark)? drawn;
+    enum Pick { All,Claude,Codex }
+    // Null until the user chooses: then both tools when both have figures, otherwise the one that has.
+    readonly MeterApp app;bool hide=true;bool? dark;Pick? pick;bool syncing;readonly Dictionary<Pick,RadioButton> picks=[];
+    (bool Dark,double Font)? built;(IndexResult Usage,DateTimeOffset? Indexed,ClaudeUsageState Claude,string? Gap,DateTime Day,Pick? Pick,bool Hide,bool Dark)? drawn;
     Image view=null!;Border frame=null!;TextBlock reason=null!,hint=null!,status=null!;Button copy=null!,save=null!;DispatcherTimer? fade;
     WeeklyReport? report;internal RenderTargetBitmap? Picture {get;private set;}
     internal TimeSpan FadeAfter=TimeSpan.FromSeconds(2.5);
@@ -25,15 +27,29 @@ sealed class WeeklyWindow:Window {
         KeyDown+=(_,e)=>{if(e.Key==Key.Escape){e.Handled=true;Close();}};Closed+=(_,_)=>fade?.Stop();Refresh();
     }
     bool PictureDark=>dark??app.Dark;
-    internal string FileName=>$"looppix-{report!.SourceName.ToLowerInvariant()}-weekly-{report.EndDate.ToString("yyyyMMdd",CultureInfo.InvariantCulture)}.png";
+    internal string FileName=>$"looppix-{string.Join("-",report!.Sources).ToLowerInvariant()}-weekly-{report.EndDate.ToString("yyyyMMdd",CultureInfo.InvariantCulture)}.png";
     public void Refresh(){
         var look=(app.Dark,app.Controller.Prefs.FontScale);if(built!=look){Build();built=look;drawn=null;}
-        var m=app.Controller;var now=DateTimeOffset.Now;var key=(m.Usage,m.IndexedAt,now.Date,hide,PictureDark);if(drawn==key)return;drawn=key;
-        report=WeeklyReportBuilder.Build(m.Usage,showProjectNames:!hide,now:now).Report;Picture=report is null?null:WeeklyCard.Draw(report,PictureDark);
+        var m=app.Controller;var now=DateTimeOffset.Now;var claude=m.ClaudeUsage;var gap=m.ClaudeUsageGap(7,now);var key=(m.Usage,m.IndexedAt,claude,gap,now.Date,pick,hide,PictureDark);if(drawn==key)return;drawn=key;
+        WeeklyReport? Of(Pick which)=>WeeklyReportBuilder.Build(which==Pick.Codex?null:claude.Result,which==Pick.Claude?null:m.Usage,!hide,now).Report;
+        var codexGap=WeeklyReportBuilder.Build(m.Usage,now:now).HasData?null:m.IndexedAt is null?"正在整理本机任务记录…":m.Usage.Files==0?"没有找到 Codex 任务记录":"近 7 天没有已结束的任务";
+        var usable=new[]{Pick.All,Pick.Claude,Pick.Codex}.Where(p=>(p==Pick.Codex||gap is null)&&(p==Pick.Claude||codexGap is null)).ToArray();
+        // A choice that has lost its figures gives way until they are back.
+        var shown=pick is {} chosen&&usable.Contains(chosen)?chosen:usable.Cast<Pick?>().FirstOrDefault();
+        syncing=true;
+        foreach(var (which,button) in picks){
+            button.IsEnabled=usable.Contains(which);button.IsChecked=which==shown;
+            var why=button.IsEnabled?null:which==Pick.Claude?"Claude："+gap:which==Pick.Codex?"Codex："+codexGap:"Claude 和 Codex 都有用量时才能合在一起";
+            ToolTip.SetTip(button,why);AutomationProperties.SetHelpText(button,why??"");
+        }
+        syncing=false;
+        report=shown is {} source?Of(source):null;Picture=report is null?null:WeeklyCard.Draw(report,PictureDark);
         view.Source=Picture;frame.IsVisible=copy.IsEnabled=save.IsEnabled=report is not null;
-        AutomationProperties.SetName(view,report is null?"":$"周报预览，{report.DateRangeText}，{report.TotalTokensText} Token，{report.TaskCount} 次任务");
-        reason.IsVisible=report is null;reason.Text=m.IndexedAt is null?"正在整理本机任务记录，稍后会显示在这里。":m.Usage.Files==0?"暂未找到可读取的任务记录，还不能做周报。":"近 7 天没有已结束任务的用量，还不能做周报。";
-        hint.Text=report switch{{IsIncomplete:true}=>"部分任务记录不完整，只统计了已知用量，图上也写明了。",{IsSparse:true}=>"这周的记录还比较少，过几天再分享会更完整。",_=>""};hint.IsVisible=hint.Text!="";
+        AutomationProperties.SetName(view,report is null?"":$"周报预览，{report.DateRangeText}，{report.SourceName}，{report.TotalTokensText} Token{(report.TaskCount is {} tasks?$"，{tasks} 次任务":"")}");
+        reason.IsVisible=report is null;
+        // Still being read counts first; "nothing found" only when that is true of both tools.
+        reason.Text=m.IndexedAt is null||m.Claude.Enabled&&claude.Result is null?"正在整理本机记录，稍后会显示在这里。":m.Usage.Files==0&&(claude.Result?.Files??0)==0?"暂未找到可读取的 Claude 或 Codex 记录，还不能做周报。":"近 7 天没有用量，还不能做周报。";
+        hint.Text=report switch{{IsIncomplete:true}=>report.IncompleteText+"，图上也写明了。",{IsSparse:true}=>"这周的记录还比较少，过几天再分享会更完整。",_=>""};hint.IsVisible=hint.Text!="";
     }
     void Build(){
         var secondary=Ui.Secondary(app.Dark);var font=app.Controller.Prefs.FontScale;Background=Ui.Brush(Ui.Surface(app.Dark));
@@ -50,9 +66,16 @@ sealed class WeeklyWindow:Window {
         // Keeps its line while empty, so that nothing moves when a message comes and goes.
         status=Ui.Wrapped(app,"",11,secondary);status.MinHeight=17*font;status.TextAlignment=TextAlignment.Center;AutomationProperties.SetLiveSetting(status,AutomationLiveSetting.Polite);AutomationProperties.SetAutomationId(status,"weekly-status");
         var bottom=new StackPanel{Spacing=8,Margin=new Thickness(0,10,0,0),Children={Ui.Row(hidden,tones),hint,buttons,status}};
-        var title=Ui.Text(app,"分享周报",18,true);AutomationProperties.SetHeadingLevel(title,1);title.Margin=new Thickness(0,0,0,12);
-        DockPanel.SetDock(title,Dock.Top);DockPanel.SetDock(bottom,Dock.Bottom);
-        Content=new DockPanel{Margin=new Thickness(22,16,22,8),Children={title,bottom,new Panel{Children={frame,reason}}}};
+        var title=Ui.Text(app,"分享周报",18,true);AutomationProperties.SetHeadingLevel(title,1);
+        picks.Clear();var sources=new StackPanel{Orientation=Orientation.Horizontal,Spacing=12};
+        foreach(var (which,text) in new[]{(Pick.All,"全部"),(Pick.Claude,"Claude"),(Pick.Codex,"Codex")}){
+            var b=new RadioButton{Content=text,GroupName="weekly-source",FontSize=12*font,MinHeight=30,MinWidth=0,Padding=new Thickness(6,0,0,0)};b.IsCheckedChanged+=(_,_)=>{if(syncing||b.IsChecked!=true)return;pick=which;Refresh();};
+            // A choice that cannot be made says why.
+            ToolTip.SetShowOnDisabled(b,true);AutomationProperties.SetName(b,which==Pick.All?"Claude 和 Codex 合在一起":"只看 "+text);AutomationProperties.SetAutomationId(b,"weekly-from-"+which);picks[which]=b;sources.Children.Add(b);
+        }
+        var head=Ui.Row(title,sources);head.Margin=new Thickness(0,0,0,12);
+        DockPanel.SetDock(head,Dock.Top);DockPanel.SetDock(bottom,Dock.Bottom);
+        Content=new DockPanel{Margin=new Thickness(22,16,22,8),Children={head,bottom,new Panel{Children={frame,reason}}}};
     }
     void Say(string text,bool failed=false){
         fade?.Stop();status.Text=text;status.Foreground=Ui.Brush(failed?Palette.Readable("#F24A4F",app.Dark,Ui.Surface(app.Dark)):Ui.Good(app.Dark));

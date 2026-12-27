@@ -138,6 +138,158 @@
         "isIncomplete": true,
         "isSparse": true
       }
+    },
+    {
+      "name": "claude-only-no-task-count-cache-out-of-total",
+      "now": "2026-12-27T18:00:00+08:00",
+      "utcOffsetMinutes": 480,
+      "showProjectNames": true,
+      "sources": ["claude"],
+      "claudeDays": [
+        { "day": "2026-12-13", "project": "C:/Work/Alpha", "uncached": 1000, "cacheCreation": 0, "cacheRead": 0, "output": 0, "messages": 1 },
+        { "day": "2026-12-20", "project": "C:/Work/Alpha", "uncached": 50000, "cacheCreation": 50000, "cacheRead": 80000, "output": 20000, "messages": 4 },
+        { "day": "2026-12-22", "project": "C:/Work/Alpha", "uncached": 20000, "cacheCreation": 30000, "cacheRead": 140000, "output": 10000, "messages": 6 },
+        { "day": "2026-12-25", "project": "C:/Work/Beta", "uncached": 10000, "cacheCreation": 10000, "cacheRead": 70000, "output": 10000, "messages": 3 },
+        { "day": "2026-12-28", "project": "C:/Work/Alpha", "uncached": 900000, "cacheCreation": 0, "cacheRead": 0, "output": 0, "messages": 9 }
+      ],
+      "tasks": [],
+      "expected": {
+        "status": "ready",
+        "startDate": "2026-12-21",
+        "endDate": "2026-12-27",
+        "dateRangeText": "12月21日 – 27日",
+        "sourceName": "Claude",
+        "totalTokens": 300000,
+        "taskCount": null,
+        "activeDays": 2,
+        "dailyTokens": [0, 200000, 0, 0, 100000, 0, 0],
+        "peakDate": "2026-12-22",
+        "cachedShareRounded": 70,
+        "projectLabels": ["Alpha", "Beta"],
+        "otherCount": 0,
+        "comparisonSummary": "多 50%",
+        "isIncomplete": false,
+        "isSparse": false
+      }
+    },
+    {
+      "name": "claude-and-codex-share-a-folder",
+      "now": "2026-12-27T18:00:00+08:00",
+      "utcOffsetMinutes": 480,
+      "showProjectNames": true,
+      "sources": ["claude", "codex"],
+      "claudeDays": [
+        { "day": "2026-12-13", "project": "C:/Work/Alpha", "uncached": 1000, "cacheCreation": 0, "cacheRead": 0, "output": 0, "messages": 1 },
+        { "day": "2026-12-20", "project": "C:/Work/Alpha", "uncached": 50000, "cacheCreation": 50000, "cacheRead": 80000, "output": 20000, "messages": 4 },
+        { "day": "2026-12-22", "project": "C:/Work/Alpha", "uncached": 20000, "cacheCreation": 30000, "cacheRead": 140000, "output": 10000, "messages": 6 },
+        { "day": "2026-12-25", "project": "C:/Work/Beta", "uncached": 10000, "cacheCreation": 10000, "cacheRead": 70000, "output": 10000, "messages": 3 },
+        { "day": "2026-12-28", "project": "C:/Work/Alpha", "uncached": 900000, "cacheCreation": 0, "cacheRead": 0, "output": 0, "messages": 9 }
+      ],
+      "tasks": [
+        { "id": "old", "project": "C:/Work/Alpha", "completed": "2026-12-13T20:00:00+08:00", "input": 1000, "cached": 0, "output": 0 },
+        { "id": "prev", "project": "C:/Work/Alpha", "completed": "2026-12-18T10:00:00+08:00", "input": 90000, "cached": 40000, "output": 10000 },
+        { "id": "w1", "project": "c:\\work\\ALPHA\\", "completed": "2026-12-22T10:00:00+08:00", "input": 90000, "cached": 40000, "output": 10000 },
+        { "id": "w2", "project": "C:/Work/Gamma", "completed": "2026-12-27T09:00:00+08:00", "input": 180000, "cached": 50000, "output": 20000 }
+      ],
+      "expected": {
+        "status": "ready",
+        "startDate": "2026-12-21",
+        "endDate": "2026-12-27",
+        "dateRangeText": "12月21日 – 27日",
+        "sourceName": "Claude 和 Codex",
+        "totalTokens": 600000,
+        "taskCount": null,
+        "activeDays": 3,
+        "dailyTokens": [0, 300000, 0, 0, 100000, 0, 200000],
+        "peakDate": "2026-12-22",
+        "cachedShareRounded": 50,
+        "projectLabels": ["Alpha", "Gamma", "Beta"],
+        "otherCount": 0,
+        "comparisonSummary": "多 100%",
+        "isIncomplete": false,
+        "isSparse": false
+      }
+    },
+    {
+      "name": "one-tool-without-a-whole-previous-week-hides-comparison",
+      "now": "2026-12-27T18:00:00+08:00",
+      "utcOffsetMinutes": 480,
+      "showProjectNames": false,
+      "sources": ["claude", "codex"],
+      "claudeDays": [
+        { "day": "2026-12-14", "project": "C:/Work/Alpha", "uncached": 100000, "cacheCreation": 0, "cacheRead": 0, "output": 0, "messages": 2 },
+        { "day": "2026-12-26", "project": "C:/Work/Alpha", "uncached": 60000, "cacheCreation": 0, "cacheRead": 30000, "output": 10000, "messages": 2 }
+      ],
+      "tasks": [
+        { "id": "old", "project": "C:/Work/Alpha", "completed": "2026-12-13T20:00:00+08:00", "input": 1000, "cached": 0, "output": 0 },
+        { "id": "prev", "project": "C:/Work/Alpha", "completed": "2026-12-18T10:00:00+08:00", "input": 90000, "cached": 40000, "output": 10000 },
+        { "id": "w1", "project": "c:\\work\\ALPHA\\", "completed": "2026-12-22T10:00:00+08:00", "input": 90000, "cached": 40000, "output": 10000 },
+        { "id": "w2", "project": "C:/Work/Gamma", "completed": "2026-12-27T09:00:00+08:00", "input": 180000, "cached": 50000, "output": 20000 }
+      ],
+      "expected": {
+        "status": "ready",
+        "startDate": "2026-12-21",
+        "endDate": "2026-12-27",
+        "dateRangeText": "12月21日 – 27日",
+        "sourceName": "Claude 和 Codex",
+        "totalTokens": 400000,
+        "taskCount": null,
+        "activeDays": 3,
+        "dailyTokens": [0, 100000, 0, 0, 0, 100000, 200000],
+        "peakDate": "2026-12-27",
+        "cachedShareRounded": 30,
+        "projectLabels": ["项目 A", "项目 B"],
+        "otherCount": 0,
+        "comparisonSummary": null,
+        "isIncomplete": false,
+        "isSparse": false
+      }
+    },
+    {
+      "name": "either-tool-incomplete-marks-the-whole-report",
+      "now": "2026-12-27T18:00:00+08:00",
+      "utcOffsetMinutes": 480,
+      "showProjectNames": false,
+      "sources": ["claude", "codex"],
+      "claudeIncomplete": true,
+      "claudeDays": [
+        { "day": "2026-12-26", "project": "C:/Work/Alpha", "uncached": 60000, "cacheCreation": 0, "cacheRead": 30000, "output": 10000, "messages": 2 }
+      ],
+      "tasks": [
+        { "id": "w", "project": "C:/Work/Gamma", "completed": "2026-12-26T09:00:00+08:00", "input": 90000, "cached": 10000, "output": 10000 }
+      ],
+      "expected": {
+        "status": "ready",
+        "startDate": "2026-12-21",
+        "endDate": "2026-12-27",
+        "dateRangeText": "12月21日 – 27日",
+        "sourceName": "Claude 和 Codex",
+        "totalTokens": 200000,
+        "taskCount": null,
+        "activeDays": 1,
+        "dailyTokens": [0, 0, 0, 0, 0, 200000, 0],
+        "peakDate": "2026-12-26",
+        "cachedShareRounded": 20,
+        "projectLabels": ["项目 A", "项目 B"],
+        "otherCount": 0,
+        "comparisonSummary": null,
+        "isIncomplete": true,
+        "isSparse": true
+      }
+    },
+    {
+      "name": "claude-without-recent-days-is-no-data",
+      "now": "2026-12-27T18:00:00+08:00",
+      "utcOffsetMinutes": 480,
+      "showProjectNames": false,
+      "sources": ["claude"],
+      "claudeDays": [
+        { "day": "2026-12-20", "project": "C:/Work/Alpha", "uncached": 1000, "cacheCreation": 0, "cacheRead": 0, "output": 0, "messages": 1 }
+      ],
+      "tasks": [],
+      "expected": {
+        "status": "noData"
+      }
     }
   ]
 }

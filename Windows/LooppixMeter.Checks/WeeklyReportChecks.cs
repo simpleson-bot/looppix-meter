@@ -38,7 +38,15 @@ static class WeeklyReportChecks {
                     Instruction:Instruction.From("机密需求：给大客户改合同报价"));
             }).ToList();
 
-            var result=WeeklyReportBuilder.Build(tasks,showNames,now,tz);
+            // Without "sources" a case is about Codex alone.
+            var sources=item.TryGetProperty("sources",out var from)?from.EnumerateArray().Select(x=>x.GetString()!).ToArray():["codex"];
+            var claude=new ClaudeUsageResult(item.TryGetProperty("claudeDays",out var claudeDays)?claudeDays.EnumerateArray().Select(d=>new ClaudeProjectDay(
+                DateOnly.Parse(d.GetProperty("day").GetString()!),d.GetProperty("project").GetString()!,
+                new(d.GetProperty("uncached").GetInt64(),d.GetProperty("cacheCreation").GetInt64(),d.GetProperty("cacheRead").GetInt64(),d.GetProperty("output").GetInt64()),
+                d.GetProperty("messages").GetInt32())).ToArray():[],1,item.TryGetProperty("claudeIncomplete",out var broken)&&broken.GetBoolean()?1:0,0,0);
+            var index=new IndexResult(tasks,1,0,0,0,0);
+            var result=sources is ["codex"]?WeeklyReportBuilder.Build(tasks,showNames,now,tz)
+                :WeeklyReportBuilder.Build(sources.Contains("claude")?claude:null,sources.Contains("codex")?index:null,showNames,now,tz);
             var expected=item.GetProperty("expected");
             var expectedStatus=expected.GetProperty("status").GetString()!;
             if(expectedStatus=="noData") {
@@ -50,7 +58,7 @@ static class WeeklyReportChecks {
             check(r.StartDate==DateOnly.Parse(expected.GetProperty("startDate").GetString()!)&&r.EndDate==DateOnly.Parse(expected.GetProperty("endDate").GetString()!),"weekly fixture dates "+name);
             check(r.DateRangeText==expected.GetProperty("dateRangeText").GetString(),"weekly fixture date range text "+name);
             check(r.TotalTokens==expected.GetProperty("totalTokens").GetInt64(),"weekly fixture total "+name);
-            check(r.TaskCount==expected.GetProperty("taskCount").GetInt32(),"weekly fixture task count "+name);
+            check(r.TaskCount==(expected.GetProperty("taskCount") is {ValueKind:JsonValueKind.Number} n?n.GetInt32():null),"weekly fixture task count "+name);
             check(r.ActiveDays==expected.GetProperty("activeDays").GetInt32(),"weekly fixture active days "+name);
             var expectedDaily=expected.GetProperty("dailyTokens").EnumerateArray().Select(x=>x.GetInt64()).ToArray();
             check(r.Days.Select(d=>d.Tokens).SequenceEqual(expectedDaily),"weekly fixture daily "+name);
@@ -63,9 +71,15 @@ static class WeeklyReportChecks {
             check(r.Comparison?.SummaryText==expectedComp,"weekly fixture comparison "+name);
             check(r.IsIncomplete==expected.GetProperty("isIncomplete").GetBoolean(),"weekly fixture incomplete "+name);
             check(r.IsSparse==expected.GetProperty("isSparse").GetBoolean(),"weekly fixture sparse "+name);
+            check(r.SourceName==(expected.TryGetProperty("sourceName",out var called)?called.GetString():"Codex")&&r.Sources.Select(x=>x.ToString().ToLowerInvariant()).SequenceEqual(sources),"weekly fixture source "+name);
+            if(sources is not ["codex"])continue;
             check(r.Source==QuotaToolId.Codex&&r.SourceName=="Codex","weekly fixture source "+name);
+            // The way that takes both tools gives the very same Codex report.
+            var both=WeeklyReportBuilder.Build(null,index,showNames,now,tz).Report!;
+            check(both.TotalTokens==r.TotalTokens&&both.TaskCount==r.TaskCount&&both.Comparison==r.Comparison&&both.CachedSharePercent==r.CachedSharePercent&&both.Days.SequenceEqual(r.Days)&&both.Projects.SequenceEqual(r.Projects),"weekly Codex alone either way "+name);
         }
 
+        Claude(check);
         // 3. Privacy check: default report contains zero project names, paths, instructions, titles, or account strings.
         {
             var tz=TimeZoneInfo.CreateCustomTimeZone("utc8",TimeSpan.FromHours(8),"UTC+8","UTC+8");
@@ -189,6 +203,30 @@ static class WeeklyReportChecks {
             var fromIndex=WeeklyReportBuilder.Build(index,now:now,timeZone:tz,source:QuotaToolId.Claude).Report!;
             check(fromIndex.IsIncomplete&&fromIndex.Source==QuotaToolId.Claude&&fromIndex.SourceName=="Claude","weekly IndexResult propagates incomplete and supports future tool id");
         }
+    }
+
+    // Claude's part: what the user sees must not depend on which of the two tools it came from.
+    static void Claude(Action<bool,string> check) {
+        var now=new DateTimeOffset(DateTime.Today.AddHours(12));var today=DateOnly.FromDateTime(now.LocalDateTime);
+        ClaudeUsageResult Use(params ClaudeProjectDay[] rows)=>new(rows,1,0,0,0);
+        IndexResult Tasks(params SettledTask[] tasks)=>new([..tasks],1,0,0,0,0);
+        // The same work written down by either tool has the same total and the same share of cache.
+        var tokens=new ClaudeTokens(100,300,500,100);var codex=new Tokens(900,500,100);
+        var a=WeeklyReportBuilder.Build(Use(new ClaudeProjectDay(today,@"C:\Work\App",tokens,1)),null,now:now).Report!;
+        var b=WeeklyReportBuilder.Build(Tasks(new SettledTask("t","c",@"C:\Work\App",now,now,codex)),now:now).Report!;
+        check(a.TotalTokens==1000&&a.TotalTokens==b.TotalTokens&&a.CachedSharePercent==50&&b.CachedSharePercent==50&&tokens.CachedShare==UsageSummary.Share(codex.Cached,codex.Total),"weekly both tools share one meaning of total and cache");
+        check(new ClaudeTokens().CachedShare==0,"no tokens, no cache share");
+        check(a.TaskCount is null&&b.TaskCount==1&&a.RecordsName=="Claude Code"&&b.RecordsName=="Codex","weekly Claude has no tasks to count");
+        // Folder spellings: case, slashes, a closing slash and the long-path mark are one folder; the most used spelling names it.
+        var spelled=WeeklyReportBuilder.Build(Use(new(today,@"c:\work\app",new(10,0,0,0),1),new(today,"C:/WORK/App/",new(20,0,0,0),1)),Tasks(new SettledTask("t","c",@"\\?\C:\Work\App",now,now,new(70)),new("u","c",@"D:\Work\App",now,now,new(5))),true,now).Report!;
+        check(spelled.Projects.Select(p=>(p.Label,p.Tokens)).SequenceEqual([("App",100L),("App",5L)]),"weekly one folder in four spellings: "+string.Join(",",spelled.Projects));
+        // More than four projects over both tools: the order comes from the sums, not from either tool.
+        var many=WeeklyReportBuilder.Build(Use(Enumerable.Range(1,4).Select(i=>new ClaudeProjectDay(today,"C:/p"+i,new(i*10,0,0,0),1)).ToArray()),Tasks(new SettledTask("t","c","C:/p1",now,now,new(100)),new("u","c","C:/p5",now,now,new(1))),true,now).Report!;
+        check(many.Projects.Select(p=>p.Label).SequenceEqual(["p1","p4","p3","其他"])&&many.Projects[^1] is {OtherCount:2,Tokens:21}&&many.TotalTokens==201,"weekly projects are ranked by both tools together");
+        // Nothing private, whichever tool.
+        var text=JsonSerializer.Serialize(WeeklyReportBuilder.Build(Use(new ClaudeProjectDay(today,@"C:\Users\Alice\SecretApp",tokens,1)),Tasks(),now:now));
+        check(!new[]{"Alice","Users","SecretApp"}.Any(text.Contains),"weekly Claude report hides names and paths");
+        check(!WeeklyReportBuilder.Build(null,null,now:now).HasData&&!WeeklyReportBuilder.Build(Use(),Tasks(),now:now).HasData,"weekly nothing chosen or nothing used");
     }
 
     static TimeZoneInfo? FindZone(params string[] ids) {

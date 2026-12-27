@@ -40,7 +40,9 @@ static class WeeklyCard {
         var (number,unit)=r.HeroNumber;var hero=Text(number,190,weight:FontWeight.Light);hero.LetterSpacing=-4;
         Put(Shrink(Ui.Baseline(236,20,hero,Text(unit==""?"Token":unit+" Token",51,look.Quiet)),HorizontalAlignment.Left),2);
         Control Fact(string before,string strong,string after)=>Line(9,new[]{(before,false),(strong,true),(after,false)}.Where(x=>x.Item1!="").Select(x=>(Control)Text(x.Item1,38,x.Item2?null:look.Quiet,x.Item2?FontWeight.SemiBold:FontWeight.Normal)).ToArray());
-        var facts=Line(44,Fact("",r.TaskCount.ToString("N0"),"次任务"),Fact("",r.ActiveDays.ToString(),"天在用"));
+        var facts=Line(44,Fact("",r.ActiveDays.ToString(),"天在用"));
+        // Claude Code writes down no tasks; the figure is left out instead of being shown as none.
+        if(r.TaskCount is {} tasks)facts.Children.Insert(0,Fact("",tasks.ToString("N0"),"次任务"));
         if(r.Comparison is {} change)facts.Children.Add(Fact("比上周",change.SummaryText,""));
         Put(Shrink(facts,HorizontalAlignment.Left),3,10);
 
@@ -70,8 +72,8 @@ static class WeeklyCard {
         Put(share,5,38);Put(list,6,24);
 
         var notes=new StackPanel{Spacing=4};
-        if(r.IsIncomplete)notes.Children.Add(Text("部分任务记录不完整，只统计了已知用量",30,look.Quiet));
-        notes.Children.Add(Text($"只统计本机 {r.SourceName}，含缓存 {r.CachedShareText}，不等于会员额度",30,look.Quiet));
+        if(r.IsIncomplete)notes.Children.Add(Text(r.IncompleteText,30,look.Quiet));
+        notes.Children.Add(Shrink(Text($"只统计本机 {r.RecordsName}，含缓存 {r.CachedShareText}，不等于会员额度",30,look.Quiet),HorizontalAlignment.Left));
         notes.Children.Add(Text(Address,30,weight:FontWeight.SemiBold));Put(notes,7,32);
 
         var card=new Border{Width=Pixels.Width,Height=Pixels.Height,Background=Ui.Brush(look.Back),Child=page};
