@@ -11,22 +11,18 @@ namespace LooppixMeter.Desktop;
 sealed partial class MeterWindow:Window {
     readonly MeterApp app;MeterController M=>app.Controller;bool tasks;
     // Without another usable tool the panel stays exactly the Codex panel it always was.
-    // The controller already leaves out Claude while it has no page of its own.
-    QuotaToolStatus[] Pages()=>M.Tools.Where(t=>t.Id!=QuotaToolId.Antigravity||t.Enabled&&t.State!=MeterState.Missing).ToArray();
+    QuotaToolStatus[] Pages()=>M.Pages;
     internal bool TabsVisible=>Pages().Length>1;
-    internal QuotaToolId Tool{get{
-        var chosen=M.Prefs.SelectedTool switch{"antigravity"=>QuotaToolId.Antigravity,"claude"=>QuotaToolId.Claude,_=>QuotaToolId.Codex};
-        return Pages().Any(t=>t.Id==chosen)?chosen:QuotaToolId.Codex;
-    }}
+    internal QuotaToolId Tool=>M.ShownTool;
     bool ToolBusy=>M.Tools.First(t=>t.Id==Tool).Busy;
     // Only the tool on show: a manual read is also what lifts Claude's pause.
     Task RefreshTool()=>Tool switch{QuotaToolId.Claude=>M.Claude.Refresh(manual:true),QuotaToolId.Antigravity=>M.Antigravity.Refresh(manual:true),_=>M.Service.Refresh(manual:true)};
-    internal void SelectTool(QuotaToolId tool){M.Prefs.SelectedTool=tool switch{QuotaToolId.Antigravity=>"antigravity",QuotaToolId.Claude=>"claude",_=>"codex"};M.Save();Refresh();if(IsVisible)PositionAtTray();}
+    internal void SelectTool(QuotaToolId tool){M.ChooseTool(tool);Refresh();if(IsVisible)PositionAtTray();}
     public MeterWindow(MeterApp app){this.app=app;Title="Looppix Meter";Width=340;SizeToContent=SizeToContent.Height;CanResize=false;ShowInTaskbar=false;Topmost=true;WindowDecorations=Avalonia.Controls.WindowDecorations.None;Background=Brushes.Transparent;Ui.Fit(this);
         var purity=M.Purity;purity.Progressed+=PurityProgressed;Closed+=(_,_)=>purity.Progressed-=PurityProgressed;WatchRenaming();
         Deactivated+=(_,_)=>Blurred();KeyDown+=(_,e)=>{if(e.Key==Key.Escape){e.Handled=true;if(purityPage)ClosePurity();else Hide();}else if(e.Key==Key.R&&e.KeyModifiers.HasFlag(KeyModifiers.Control)&&!purityPage)_ =RefreshTool();else if(purityPage&&!Renaming&&!e.Handled)e.Handled=ScrollByKey(e.Key);};
         // Hiding the panel counts as leaving the page: the address is masked again next time; showing resumes countdown.
-        PropertyChanged+=(_,e)=>{if(e.Property!=IsVisibleProperty)return;if(!IsVisible){LeaveRenaming();showAddress=false;countdown?.Stop();countdown=null;}else if(purityPage&&purityCheckButton is not null){UpdateCheckButton(purityCheckButton);}};}
+        PropertyChanged+=(_,e)=>{if(e.Property!=IsVisibleProperty)return;if(!IsVisible){LeaveRenaming();showAddress=false;countdown?.Stop();countdown=null;cooling?.Stop();cooling=null;}else if(purityPage&&purityCheckButton is not null){UpdateCheckButton(purityCheckButton);}else UpdateReadButtons();};}
     public void PositionAtTray(){var screen=Screens.ScreenFromPoint(Position)??Screens.Primary;if(screen is null)return;var area=screen.WorkingArea;var scale=screen.Scaling;var h=Height>0&&double.IsFinite(Height)?Height:520;if(Content is Control content){content.Measure(new Size(340,double.PositiveInfinity));h=content.DesiredSize.Height;}Position=new PixelPoint(area.Right-(int)(352*scale),Math.Max(area.Y+8,area.Bottom-(int)((h+12)*scale)));}
     // Off in the preview, so that the panel can be looked at beside other windows.
     internal bool HideOnBlur=!Program.Preview;
@@ -37,30 +33,50 @@ sealed partial class MeterWindow:Window {
     static string? KeyOf(Control c)=>AutomationProperties.GetAutomationId(c) is {Length:>0} id?id:AutomationProperties.GetName(c);
     internal void FocusById(string key){focusKey=key;RestoreFocus();}
     void RestoreFocus(){if(focusKey is null||!IsVisible||FocusManager?.GetFocusedElement() is Control now&&now!=this&&now.IsEffectivelyEnabled&&this.GetVisualDescendants().Contains(now)&&KeyOf(now)==focusKey)return;UpdateLayout();this.GetVisualDescendants().OfType<Button>().FirstOrDefault(b=>KeyOf(b)==focusKey&&b.IsEffectivelyEnabled)?.Focus(focusVisible?NavigationMethod.Tab:NavigationMethod.Unspecified);}
+    // Everything that reads the tool on show: ↻, and the button on the sign-in page. Both rest while a read runs and for the
+    // rest of the 15 seconds after it began; only their state changes each second, never the page around them.
+    readonly List<Button> readButtons=[];Avalonia.Threading.DispatcherTimer? cooling;
+    internal bool CoolingActive=>cooling?.IsEnabled==true;
+    // Clearly paler than a live button, still readable.
+    internal static string Resting(bool dark)=>dark?"#8E9096":"#6B6D73";
+    void UpdateReadButtons(){
+        cooling?.Stop();cooling=null;if(purityPage||readButtons.Count==0)return;
+        var busy=ToolBusy;var wait=M.RefreshWait(Tool);var ready=!busy&&wait<=0;
+        var why=busy?"正在读取 "+Tool.DisplayName()+" 额度":wait>0?$"刚刚读过，{wait} 秒后可再刷新":null;
+        foreach(var b in readButtons){
+            b.IsEnabled=ready;((TextBlock)b.Content!).Foreground=Ui.Brush(ready?Ui.Ink(app.Dark):Resting(app.Dark));ToolTip.SetTip(b,why??"刷新 "+Tool.DisplayName()+" 额度（最短间隔 15 秒）");AutomationProperties.SetHelpText(b,why??"");
+        }
+        if(ready&&focusKey is "refresh" or "signed-in"&&FocusManager?.GetFocusedElement() is not Button)RestoreFocus();
+        if(busy||wait<=0||!IsVisible)return;
+        cooling=new(){Interval=TimeSpan.FromSeconds(1)};cooling.Tick+=(_,_)=>UpdateReadButtons();cooling.Start();
+    }
+    Button ReadButton(string text,string id,double size=11){
+        var b=Ui.Button(app,text,()=>_ =RefreshTool(),size);AutomationProperties.SetAutomationId(b,id);ToolTip.SetShowOnDisabled(b,true);b.Resources["ButtonBackgroundDisabled"]=Brushes.Transparent;readButtons.Add(b);return b;
+    }
     public void Refresh(){if(!Hold())Rebuild();}
     void Rebuild(){
-        waiting=false;
+        waiting=false;readButtons.Clear();
         // The tree is rebuilt below; remember which control had the keyboard so Tab users are not thrown back to the start.
         if(FocusManager?.GetFocusedElement() is Button focused&&this.GetVisualDescendants().Contains(focused)){focusKey=KeyOf(focused);focusVisible=((IPseudoClasses)focused.Classes).Contains(":focus-visible");}
         var p=M.Prefs;
         var hint=p.Background switch{"frosted"=>new[]{WindowTransparencyLevel.AcrylicBlur,WindowTransparencyLevel.Transparent,WindowTransparencyLevel.None},"translucent"=>new[]{WindowTransparencyLevel.Transparent,WindowTransparencyLevel.None},_=>new[]{WindowTransparencyLevel.None}};TransparencyLevelHint=hint;TransparencyBackgroundFallback=Ui.Brush(Ui.Surface(app.Dark));
         var alpha=p.Background switch{"solid"=>1d,"translucent"=>1-p.Transparency*(app.Dark?.0028:.002),_=>.94-p.Transparency*(app.Dark?.003:.002)};var bg=Color.Parse(Ui.Surface(app.Dark));var background=new SolidColorBrush(Color.FromArgb((byte)(255*alpha),bg.R,bg.G,bg.B));
-        var root=new StackPanel();if(purityPage){root.Children.Add(PurityHeader());root.Children.Add(PurityBody());Present(root,background);return;}
+        var root=new StackPanel();if(purityPage){root.Children.Add(PurityHeader());root.Children.Add(PurityBody());UpdateReadButtons();Present(root,background);return;}
         purityCheckButton=null;progressView=null;
         var brand=new StackPanel{Orientation=Orientation.Horizontal,Spacing=9,Children={Brand.Mark(Ui.Brush(Ui.Ink(app.Dark))),Ui.Column(Ui.Text(app,"L O O P P I X",10.5,true),Ui.Text(app,"Meter",10,color:Ui.Secondary(app.Dark)))}};
-        var refresh=Ui.Button(app,"↻",()=>_ =RefreshTool(),15,"刷新 "+Tool.DisplayName()+" 额度（最短间隔 15 秒）");refresh.IsEnabled=!ToolBusy;AutomationProperties.SetName(refresh,"刷新 "+Tool.DisplayName()+" 额度");AutomationProperties.SetAutomationId(refresh,"refresh");refresh.Margin=Out(right:5);
+        var refresh=ReadButton("↻","refresh",15);AutomationProperties.SetName(refresh,"刷新 "+Tool.DisplayName()+" 额度");refresh.Margin=Out(right:5);
         var shield=Ui.Button(app,"",OpenPurity,help:"网络纯净度");shield.Content=new StackPanel{Orientation=Orientation.Horizontal,Spacing=5,Children={Ui.Icon(app,Icons.Shield,14),Ui.Text(app,"网络",11)}};shield.Padding=new Thickness(7,2);shield.VerticalContentAlignment=VerticalAlignment.Center;shield.Background=Ui.Brush(app.Dark?"#2B2C30":"#ECECE9");AutomationProperties.SetName(shield,"网络纯净度");AutomationProperties.SetAutomationId(shield,"purity-open");
         var right=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8,Children={shield,refresh}};if(!TabsVisible)right.Children.Insert(0,Ui.Text(app,"CODEX",9.5,true,color:Ui.Secondary(app.Dark)));
         brand.VerticalAlignment=VerticalAlignment.Center;right.VerticalAlignment=VerticalAlignment.Center;var header=Ui.Row(brand,right);header.Height=48;header.Margin=new Thickness(22,0);root.Children.Add(header);if(TabsVisible)root.Children.Add(Tabs());
         root.Children.Add(Body());
         var settings=SettingsButton();settings.Margin=Out(left:5);var about=Ui.Button(app,"关于",app.ShowAbout,10.5);about.Margin=Out(right:5);var footer=Ui.Row(settings,about);footer.Height=38;footer.Margin=new Thickness(22,0);root.Children.Add(footer);
-        Present(root,background);
+        UpdateReadButtons();Present(root,background);
     }
     // Buttons that are only a word: their padding goes beyond the edge, so that the word lines up with the cards.
     static Thickness Out(double left=0,double right=0)=>new(-left,0,-right,0);
     // A new version adds a small dot and nothing else, so the panel keeps its size and layout.
     Button SettingsButton(){
-        var notice=app.UpdateNotice;var b=Ui.Button(app,"☷ 设置",()=>{if(notice is null)app.ShowSettings(fromPanel:true);else app.ShowUpdate(fromPanel:true);},10.5);AutomationProperties.SetName(b,"设置");AutomationProperties.SetAutomationId(b,"settings-open");if(notice is null)return b;
+        var notice=app.UpdateNotice;var b=Ui.Button(app,"☷ 设置",()=>app.ShowSettings(fromPanel:true),10.5);AutomationProperties.SetName(b,"设置");AutomationProperties.SetAutomationId(b,"settings-open");if(notice is null)return b;
         var label=(Control)b.Content!;b.Content=null;var dot=Ui.Dot(Ui.Good(app.Dark));AutomationProperties.SetAutomationId(dot,"update-dot");
         b.Content=new StackPanel{Orientation=Orientation.Horizontal,Spacing=6,Children={label,dot}};AutomationProperties.SetName(b,"设置，有新版本");ToolTip.SetTip(b,notice);return b;
     }
@@ -82,24 +98,32 @@ sealed partial class MeterWindow:Window {
             var number=Ui.Text(app,quota.Percentage[..^1],62);number.FontWeight=FontWeight.Light;number.FontSize=Math.Min(74,62*p.FontScale);
             var hero=Ui.Column(chip,Ui.Baseline(72,5,number,Ui.Text(app,"%",25,color:secondary),Ui.Text(app,"剩余",14,color:secondary)),Full(Ui.Text(app,claude?"当前关注 · Claude · "+ClaudeGroups.Title(quota):(codex?"当前关注 · "+quota.Label:AntigravityGroups.DisplayName(quota.Bucket))+" · "+quota.Period,11,color:secondary)));hero.Height=118;parts.Add(hero);
         }else{
-            var empty=new StackPanel{MinHeight=144,Spacing=8,Children={Ui.Text(app,status.StatusTitle,22,true),new TextBlock{Text=status.StatusDetail,TextWrapping=TextWrapping.Wrap,FontSize=12*p.FontScale,Foreground=Ui.Brush(secondary)}}};
-            if(claude){
-                if(state==MeterState.Missing)empty.Children.Add(Ui.Button(app,"打开设置",()=>app.ShowSettings(fromPanel:true)));
-                if(state is MeterState.Missing or MeterState.Login)empty.Children.Add(Ui.Button(app,"安装与登录说明 ↗",()=>Ui.OpenUrl("https://code.claude.com/docs/zh-CN/setup")));
-            }else if(!codex){if(state is MeterState.Login or MeterState.UpdateRequired)empty.Children.Add(Ui.Button(app,"安装与登录说明 ↗",()=>Ui.OpenUrl("https://antigravity.google/docs/install/")));}else if(state is MeterState.Missing or MeterState.Login){if(state==MeterState.Missing)empty.Children.Add(Ui.Button(app,"打开设置",()=>app.ShowSettings(fromPanel:true,group:"Codex")));empty.Children.Add(Ui.Button(app,"打开 Codex／安装指引 ↗",()=>_ =M.OpenCodex()));}foreach(var b in empty.Children.OfType<Button>())b.Margin=Out(left:5);parts.Add(empty);
+            var none=codex&&M.NothingFound;var looking=codex&&M.StillLooking;
+            var empty=new StackPanel{MinHeight=144,Spacing=8,Children={Ui.Text(app,none?"没有找到可用的工具":looking?"正在查找可用的工具":status.StatusTitle,22,true),new TextBlock{Text=none?MeterController.NothingFoundText:looking?"正在查找 Claude Code、Antigravity 和 Codex。":status.StatusDetail,TextWrapping=TextWrapping.Wrap,FontSize=12*p.FontScale,Foreground=Ui.Brush(secondary)}}};
+            void Link(string text,string url)=>empty.Children.Add(Ui.Button(app,text,()=>Ui.OpenUrl(url)));
+            const string claudeGuide="https://code.claude.com/docs/zh-CN/setup",agyGuide="https://antigravity.google/docs/install/";
+            if(!codex&&state==MeterState.Login)empty.Children.Add(ReadButton(status.Busy?"正在重新读取…":"我已登录，重新读取","signed-in"));
+            if(looking){}
+            else if(none){
+                empty.Children.Add(Ui.Button(app,"打开设置",()=>app.ShowSettings(fromPanel:true,group:"Claude")));
+                Link("Claude Code 安装说明 ↗",claudeGuide);Link("Antigravity 安装说明 ↗",agyGuide);empty.Children.Add(Ui.Button(app,"Codex 安装说明 ↗",()=>_ =M.OpenCodex()));
+            }else if(claude){
+                if(state==MeterState.Missing)empty.Children.Add(Ui.Button(app,"打开设置",()=>app.ShowSettings(fromPanel:true,group:"Claude")));
+                if(state is MeterState.Missing or MeterState.Login)Link("安装与登录说明 ↗",claudeGuide);
+            }else if(!codex){if(state is MeterState.Login or MeterState.UpdateRequired)Link("安装与登录说明 ↗",agyGuide);}else if(state is MeterState.Missing or MeterState.Login){if(state==MeterState.Missing)empty.Children.Add(Ui.Button(app,"打开设置",()=>app.ShowSettings(fromPanel:true,group:"Codex")));empty.Children.Add(Ui.Button(app,"打开 Codex／安装指引 ↗",()=>_ =M.OpenCodex()));}foreach(var b in empty.Children.OfType<Button>())b.Margin=Out(left:5);parts.Add(empty);
         }
         if(claude){if(snapshot is not null&&snapshot.Windows.Count>0)parts.Add(ClaudeCard(snapshot,state.IsQuota()||state==MeterState.Incomplete));}
         else if(!codex){if(snapshot is not null&&snapshot.Windows.Count>0)parts.AddRange(Groups(snapshot,state.IsQuota()||state==MeterState.Incomplete));}
         else if(snapshot is not null&&snapshot.Windows.Count>0){var heading=Ui.Row(Ui.Text(app,state.IsQuota()?"额度明细":"上次读取 · 仅供参考",10,color:secondary),Ui.Text(app,"剩余",10,color:secondary));heading.Margin=new Thickness(0,8,0,6);heading.Height=18;
             var rows=new StackPanel{Spacing=12};foreach(var w in snapshot.Windows){rows.Children.Add(QuotaRow(w,w.Period+(w.Bucket=="codex"?"":" · "+w.Label),Ui.Reset(w.ResetsAt),state.IsQuota(),tool));}
             parts.Add(Ui.Column(heading,Ui.Card(app,new ScrollViewer{Content=rows,Height=Math.Min(3,snapshot.Windows.Count)*56-12,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled})));
-            var count=Ui.Text(app,snapshot.Resets?.Count is {} n?n.ToString():"—",26,true);var reset=Ui.Button(app,"",()=>{});reset.Content=Ui.Row(Ui.Text(app,"重置机会",11,color:secondary),new StackPanel{Orientation=Orientation.Horizontal,Spacing=5,Children={count,Ui.Text(app,"次",11,color:secondary)}});reset.HorizontalContentAlignment=HorizontalAlignment.Stretch;reset.Height=38;reset.Margin=new Thickness(0,6,0,0);
-            AutomationProperties.SetName(reset,"重置机会");var expirations=ResetText(snapshot.Resets);ToolTip.SetTip(reset,expirations);reset.Click+=(_,_)=>{var flyout=new Flyout{Content=new TextBlock{Text=expirations,FontSize=11*p.FontScale,TextWrapping=TextWrapping.Wrap,MaxWidth=280},Placement=PlacementMode.Top};flyout.ShowAt(reset);};parts.Add(reset);
+            var count=Ui.Text(app,snapshot.Resets?.Count is {} n?n.ToString():"—",26,true);var reset=Ui.Button(app,"",()=>{});reset.Content=Ui.Row(Ui.Text(app,"重置机会",11,color:secondary),new StackPanel{Orientation=Orientation.Horizontal,Spacing=5,Children={count,Ui.Text(app,"次",11,color:secondary),Ui.Text(app,"›",11,color:secondary)}});reset.HorizontalContentAlignment=HorizontalAlignment.Stretch;reset.Height=38;reset.Margin=new Thickness(0,6,0,0);
+            AutomationProperties.SetName(reset,"重置机会，"+(snapshot.Resets?.Count is {} left?left+" 次":"次数未知")+"，查看到期时间");AutomationProperties.SetAutomationId(reset,"resets");var expirations=ResetText(snapshot.Resets);ToolTip.SetTip(reset,expirations);reset.Click+=(_,_)=>{var flyout=new Flyout{Content=new TextBlock{Text=expirations,FontSize=11*p.FontScale,TextWrapping=TextWrapping.Wrap,MaxWidth=280},Placement=PlacementMode.Top};flyout.ShowAt(reset);};parts.Add(reset);
         }
         if(claude)parts.Add(ClaudeDistribution());
         if(codex){var (distribution,spare)=Distribution();parts.Add(distribution);reserve=spare;}
         var update=Ui.Text(app,snapshot is null?"尚未获取额度":(state.IsQuota()||state==MeterState.Incomplete?"更新于 ":"上次更新 ")+snapshot.FetchedAt.ToLocalTime().ToString("HH:mm"),10,color:secondary);update.HorizontalAlignment=HorizontalAlignment.Right;
-        var note=Ui.Text(app,codex?"用量 · 近 7 天":!claude?"只读额度，不统计 Token":M.ClaudeUsage.Incomplete?"部分记录读不到，只统计了已知用量":"本机 Claude Code 记录，不等于会员额度",10,color:secondary);if(claude)AutomationProperties.SetAutomationId(note,"token-note");
+        var note=Ui.Text(app,codex?M.CodexUsageIncomplete(7)?"部分记录读不到，只统计了已知用量":"用量 · 近 7 天":!claude?"只读额度，不统计 Token":M.ClaudeUsage.Incomplete?"部分记录读不到，只统计了已知用量":"本机 Claude Code 记录，不等于会员额度",10,color:secondary);if(claude||codex)AutomationProperties.SetAutomationId(note,"token-note");
         // One line where both fit; at the larger sizes the time goes below.
         note.Measure(Size.Infinity);update.Measure(Size.Infinity);var together=note.DesiredSize.Width+10+update.DesiredSize.Width<=296;note.Height=update.Height=18;
         var line=together?(Control)Ui.Row(note,update):Ui.Column(note,update);
@@ -131,11 +155,17 @@ sealed partial class MeterWindow:Window {
     }
     // Fixed height keeps the panel the same size at every font size; the largest text gives up a little line spacing.
     // The forecast shares the line with the reset time and takes no room when there is none.
-    Control QuotaRow(QuotaWindow w,string title,string reset,bool live,QuotaToolId tool)=>new StackPanel{Height=44,Spacing=M.Prefs.FontScale>1.2?1:4,Children={Ui.Row(Full(Ui.Text(app,title,11,true)),Ui.Text(app,w.Percentage,11,true)),Ui.Bar(app,w.Remaining,live?Palette.Status(M.Prefs,States.FromRemaining(w.Remaining),app.Dark):"#888888"),Ui.Row(Ui.Text(app,reset,10,color:Ui.Secondary(app.Dark)),Forecast(w,live,tool))}};
-    Control Forecast(QuotaWindow w,bool live,QuotaToolId tool){
+    Control QuotaRow(QuotaWindow w,string title,string reset,bool live,QuotaToolId tool)=>new StackPanel{Height=44,Spacing=M.Prefs.FontScale>1.2?1:4,Children={Ui.Row(Full(Ui.Text(app,title,11,true)),Ui.Text(app,w.Percentage,11,true)),Ui.Bar(app,w.Remaining,live?Palette.Status(M.Prefs,States.FromRemaining(w.Remaining),app.Dark):"#888888"),ResetLine(Ui.Text(app,reset,10,color:Ui.Secondary(app.Dark)),w,live,tool)}};
+    Control ResetLine(TextBlock reset,QuotaWindow w,bool live,QuotaToolId tool){reset.Measure(Size.Infinity);return Ui.Row(reset,Forecast(w,live,tool,RowWidth-reset.DesiredSize.Width));}
+    // The narrowest card there is: 296 less a padding of 13 on both sides.
+    const double RowWidth=270;
+    // It only shows up when the limit runs out before its reset, so it always warns, whatever is left now.
+    Control Forecast(QuotaWindow w,bool live,QuotaToolId tool,double room){
         if(!live||M.Estimate(tool,w.Id) is not {} e)return new Panel();var now=DateTimeOffset.Now;if(e.RunsOutAt<=now)return new Panel();
-        var text=Ui.Text(app,QuotaNotice.RunsOut(e.RunsOutAt,now),10,color:Palette.Readable(Palette.Status(M.Prefs,States.FromRemaining(w.Remaining),app.Dark),app.Dark));
-        text.Margin=new Thickness(8,0,0,0);AutomationProperties.SetAutomationId(text,"estimate-"+w.Id);ToolTip.SetTip(text,"按最近半小时的消耗速度估算");return text;
+        var brief=QuotaNotice.RunsOut(e.RunsOutAt,now);var full=w.ResetsAt is null?brief:brief+"，等不到重置";
+        var text=Ui.Text(app,full,10,color:Palette.Status(M.Prefs,MeterState.Yellow,app.Dark));text.Margin=new Thickness(8,0,0,0);
+        text.Measure(Size.Infinity);if(text.DesiredSize.Width>room)text.Text=brief;AutomationProperties.SetName(text,full);
+        AutomationProperties.SetAutomationId(text,"estimate-"+w.Id);ToolTip.SetTip(text,full+"。按最近半小时的消耗速度估算。");return text;
     }
     // Names from outside may be too long for the line; the tooltip has them in full.
     static TextBlock Full(TextBlock t){ToolTip.SetTip(t,t.Text);return t;}
@@ -153,12 +183,13 @@ sealed partial class MeterWindow:Window {
             var group=Ui.Column(heading,Ui.Card(app,rows));group.Margin=new Thickness(0,first?8:6,0,0);first=false;yield return group;
         }
     }
-    string ResetText(ResetCredits? credits){if(credits is null)return "当前账号暂未提供重置机会信息。";var text=credits.Count is {} n?$"可用 {n} 次\n":"可用次数未提供\n";if(credits.Expirations.Count==0)return text+"到期时间未提供。";return text+string.Join("\n",credits.Expirations.Take(8).Select((d,i)=>$"第{i+1}次 · "+(d?.ToLocalTime().ToString("M月d日 HH:mm")??"到期时间未提供")+(d is not null?(d<=DateTimeOffset.Now?" 已到期，请刷新核对":" 到期"):"")));}
+    static string ResetText(ResetCredits? credits)=>"这里只能查看，不会使用\n"+ResetDates(credits);
+    static string ResetDates(ResetCredits? credits){if(credits is null)return "当前账号暂未提供重置机会信息。";var text=credits.Count is {} n?$"可用 {n} 次\n":"可用次数未提供\n";if(credits.Expirations.Count==0)return text+"到期时间未提供。";return text+string.Join("\n",credits.Expirations.Take(8).Select((d,i)=>$"第{i+1}次 · "+(d?.ToLocalTime().ToString("M月d日 HH:mm")??"到期时间未提供")+(d is not null?(d<=DateTimeOffset.Now?" 已到期，请刷新核对":" 到期"):"")));}
     // Spare is the room the other list (projects or tasks) would need, so that switch does not move the panel either.
     (Control Section,double Spare) Distribution(){var recent=UsageSummary.Filter(M.Usage.Tasks,7,DateTimeOffset.Now).Where(x=>x.Tokens.Total>0).ToList();long total=recent.Sum(x=>x.Tokens.Total);List<UsagePart> Parts(bool byTask)=>UsageSummary.Compact(byTask?recent.OrderByDescending(x=>x.Tokens.Total).ThenBy(x=>x.Id,StringComparer.Ordinal).Select(x=>new UsagePart(x.Id,x.Title,x.Tokens.Total,x.Instruction?.Text??"这条旧记录没有可靠关联的指令。")).ToList():UsageSummary.Projects(recent)).ToList();var parts=Parts(tasks);int Rows(int count)=>Math.Max(1,(count+1)/2);var rows=Rows(parts.Count);var spare=(Math.Max(rows,Rows(Parts(!tasks).Count))-rows)*18;
         var switches=Ui.Segments(app,24,10.5,8,("by-project","项目",!tasks,()=>{tasks=false;Refresh();}),("by-task","任务",tasks,()=>{tasks=true;Refresh();}));
         var section=new StackPanel{Margin=new Thickness(0,6,0,0),Children={Ui.Row(ToAnalysis(QuotaToolId.Codex),switches)}};
-        section.Children.Add(Shares(parts,total,rows,M.IndexedAt is null?"正在整理本机任务记录…":M.Usage.Files==0?"暂未找到可读取的任务记录":"近 7 天暂无已结算用量",
+        section.Children.Add(Shares(parts,total,rows,M.IndexedAt is null?"正在整理本机任务记录…":M.Usage.Files==0?"暂未找到可读取的任务记录":"近 7 天没有已结束的任务",
             "近 7 天 · 本机输入＋输出 Token（含缓存），不等于会员额度扣减。",part=>app.ShowAnalysis(!tasks&&!part.Other?part.Id:null,tasks&&!part.Other?part.Id:null,QuotaToolId.Codex)));
         return (section,spare);
     }

@@ -55,8 +55,16 @@ sealed partial class SettingsWindow:Window {
             if(card.TranslatePoint(default,(Visual)scroll.Content!) is {} at)scroll.Offset=new Vector(0,Math.Min(Math.Max(0,at.Y-36),Math.Max(0,scroll.Extent.Height-scroll.Viewport.Height)));
         },Avalonia.Threading.DispatcherPriority.Loaded);
     }
+    // Without a target, settings start at their top, also when they were left open further down.
+    internal void ToTop()=>Avalonia.Threading.Dispatcher.UIThread.Post(()=>{if(scroll is not null)scroll.Offset=default;},Avalonia.Threading.DispatcherPriority.Loaded);
     public void FocusKey()=>Avalonia.Threading.Dispatcher.UIThread.Post(()=>{keyInput?.BringIntoView();keyInput?.Focus();},Avalonia.Threading.DispatcherPriority.Loaded);
-    string AgyStatus{get{var agy=app.Controller.Antigravity.Status;return "当前状态："+agy.StatusTitle+(agy.State==MeterState.Missing?"。"+agy.StatusDetail:"");}}
+    string AgyStatus{get{
+        // Not found and switched off by the user are two things, as for Claude.
+        var c=app.Controller;var agy=c.Antigravity.Status;
+        if(c.AntigravityUnfound&&c.AntigravitySearching)return "当前状态：正在查找 Antigravity";
+        if(c.AntigravityUnfound||agy.State==MeterState.Missing)return "当前状态：没有找到 Antigravity。"+(P.AntigravityPath is null?"已安装的话，请在“高级”里选择 agy.exe。":"请在“高级”里重新选择。");
+        return "当前状态："+agy.StatusTitle;
+    }}
     string KeyStatus=>app.Controller.PurityKeyState switch {PurityKeyState.Ready=>"已保存",PurityKeyState.Unreadable=>"无法读取",_=>"未填写"};
     void ShowKeyStatus(){
         var state=app.Controller.PurityKeyState;
@@ -114,7 +122,7 @@ sealed partial class SettingsWindow:Window {
         var show=new CheckBox{Content="托盘显示百分比",IsChecked=P.ShowPercentage,FontSize=12*P.FontScale};show.IsCheckedChanged+=(_,_)=>{P.ShowPercentage=show.IsChecked==true;Save();};ToolTip.SetTip(show,"在托盘图标上一直显示剩余百分比");
         var login=new CheckBox{Content="登录时启动",IsChecked=Startup.Enabled,FontSize=12*P.FontScale,IsEnabled=OperatingSystem.IsWindows()&&!Program.Preview};login.IsCheckedChanged+=(_,_)=>{try{Startup.Set(login.IsChecked==true);}catch{Ui.Dialog(app,"设置提示",Ui.Text(app,"启动项未能保存，请检查系统权限。",12)).Show();login.IsChecked=Startup.Enabled;}};ToolTip.SetTip(login,"登录 Windows 后自动启动");
         AutomationProperties.SetAutomationId(show,"tray-percent");AutomationProperties.SetAutomationId(login,"login-start");
-        body.Children.Add(Section("常用",new StackPanel{Margin=new Thickness(0,-4),Children={show,login}}));
+        body.Children.Add(UpdateHint());body.Children.Add(Section("常用",new StackPanel{Margin=new Thickness(0,-4),Children={show,login}}));
         body.Children.Add(Section("外观",Appearance()));
         body.Children.Add(AlertSection());body.Children.Add(ClaudeSection());body.Children.Add(AntigravitySection());body.Children.Add(CodexSection());body.Children.Add(PuritySection());body.Children.Add(UpdateSection());
         body.Children.Add(Wide(Ui.Outlined(app,"退出 Looppix Meter","app-exit",app.Exit)));
@@ -128,14 +136,14 @@ sealed partial class SettingsWindow:Window {
     }
     Control[] Appearance(){
         var rows=new List<Control>();var dark=app.Dark;
-        var sizes=new[]{"small","standard","large","extraLarge"};rows.Add(Setting("文字大小",Combo("font-size","文字大小",["小","标准","大","更大"],Array.IndexOf(sizes,P.FontSize),i=>{P.FontSize=sizes[i];Save();})));
+        var sizes=new[]{"small","standard","large","extraLarge"};rows.Add(Setting("文字大小",Combo("font-size","文字大小",["小","标准","大","更大"],Array.IndexOf(sizes,P.FontSize),i=>{P.FontSize=sizes[i];Save();Build();})));
         var themes=new[]{"system","light","dark"};rows.Add(Setting("深浅模式",Combo("theme","深浅模式",["跟随系统","浅色","深色"],Array.IndexOf(themes,P.Theme),i=>{P.Theme=themes[i];Save();Build();})));
         var accent=new StackPanel{Orientation=Orientation.Horizontal,Spacing=4};var presets=new[]{("绿","#199A61"),("蓝","#3478F6"),("青","#00A6B0"),("紫","#9B69E8")};var known=false;
         void PickAccent(string hex){P.Accent=hex;Save();Build();}
-        void EditAccent()=>ColorEditor("充足状态颜色",P.Accent,PickAccent);
+        void EditAccent()=>ColorEditor("额度充足时的颜色",P.Accent,PickAccent);
         for(var i=0;i<presets.Length;i++){var (name,hex)=presets[i];var selected=string.Equals(P.Accent,hex,StringComparison.OrdinalIgnoreCase);known|=selected;accent.Children.Add(Ui.Swatch(app,name,"accent-"+i,hex,selected,()=>PickAccent(hex)));}
         if(!known)accent.Children.Add(Ui.Swatch(app,"自选颜色 "+P.Accent,"accent-own",P.Accent,true,EditAccent));
-        var own=Ui.Outlined(app,"自选…","accent-pick",EditAccent,"自己选一种颜色");own.Height=28;own.Margin=new Thickness(4,0,0,0);accent.Children.Add(own);rows.Add(Setting("充足状态颜色",accent));
+        var own=Ui.Outlined(app,"自选…","accent-pick",EditAccent,"自己选一种颜色");own.Height=28;own.Margin=new Thickness(4,0,0,0);accent.Children.Add(own);rows.Add(Setting("额度充足时的颜色",accent));
         var palettes=new[]{"green","colorful","custom"};rows.Add(Setting("Token 分布配色",Combo("palette","Token 分布配色",["层次绿","彩色对比","自定义"],Array.IndexOf(palettes,P.UsagePalette),i=>{P.UsagePalette=palettes[i];Save();Build();})));
         var chips=new StackPanel{Orientation=Orientation.Horizontal,Spacing=6};
         for(var i=0;i<4;i++){var index=i;chips.Children.Add(Ui.ColorChip(app,(i+1).ToString(),"调整第"+(i+1)+"项颜色","token-color-"+(i+1),Palette.Colors(P,dark)[i],()=>ColorEditor("Token 分布 · 第"+(index+1)+"项颜色",Palette.Colors(P,app.Dark)[index],hex=>{Palette.Edit(P,index,hex,app.Dark);Save();Build();})));}

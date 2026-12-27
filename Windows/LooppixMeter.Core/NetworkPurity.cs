@@ -94,15 +94,15 @@ public static class PurityText {
     };
     // proxycheck v3, Network Types: https://proxycheck.io/api/
     public static string LineType(PurityResult r)=>r.ExitCount>1?"多个出口轮换":r.NetworkType?.Trim().ToLowerInvariant() switch {
-        "residential" or "wireless"=>"住宅宽带",
-        _ when r.Datacenter=>"机房托管线路",
+        "residential" or "wireless"=>"家庭宽带",
+        _ when r.Datacenter=>"机房线路",
         "business" when r.Hosting==false=>"商业宽带",
         null or ""=>"没查到",
         "business" when r.Hosting is null=>"没查到",
-        _=>"普通海外线路"
+        _=>"其他线路"
     };
     public static string Flag(bool? value)=>value switch {true=>"是",false=>"否",_=>"未知"};
-    public static string ScoreSpoken(int? score)=>score is {} n?$"纯净度 {n}，越高越干净":"数值未知";
+    public static string ScoreSpoken(int? score)=>score is {} n?$"纯净度 {n}，满分 {PurityEvaluator.FullScore}，越高越干净":"数值未知";
     public static string ChineseCountry(string? code) {
         switch(code?.ToUpperInvariant()) {
             case null:return "未知";
@@ -123,7 +123,7 @@ public static class PurityText {
         var gap=Silent(r) is >0 and var n?$"有 {n} 个网站没响应，结果可能不完整":"";
         if(r.Cap is {} limit) {
             if(limit.Max==PurityEvaluator.SilentMax)gap+=cap(limit with{Reason="",Short=""});
-            else reasons+=(reasons==""?"":between)+cap(limit);
+            else reasons+=(reasons==""?"":between)+cap(limit)+(limit.Max==PurityEvaluator.UnconfirmedMax?"，这不代表线路有问题":"");
         }
         return gap==""?reasons==""?"没有发现问题":reasons:reasons==""?gap:gap+"。"+reasons;
     }
@@ -153,7 +153,7 @@ public static class PurityText {
         ?$"{s.Name}，延迟 {s.LatencyMs} 毫秒，地区{StepValue(s)}。":$"{s.Name}，{StepValue(s)}。";
     public const string NotFound="没查到";
     // A residential line may still carry the data-centre mark that costs points.
-    public static string Line(PurityResult r)=>r.Datacenter&&r.LineType!="机房托管线路"?r.LineType+" · 识别为机房":r.LineType;
+    public static string Line(PurityResult r)=>r.Datacenter&&r.LineType!="机房线路"?r.LineType+" · 识别为机房线路":r.LineType;
     // City, else state or province, for reference only. Null when unknown or when it only repeats the country.
     public static string? Place(PurityResult r) {
         var name=PlaceNames.City(r.CountryCode,r.City)??PlaceNames.Region(r.CountryCode,r.Region);
@@ -273,10 +273,10 @@ public static class PurityEvaluator {
     }
     static bool CanScore(PurityResult r)=>r is {ExitCount:>0,Proxy:not null,Vpn:not null,Tor:not null,Hosting:not null,Compromised:not null};
     public static int Limit(int score)=>Math.Clamp(score,10,99);
-    public static int? Score(PurityResult r)=>r.ExitCount==0?20:CanScore(r)?Limit(Math.Min(Raw(r),Cap(r)?.Max??Start)):null;
-    const int Start=96;
+    public static int? Score(PurityResult r)=>r.ExitCount==0?20:CanScore(r)?Limit(Math.Min(Raw(r),Cap(r)?.Max??FullScore)):null;
+    public const int FullScore=96;
     public const int TorMax=20,UnconfirmedMax=88,SilentMax=89;
-    static int Raw(PurityResult r)=>Start-r.Deductions.Sum(d=>d.Points);
+    static int Raw(PurityResult r)=>FullScore-r.Deductions.Sum(d=>d.Points);
     static bool HomeType(PurityResult r)=>r.NetworkType?.Trim().ToLowerInvariant() is "residential" or "wireless";
     // proxycheck's own marks come first. The built-in list only fills in where it names no home or mobile network.
     public static bool Datacenter(PurityResult r)=>r.Hosting==true||!HomeType(r)&&

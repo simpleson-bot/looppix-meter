@@ -36,10 +36,10 @@ static class PurityChecks {
         check(PurityText.Flag(true)=="是"&&PurityText.Flag(false)=="否"&&PurityText.Flag(null)=="未知"&&
             (clean with{Vpn=null}).VpnOrProxy is null&&(clean with{Proxy=null,Vpn=true}).VpnOrProxy==true&&clean.VpnOrProxy==false,"three-state flags");
         foreach(var (sample,label) in new[]{
-            (clean with{NetworkType=null},"没查到"),(clean with{NetworkType="Residential",Hosting=true},"住宅宽带"),(clean with{NetworkType="Wireless"},"住宅宽带"),
+            (clean with{NetworkType=null},"没查到"),(clean with{NetworkType="Residential",Hosting=true},"家庭宽带"),(clean with{NetworkType="Wireless"},"家庭宽带"),
             (clean with{NetworkType="Business"},"商业宽带"),(clean with{NetworkType="Business",Hosting=null},"没查到"),
-            (clean with{NetworkType="Business",Hosting=true},"机房托管线路"),(clean with{NetworkType="Hosting"},"机房托管线路"),
-            (clean with{NetworkType=null,Hosting=true},"机房托管线路"),(clean with{NetworkType="Other"},"普通海外线路"),
+            (clean with{NetworkType="Business",Hosting=true},"机房线路"),(clean with{NetworkType="Hosting"},"机房线路"),
+            (clean with{NetworkType=null,Hosting=true},"机房线路"),(clean with{NetworkType="Other"},"其他线路"),
             (clean with{ExitCount=2,NetworkType="Residential"},"多个出口轮换")
         })check(sample.LineType==label,"line "+label);
         Texts(check,clean);
@@ -91,7 +91,7 @@ static class PurityChecks {
         foreach(var (tor,abuse,text) in new (bool?,bool?,string)[]{(false,false,"未发现"),(true,false,"识别为 Tor"),(false,true,"有滥用记录"),(true,true,"识别为 Tor，有滥用记录"),(null,null,"没查到"),(null,false,"Tor 没查到"),(false,null,"滥用记录没查到"),(true,null,"识别为 Tor，滥用记录没查到"),(null,true,"有滥用记录，Tor 没查到")})
             check(PurityText.TorAbuse(clean with{Tor=tor,Compromised=abuse})==text,"Tor text "+text);
         check(PurityText.WarpState(clean)=="没查到"&&PurityText.WarpState(clean with{Warp=true})=="已开启"&&PurityText.WarpState(clean with{Warp=false})=="未开启","WARP text");
-        check(PurityText.Line(clean with{NetworkType="Residential",Hosting=true})=="住宅宽带 · 识别为机房"&&PurityText.Line(clean with{NetworkType="Hosting",Hosting=true})=="机房托管线路","hosting mark next to another line type");
+        check(PurityText.Line(clean with{NetworkType="Residential",Hosting=true})=="家庭宽带 · 识别为机房线路"&&PurityText.Line(clean with{NetworkType="Hosting",Hosting=true})=="机房线路","hosting mark next to another line type");
         // S same exit, D different exit, U unsupported on the same exit, X unsupported on another, - silent.
         PuritySite Site(char c)=>c switch {
             'S'=>new("站",10,"JP","一致",true),'D'=>new("站",10,"JP","出口不同",false),'U'=>new("站",10,"HK","不支持地区",true),
@@ -143,7 +143,7 @@ static class PurityChecks {
         check(calls==6&&service.Busy,"six parallel requests, duplicate check blocked");
         release.SetResult();await run;
         check(calls==7&&service.Result is {Score:96,Grade:PurityGrade.APlus,MaskedIp:"93.184.*.*",Country:"日本",Supported:true,Warp:false,
-            LineType:"住宅宽带"} r&&r.Sites.Select(t=>t.Name).SequenceEqual(Names)&&r.Sites.All(t=>t is {Status:"一致",LatencyMs:>=0,Country:"日本"}),"manual check with six same exits");
+            LineType:"家庭宽带"} r&&r.Sites.Select(t=>t.Name).SequenceEqual(Names)&&r.Sites.All(t=>t is {Status:"一致",LatencyMs:>=0,Country:"日本"}),"manual check with six same exits");
         now=now.AddSeconds(14);await service.CheckAsync();check(calls==7,"under 15 seconds");
         now=now.AddSeconds(1);await service.CheckAsync();check(calls==14,"15 seconds");
         service.Network(false);now=now.AddMinutes(1);await service.CheckAsync();

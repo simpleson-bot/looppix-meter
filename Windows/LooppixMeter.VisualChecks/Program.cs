@@ -168,7 +168,7 @@ void Score(Window w,string tag){
   if(bad)Expect(texts.Any(t=>t.Text==text&&Ink(t)==Grade(g)),"problem marked by words and colour: "+text);
  // Every reason that counts is on screen, a cap only when it is the score.
  if(score is not null&&r.ExitCount>0){
-  Expect(r.Deductions.All(d=>texts.Any(t=>t.Text!.Contains($"（−{d.Points}）")))&&texts.Any(t=>t.Text!.Contains("（最高 "))==(r.Cap is not null)&&(r.Cap is not {} cap||score==cap.Max&&texts.Any(t=>t.Text!.EndsWith($"（最高 {cap.Max}）"))),"reasons on screen");
+  Expect(r.Deductions.All(d=>texts.Any(t=>t.Text!.Contains($"（−{d.Points}）")))&&texts.Any(t=>t.Text!.Contains("（最高 "))==(r.Cap is not null)&&(r.Cap is not {} cap||score==cap.Max&&texts.Any(t=>t.Text!.EndsWith($"（最高 {cap.Max}）"+(cap.Max==PurityEvaluator.UnconfirmedMax?"，这不代表线路有问题":"")))),"reasons on screen");
   Expect(Says("攻击记录")==r.Attacked,"attack row only with a record");
  }
  // Missing answers are named first, next to the reasons, on screen and read out.
@@ -286,7 +286,7 @@ void ThreeTools(string tag){
     Expect(name.Bounds.Width>=probe.DesiredSize.Width-.5&&Box(b).Contains(Box(name))&&Box(name).Right<=Box(b).Right-2&&name.Text==AutomationProperties.GetAutomationId(b)![5..],$"tab {name.Text} whole, {name.Bounds.Width:F1} of {probe.DesiredSize.Width:F1} in {b.Bounds.Width:F1}");
    }
    var forecast=w.GetVisualDescendants().OfType<TextBlock>().Where(t=>AutomationProperties.GetAutomationId(t)?.StartsWith("estimate-")==true).Select(t=>t.Text).ToArray();
-   Expect(forecast.SequenceEqual(minutes is null?[]:[minutes==40?"约 40 分钟后用完":"约 5 小时后用完"]),$"{tool} forecast {string.Join(",",forecast)}");
+   Expect(forecast.Length==(minutes is null?0:1)&&forecast.All(t=>t==(minutes==40?"约 40 分钟后用完":"约 5 小时后用完")||t==(minutes==40?"约 40 分钟后用完":"约 5 小时后用完")+"，等不到重置"),$"{tool} forecast {string.Join(",",forecast)}");
    foreach(var problem in Layout.Problems(w))errors.Add($"{tag} three tools {scene} {tool} {minutes}: {problem}");checks++;
   }
   Expect(heights.Max()-heights.Min()<=.5,"panel moves, "+string.Join(" ",heights.Select(h=>h.ToString("F1"))));Expect(Math.Abs(w.Bounds.Width-340)<=1,"panel width");
@@ -398,8 +398,8 @@ void Interactions(){
  Press(w,"purity-open");Check(w.PurityOpen&&c.Purity.State==PurityState.Idle&&Texts(w).Any(t=>t.Contains("6 个 AI 相关网站")&&t.Contains("proxycheck.io")&&t.Contains("结果不保存")),"purity explains before first check");
  c.DemoCheck=()=>Task.FromResult<(PurityState,PurityResult?)>((PurityState.Ready,Demo.Purity(PurityGrade.F)));
  Press(w,"purity-check");Scenes.Until(()=>!c.Purity.Busy);w.Refresh();Jobs();
- Check(Texts(w).Contains("F")&&Texts(w).Contains("VPN 和代理（−32），滥用记录（−24），机房（−24）")&&Texts(w).Contains("16")&&Texts(w).Contains("纯净度 · 越高越干净")&&!Texts(w).Any(t=>t.Contains("/ 100")||t=="纯净度"||t=="网站风险分"),"every risk flag and the score");
- Check(new[]{"机房托管线路","美国 · 洛杉矶 · 支持","识别为 VPN 和代理","识别为 Tor，有滥用记录"}.All(x=>Texts(w).Contains(x))&&Texts(w).Any(t=>t.StartsWith("运营商 示例主机商 · 检测于 ")),"all facts shown without folding");
+ Check(Texts(w).Contains("F")&&Texts(w).Contains("VPN 和代理（−32），滥用记录（−24），机房（−24）")&&Texts(w).Contains("16")&&Texts(w).Contains("满分 96，越高越干净")&&!Texts(w).Any(t=>t.Contains("/ 100")||t=="纯净度"||t=="网站风险分"),"every risk flag and the score");
+ Check(new[]{"机房线路","美国 · 洛杉矶 · 支持","识别为 VPN 和代理","识别为 Tor，有滥用记录"}.All(x=>Texts(w).Contains(x))&&Texts(w).Any(t=>t.StartsWith("运营商 示例主机商 · 检测于 ")),"all facts shown without folding");
  Check(!w.GetVisualDescendants().OfType<Button>().Any(b=>AutomationProperties.GetAutomationId(b)=="purity-details"),"nothing left to unfold");
  Check(Texts(w).Contains("203.0.•••.•••")&&!Texts(w).Any(t=>t.Contains("203.0.113.90")),"address masked by default");
  Check(!Find(w,"purity-check").IsEnabled&&Texts(w).Any(t=>t.EndsWith("秒后可再次检测")),"wait shown on disabled button");
@@ -559,6 +559,7 @@ void Interactions(){
  ClaudePages();
  ClaudeTokens();
  QuotaSettings();
+ ReviewChecks.Run(app,Check);
  SettingsPage();
  SettingsBack();
  WeeklyPicture();
@@ -617,7 +618,7 @@ void ClaudePages(){
  // Other weekly groups are named and follow the common one; a very long name is cut but complete in the tooltip.
  Scenes.Claude(app,"groups");w=Open();var all=Texts(w).ToList();Check(all.IndexOf("5 小时额度")<all.IndexOf("每周额度")&&all.IndexOf("每周额度")<all.IndexOf("每周额度 · Model A")&&all.Contains("当前关注 · Claude · 每周额度 · Model A"),"weekly groups in order and named");w.Close();
  // Every state has its own words, and none of them shows a number as if it were current.
- foreach(var (scene,title,part) in new[]{("paused","已暂停自动读取","可能会消耗额度"),("login","请先登录 Claude","请先在 Claude Code 登录"),("missing","未找到 Claude","恢复自动查找"),("unavailable","暂时读不到","登录资料文件夹"),("stale","等待更新额度","已过期"),("incomplete","额度资料不全","只读到一部分"),("loading","正在连接","正在读取本机 Claude"),("offline","当前没有网络","恢复后会自动刷新")}){
+ foreach(var (scene,title,part) in new[]{("paused","已暂停自动读取","可能会消耗额度"),("login","请先登录 Claude","请先在 Claude Code 登录"),("missing","未找到 Claude","恢复自动查找"),("unavailable","暂时读不到","配置文件夹（.claude）"),("stale","等待更新额度","这是之前的数据"),("incomplete","额度资料不全","只读到一部分"),("loading","正在连接","正在读取本机 Claude"),("offline","当前没有网络","恢复后会自动刷新")}){
   Scenes.Claude(app,scene);app.Controller.DemoEstimate=Demo.Estimate(40);w=Open();var said=Texts(w).ToArray();
   Check(w.Tool==QuotaToolId.Claude&&said.Contains(title)&&said.Any(t=>t.Contains(part))&&!said.Any(t=>t=="剩余"&&scene!="incomplete")&&!said.Any(t=>t.Contains("Codex 已登录")||t.Contains("agy")),"claude "+scene+" explains itself: "+string.Join("|",said));
   Check(said.Contains("上次读取 · 仅供参考")==(scene is "stale" or "offline")&&said.Any(t=>t.Contains("后用完"))==(scene=="incomplete"),"claude "+scene+" marks old values and forecasts only current ones");
@@ -670,7 +671,7 @@ void ClaudeTokens(){
  // Other ranges and the other tool. Codex is as before.
  a.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex=0;Jobs();Check(Texts(a).Contains("3,050,000 Token · 70 条回复 · 含缓存 82%"),"today only");
  a.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex=3;Jobs();Check(a.GetVisualDescendants().OfType<Spoken>().Count()==18,"all days");
- Click(By<Button>(a,"usage-Codex")!);Check(a.Tool==QuotaToolId.Codex&&Texts(a).Contains("按每次具体任务查看 Token")&&AutomationProperties.GetName(By<Button>(a,"usage-by-task")!)=="按任务，已选中"&&AutomationProperties.GetName(By<Button>(a,"usage-by-conversation")!)=="按对话"&&!Texts(a).Any(t=>t.Contains("✓"))&&Texts(a).Contains("按 Codex 工作目录")&&Texts(a).Any(t=>t.Contains("次任务已结算")),"over to Codex");
+ Click(By<Button>(a,"usage-Codex")!);Check(a.Tool==QuotaToolId.Codex&&Texts(a).Contains("按每次具体任务查看 Token")&&AutomationProperties.GetName(By<Button>(a,"usage-by-task")!)=="按任务，已选中"&&AutomationProperties.GetName(By<Button>(a,"usage-by-conversation")!)=="按对话"&&!Texts(a).Any(t=>t.Contains("✓"))&&Texts(a).Contains("按 Codex 工作目录")&&Texts(a).Any(t=>t.Contains("次任务已结束")),"over to Codex");
  Click(By<Button>(a,"usage-Claude")!);Check(a.Tool==QuotaToolId.Claude&&AutomationProperties.GetName(By<Button>(a,"usage-Claude")!)=="Claude，已选中"&&AutomationProperties.GetName(By<Button>(a,"usage-Codex")!)=="Codex","and back, spoken");
  foreach(var (scene,says) in new[]{("busy","正在整理本机 Claude Code 记录…"),("none","没有找到 Claude Code 记录"),("unreadable","Claude Code 记录暂时读不到")}){c.DemoClaudeUsage=Demo.ClaudeUse(scene);a.Refresh();Jobs();Check(Texts(a).Contains(says)&&!Texts(a).Any(t=>t.StartsWith("0 Token")),"claude analysis "+scene+" shows no zero");}
  c.DemoClaudeUsage=Demo.ClaudeUse("ready");c.SetClaudeEnabled(false);a.Refresh();Jobs();Check(Texts(a).Contains("已关闭 Claude 读取")&&!Texts(a).Contains("41.0%")&&By<Button>(a,"usage-settings") is not null,"switched off: nothing left on show, and the way to settings");a.Close();Jobs();
@@ -709,7 +710,7 @@ void QuotaSettings(){
   s.PickClaude(exe);Jobs();Check(p.ClaudePath==exe&&saves==before+1&&Says(s,"claude-path")==exe&&ToolTip.GetTip(By<TextBlock>(s,"claude-path")) as string==exe&&Spoken(s,"claude-path")=="Claude Code 程序，"+exe,"chosen program is shown, in full for tooltip and reader");
   Check(Says(s,"claude-path-problem")!.StartsWith("所选程序打不开"),"a chosen program that is missing is explained in place");
   before=saves;foreach(var bad in new[]{"",@"D:\示例\没有这个文件夹","relative",exe}){s.PickClaudeFolder(bad);Jobs();Check(p.ClaudeConfigDir is null&&saves==before&&Says(s,"claude-folder-problem")!.StartsWith("这个文件夹不能用，设置没有改"),"unusable folder changes nothing: "+bad);}
-  s.PickClaudeFolder(home);Jobs();Check(p.ClaudeConfigDir==home&&saves==before+1&&Says(s,"claude-folder")==home&&Says(s,"claude-folder-problem") is null&&Spoken(s,"claude-folder")=="登录资料文件夹，"+home,"chosen folder is shown");
+  s.PickClaudeFolder(home);Jobs();Check(p.ClaudeConfigDir==home&&saves==before+1&&Says(s,"claude-folder")==home&&Says(s,"claude-folder-problem") is null&&Spoken(s,"claude-folder")=="Claude Code 配置文件夹（.claude），"+home,"chosen folder is shown");
   Directory.Delete(home);s.RefreshStatus();Jobs();Check(Says(s,"claude-folder-problem")!.StartsWith("所选文件夹打不开"),"a folder removed later is explained in place");
   Press(s,"claude-auto");Press(s,"claude-folder-auto");Check(p is {ClaudePath:null,ClaudeConfigDir:null}&&Says(s,"claude-path")=="自动查找"&&Says(s,"claude-folder")=="默认位置"&&Says(s,"claude-path-problem") is null&&Says(s,"claude-folder-problem") is null&&ToolTip.GetTip(By<TextBlock>(s,"claude-path")) is null,"both go back to automatic");
  }finally{dir.Delete(true);s.Close();}
@@ -1042,7 +1043,7 @@ void Folding(){
 void CodexSettings(){
  void Jobs(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}
  foreach(var state in new[]{MeterState.Missing,MeterState.Login}){
-  var m=new MeterService(_=>throw new ReaderException(state));m.Refresh();Scenes.Until(()=>!m.Busy);app.PrepareVisualCheck(codex:m);app.Controller.Prefs.SelectedTool="codex";
+  var m=new MeterService(_=>throw new ReaderException(state));m.Refresh();Scenes.Until(()=>!m.Busy);app.PrepareVisualCheck(codex:m);app.Controller.Prefs.SelectedTool="codex";app.Controller.Prefs.ToolChosen=true;
   app.ShowPanel();Jobs();if(app.Panel?.IsVisible!=true){app.ShowPanel();Jobs();}
   var open=app.Panel!.GetVisualDescendants().OfType<Button>().FirstOrDefault(b=>AutomationProperties.GetName(b)=="打开设置");Check((open is not null)==(state==MeterState.Missing),"way to settings when Codex is "+state);
   if(open is not null){
@@ -1074,7 +1075,7 @@ void Keyboard(){
  range.IsDropDownOpen=false;Jobs();Check(!ReferenceEquals(range,Id(a,"usage-range"))&&((ComboBox)Id(a,"usage-range")).SelectedIndex==2,"and is brought up to date when closed");a.Close();
  // Without records there is a reason and no zeros, as for Claude.
  string[] Words()=>a.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsEffectivelyVisible).Select(t=>t.Text??"").ToArray();
- var records=c.Usage;foreach(var (files,says) in new[]{(0,"暂未找到可读取的任务记录"),(3,"这段时间没有已结算任务，可切换时间范围。")}){c.Usage=new([],files,0,0,0,0);a=new AnalysisWindow(app);a.Select(null,null);a.Show();Jobs();Check(Words().Contains(says)&&!Words().Any(t=>t.StartsWith("0 Token")||t.StartsWith("占全部")),"empty Codex analysis: "+string.Join('|',Words()));a.Close();}c.Usage=records;
+ var records=c.Usage;foreach(var (files,says) in new[]{(0,"暂未找到可读取的任务记录"),(3,"这段时间没有已结束的任务，可切换时间范围。")}){c.Usage=new([],files,0,0,0,0);a=new AnalysisWindow(app);a.Select(null,null);a.Show();Jobs();Check(Words().Contains(says)&&!Words().Any(t=>t.StartsWith("0 Token")||t.StartsWith("占全部")),"empty Codex analysis: "+string.Join('|',Words()));a.Close();}c.Usage=records;
  var w=new MeterWindow(app);w.SelectTool(QuotaToolId.Codex);w.Show();Jobs();
  foreach(var id in new[]{"by-task","by-project"}){Enter(w,id);Check(On(w)==id,"panel keeps the keyboard on "+id+", now "+On(w));}w.Close();
  // The small dialogs: text in the chosen size, closed by Enter or Esc, the button in view on a low screen.
@@ -1333,7 +1334,7 @@ static class Scenes {
  static MeterWindow LongGroup(MeterApp app){var s=Demo.Claude("groups").Snapshot!;Fresh(app,claude:new ClaudeService(s with{Windows=s.Windows.Select(w=>w.Bucket=="Model A"?w with{Bucket="A model family with an unusually long display name"}:w).ToList()}));return After(app,Panel(app,tool:"claude"));}
  public static SettingsWindow ClaudeSettings(MeterApp app,string scene,bool chosen,bool alerts,bool open=false){
   Claude(app,scene);var c=app.Controller;
-  if(chosen){c.ConfigDirValid=_=>true;c.Prefs.ClaudePath=@"D:\示例软件\命令行工具\Claude Code\versions\2.1.0\claude.exe";c.Prefs.ClaudeConfigDir=@"D:\示例资料\工作账号\Claude Code\一个名字很长的登录资料文件夹\.claude";}
+  if(chosen){c.ConfigDirValid=_=>true;c.Prefs.ClaudePath=@"D:\示例软件\命令行工具\Claude Code\versions\2.1.0\claude.exe";c.Prefs.ClaudeConfigDir=@"D:\示例资料\工作账号\Claude Code\一个名字很长的配置文件夹\.claude";}
   if(alerts)c.SetQuotaAlerts(true,true);
   var w=new SettingsWindow(app);if(open)w.SetOpen("Claude",true);return After(app,w);
  }
@@ -1457,7 +1458,8 @@ static class Scenes {
   ("settings-full-claude-none",()=>{Fresh(app);return new SettingsWindow(app);}),
   ("settings-full-claude-missing",()=>ClaudeSettings(app,"missing",true,false)),
   ("settings-full-claude-paused",()=>ClaudeSettings(app,"paused",false,true)),
-  ..Demo.UpdateScenes.Select(scene=>("settings-full-update-"+scene,(Func<Window>)(()=>Update(app,scene))))
+  ..Demo.UpdateScenes.Select(scene=>("settings-full-update-"+scene,(Func<Window>)(()=>Update(app,scene)))),
+  ..ReviewScenes.All(app)
  ];
 }
 

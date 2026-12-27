@@ -92,6 +92,7 @@ public abstract class CliQuotaService:IAsyncDisposable {
     public Snapshot? Snapshot {get;private set;}
     public bool Enabled {get{lock(gate)return enabled;}}
     public bool Busy {get;private set;}
+    public TimeSpan RetryAfter {get{lock(gate)return resolver is null?TimeSpan.Zero:RefreshPolicy.RetryAfter(clock(),lastAttempt);}}
     public int ConsecutiveFailures {get{lock(gate)return consecutiveFailures;}}
     public MeterState State {
         get {
@@ -140,7 +141,7 @@ public abstract class CliQuotaService:IAsyncDisposable {
         lock(gate) {
             if(resolver is null||stopped||!enabled||!online||sleeping||awaitingPath||Busy||paused&&!manual)return Task.CompletedTask;
             var now=clock();
-            if(!RefreshPolicy.ShouldWithBackoff(now,lastAttempt,Snapshot?.FetchedAt,consecutiveFailures,manual,opened))return Task.CompletedTask;
+            if(!RefreshPolicy.ShouldWithBackoff(now,lastAttempt,Snapshot?.FetchedAt,consecutiveFailures,manual,opened,state==MeterState.Login))return Task.CompletedTask;
             if(manual)paused=false;
             Busy=true;
             lastAttempt=now;

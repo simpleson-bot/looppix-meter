@@ -32,11 +32,19 @@ sealed partial class SettingsWindow {
         ShowUpdates();return updateGroup;
     }
     string Warning=>Palette.Readable("#F24A4F",app.Dark,app.Dark?"#252629":"#FFFFFF");
+    // At the top of the page, so a new version is seen without being taken to it.
+    Control? updateHint;TextBlock? updateHintText;
+    Control UpdateHint(){
+        updateHintText=Ui.Text(app,"",12,true);AutomationProperties.SetAutomationId(updateHintText,"update-hint");
+        var go=Ui.Outlined(app,"去看看","update-go",FocusUpdate,"到下面的“软件更新”");go.MinWidth=76;
+        updateHint=Ui.Card(app,Ui.Row(updateHintText,go),10);ShowUpdateHint();return updateHint;
+    }
+    void ShowUpdateHint(){if(updateHint is null)return;var notice=app.UpdateNotice;updateHintText!.Text=notice??"";updateHint.IsVisible=notice is not null;}
     bool UpdateRunning=>updates.State is UpdateState.Downloading or UpdateState.Preparing or UpdateState.Installing;
     bool UpdateFailed=>updates.State==UpdateState.Failed||updates.State==UpdateState.Cancelled&&updates.Interrupted;
 
     void ShowUpdates(){
-        if(updateDetail is null)return;
+        ShowUpdateHint();if(updateDetail is null)return;
         var on=updates.Enabled;
         syncing=true;try{updateAuto!.IsEnabled=on;updateAuto.IsChecked=on&&updates.AutoCheck;}finally{syncing=false;}
         updateCheck!.IsEnabled=on&&!UpdateRunning;

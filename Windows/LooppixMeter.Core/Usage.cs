@@ -11,6 +11,8 @@ public record Tokens(long Input=0,long Cached=0,long Output=0) {
 }
 public record Instruction(string Text,bool Truncated) {
     public static Instruction? From(string raw) {
+        // Before anything is cut: the task stands behind the introduction.
+        if(OrcaTask.Is(raw))return OrcaTask.Body(raw) is {} task&&!OrcaTask.Is(task)&&From(task) is {} given?given:new(OrcaTask.Unknown,false);
         var value=raw.Trim();foreach(var marker in new[]{"## My request:","## 我的请求："}){var i=value.LastIndexOf(marker,StringComparison.Ordinal);if(i>=0){value=value[(i+marker.Length)..];break;}}
         foreach(var tag in new[]{"in-app-browser-context","external_codex_apps_open_page","environment_context"})value=Regex.Replace(value,$@"(?s)<{tag}\b[^>]*>.*?</{tag}>","");
         value=value.Trim();if(value.Length==0||new[]{"# AGENTS.md","<INSTRUCTIONS>","<permissions instructions>","<system_reminder>","<turn_aborted>"}.Any(value.StartsWith))return null;
@@ -20,7 +22,7 @@ public record Instruction(string Text,bool Truncated) {
         foreach(var p in new[]{@"(?i)\bsk-[a-z0-9_-]{8,}\b",@"(?i)Bearer\s+[^\s,;]+","(?i)(?:api[_ -]?key|password|密码|cookie|access[_ -]?token|refresh[_ -]?token|token)\\s*[:=：]\\s*[\"']?[^\\s\"',;，；]+",@"https?://[^\s<>]+"})value=Regex.Replace(value,p,"[已隐藏]");
         var chars=value.EnumerateRunes().ToArray();return new(string.Concat(chars.Take(1200)),chars.Length>1200);
     }
-    public Instruction Merge(Instruction other)=>Text.Contains(other.Text)?this:From(Text+"\n补充："+other.Text) is {} result?result with{Truncated=result.Truncated||Truncated||other.Truncated}:this;
+    public Instruction Merge(Instruction other)=>Text.Contains(other.Text)||other.Text==OrcaTask.Unknown?this:Text==OrcaTask.Unknown?other:From(Text+"\n补充："+other.Text) is {} result?result with{Truncated=result.Truncated||Truncated||other.Truncated}:this;
     public string Title {
         get {
             var source=Regex.Replace(Text,@"(?m)^\s*\[@?[^\]]+\]\(plugin://[^)]+\)\s*$","");source=Regex.Replace(source,@"\[@?([^\]]+)\]\([^)]+\)","$1");
@@ -40,7 +42,7 @@ public record Instruction(string Text,bool Truncated) {
     }
 }
 public record SettledTask(string Id,string Conversation,string Project,DateTimeOffset Started,DateTimeOffset Completed,Tokens Tokens,bool Partial=false,bool Aborted=false,Instruction? Instruction=null) {
-    public string Title=>!string.IsNullOrEmpty(Instruction?.Title)?Instruction.Title:"任务指令不可用";
+    public string Title=>Instruction?.Text==OrcaTask.Unknown?OrcaTask.Title(Started):!string.IsNullOrEmpty(Instruction?.Title)?Instruction.Title:"任务指令不可用";
 }
 public sealed class LogState {
     public string Conversation {get;set;}=""; public string Cwd {get;set;}="";
@@ -76,7 +78,7 @@ public sealed class UsageIndex(string home,string? cachePath=null) {
     public sealed class Cursor { public long Offset {get;set;} public long Created {get;set;} public bool Dropping {get;set;} public LogState State {get;set;}=new(); }
     readonly Dictionary<string,Cursor> cursors=Load(cachePath);
     bool pendingWrite;
-    static Dictionary<string,Cursor> Load(string? path){try{return JsonSerializer.Deserialize<Dictionary<string,Cursor>>(File.ReadAllText(path!))??[];}catch{return [];}}
+    static Dictionary<string,Cursor> Load(string? path){try{return (JsonSerializer.Deserialize<Dictionary<string,Cursor>>(File.ReadAllText(path!))??[]).Where(x=>!OrcaTask.Outdated(x.Value?.State)).ToDictionary();}catch{return [];}}
     public IndexResult Scan(CancellationToken ct=default){var files=new List<string>();int unreadable=0;long bytes=0;
         foreach(var name in new[]{"sessions","archived_sessions"})try{var folder=Path.Combine(home,name);if(Directory.Exists(folder))files.AddRange(Directory.EnumerateFiles(folder,"*.jsonl",new EnumerationOptions{RecurseSubdirectories=true,IgnoreInaccessible=true,AttributesToSkip=FileAttributes.ReparsePoint}));}catch(IOException){unreadable++;}
         var valid=files.ToHashSet(StringComparer.Ordinal);foreach(var key in cursors.Keys.ToArray())if(!valid.Contains(key)){cursors.Remove(key);pendingWrite=true;}
@@ -109,6 +111,6 @@ public static class UsageSummary {
     public static string Percentage(long amount,long total)=>amount>0&&Share(amount,total)<.1?"<0.1%":Share(amount,total).ToString("F1",System.Globalization.CultureInfo.InvariantCulture)+"%";
     public static string ProjectName(string path)=>string.IsNullOrEmpty(path)?"未记录项目":path.Replace('\\','/').TrimEnd('/').Split('/').Last();
     public static List<SettledTask> Filter(IEnumerable<SettledTask> tasks,int days,DateTimeOffset now)=>tasks.Where(x=>x.Completed<=now&&(days==0||x.Completed>=new DateTimeOffset(now.LocalDateTime.Date.AddDays(-(days-1))))).ToList();
-    public static List<UsagePart> Projects(IEnumerable<SettledTask> tasks)=>tasks.GroupBy(x=>x.Project,StringComparer.Ordinal).Select(g=>new UsagePart(g.Key,ProjectName(g.Key),g.Sum(x=>x.Tokens.Total),g.Key+"\n"+g.Count()+" 次已结算任务")).OrderByDescending(x=>x.Total).ThenBy(x=>x.Id,StringComparer.Ordinal).ToList();
+    public static List<UsagePart> Projects(IEnumerable<SettledTask> tasks)=>tasks.GroupBy(x=>x.Project,StringComparer.Ordinal).Select(g=>new UsagePart(g.Key,ProjectName(g.Key),g.Sum(x=>x.Tokens.Total),g.Key+"\n"+g.Count()+" 次已结束任务")).OrderByDescending(x=>x.Total).ThenBy(x=>x.Id,StringComparer.Ordinal).ToList();
     public static List<UsagePart> Compact(List<UsagePart> parts)=>parts.Count<=4?parts:parts.Take(3).Append(new("other",$"其他（{parts.Count-3} 项）",parts.Skip(3).Sum(x=>x.Total),"点击查看全部排名",true)).ToList();
 }

@@ -45,11 +45,11 @@ sealed partial class SettingsWindow {
     Control ClaudeSection(){
         claudeOn=Tick("读取 Claude 额度","claude-on",()=>app.Controller.SetClaudeEnabled(claudeOn!.IsChecked==true));
         claudeStatus=Note("");AutomationProperties.SetAutomationId(claudeStatus,"claude-status");
-        claudeProgram=PlaceRow("Claude Code 程序","claude-path");claudeFolder=PlaceRow("登录资料文件夹","claude-folder");
+        claudeProgram=PlaceRow("Claude Code 程序","claude-path");claudeFolder=PlaceRow("Claude Code 配置文件夹（.claude）","claude-folder");
         var pick=Ui.Outlined(app,"选择 claude.exe…","claude-pick",async()=>{var items=await StorageProvider.OpenFilePickerAsync(new(){Title="选择 Claude Code 命令行程序（claude.exe），不是 Claude 桌面版",AllowMultiple=false,FileTypeFilter=[new FilePickerFileType("Claude Code 命令行程序"){Patterns=["claude.exe"]}]});if(items.Count>0)PickClaude(items[0].TryGetLocalPath()??"");},"手动选择 Claude Code 程序");
         var auto=Ui.Outlined(app,"恢复自动查找","claude-auto",()=>PickClaude(null),"让软件自己查找 Claude Code");
-        var folder=Ui.Outlined(app,"选择文件夹…","claude-folder-pick",async()=>{var items=await StorageProvider.OpenFolderPickerAsync(new(){Title="选择 Claude Code 登录资料文件夹（通常为用户目录下 .claude）",AllowMultiple=false});if(items.Count>0)PickClaudeFolder(items[0].TryGetLocalPath()??"");},"Claude Code 换过登录资料位置时才需要选");
-        var standard=Ui.Outlined(app,"恢复默认位置","claude-folder-auto",()=>PickClaudeFolder(null),"改回 Claude Code 默认的登录资料位置");
+        var folder=Ui.Outlined(app,"选择文件夹…","claude-folder-pick",async()=>{var items=await StorageProvider.OpenFolderPickerAsync(new(){Title="选择 Claude Code 配置文件夹（通常为用户目录下 .claude）",AllowMultiple=false});if(items.Count>0)PickClaudeFolder(items[0].TryGetLocalPath()??"");},"Claude Code 换过配置文件夹位置时才需要选");
+        var standard=Ui.Outlined(app,"恢复默认位置","claude-folder-auto",()=>PickClaudeFolder(null),"改回 Claude Code 默认的配置文件夹");
         claudeMore=More("Claude",claudeProgram.Row,claudeProgram.Problem,Pair(pick,auto),claudeFolder.Row,claudeFolder.Problem,Pair(folder,standard));
         ShowClaude();
         return Section("Claude",claudeOn,Hint(claudeOn,"通过 Claude Code 读取，不读登录信息，不消耗额度。关闭后也不再统计本机 Claude Code 的 Token。"),claudeStatus,claudeMore.Toggle,claudeMore.Content);

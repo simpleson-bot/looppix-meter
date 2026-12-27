@@ -64,14 +64,14 @@ public sealed class MeterApp:Application {
     void Changed(){if(exiting)return;Dispatcher.UIThread.Post(()=>{if(exiting)return;ApplyTheme();panel?.Refresh();if(panel?.IsVisible==true)panel.PositionAtTray();analysis?.Refresh();weekly?.Refresh();settings?.RefreshStatus();UpdateTray();});}
     void UpdateTray(){if(tray is null)return;// The lowest remaining valid tool decides colour and number; purity never does.
         tray.ToolTipText=TrayTip;tray.Icon=Brand.Tray(Palette.Status(Controller.Prefs,Controller.TrayState,Dark,true),TrayNumber);}
-    internal string TrayTip=>"Looppix Meter\n"+QuotaSummary.TrayText(Controller.Tools);
+    internal string TrayTip=>"Looppix Meter\n"+QuotaSummary.TrayText(Controller.TrayTools);
     internal double? TrayNumber=>Controller.Prefs.ShowPercentage?Controller.TrayTool?.Snapshot?.Tightest?.Remaining:null;
     internal MeterWindow? Panel=>panel;
     // Alt+F4 really closes the panel; a closed window can never be shown again, so the next opening needs a new one.
     public void ShowPanel(){FinishSwitch();if(panel?.IsVisible==true){panel.Hide();return;}OpenPanel();_ =Controller.RefreshAll(opened:true);}
     MeterWindow OpenPanel(){if(panel is null){panel=new MeterWindow(this);panel.Closed+=(_,_)=>panel=null;}panel.Refresh();panel.Show();panel.PositionAtTray();panel.Activate();return panel;}
     // From a tool's own page its records are shown; otherwise those of the tool last looked at. Antigravity keeps none.
-    public void ShowAnalysis(string? project=null,string? task=null,QuotaToolId? tool=null){var shown=tool??(Controller.Prefs.SelectedTool=="claude"&&Controller.ClaudeVisible?QuotaToolId.Claude:QuotaToolId.Codex);panel?.Hide();if(analysis is null){analysis=new AnalysisWindow(this);analysis.Closed+=(_,_)=>analysis=null;}analysis.Select(project,task,shown);analysis.Show();analysis.Activate();}
+    public void ShowAnalysis(string? project=null,string? task=null,QuotaToolId? tool=null){var shown=tool??Controller.AnalysisTool;panel?.Hide();if(analysis is null){analysis=new AnalysisWindow(this);analysis.Closed+=(_,_)=>analysis=null;}analysis.Select(project,task,shown);analysis.Show();analysis.Activate();}
     internal WeeklyWindow? Weekly=>weekly;
     internal AnalysisWindow? Analysis=>analysis;
     public void ShowWeekly(){
@@ -96,7 +96,7 @@ public sealed class MeterApp:Application {
         }
         window.Show();if(window.WindowState==WindowState.Minimized)window.WindowState=WindowState.Normal;
         if(place is not null)Placement.Beside(window,Placement.Visible(place),SettingsWindow.FullSize);
-        window.Activate();if(focusKey)window.FocusKey();if(group is not null)window.FocusGroup(group);
+        window.Activate();if(focusKey)window.FocusKey();else if(group is not null)window.FocusGroup(group);else window.ToTop();
         if(!covered)return;
         // Drawn first, then shown below the panel, and only then the panel goes: the desktop never shows through.
         var turn=++switchTurn;
@@ -290,7 +290,12 @@ public sealed partial class MeterController: IAsyncDisposable {
         if(Prefs.AntigravityEnabled is null)_ =ProbeAntigravityAsync(Prefs.AntigravityPath);
         else _ =Antigravity.Refresh();
         await Service.Refresh();}
-    internal Task ProbeAntigravityAsync(string? customPath)=>ProbeAsync(customPath,Antigravity,agyProbe,Interlocked.Increment(ref agyProbeGeneration));
+    internal async Task ProbeAntigravityAsync(string? customPath){
+        var gen=Interlocked.Increment(ref agyProbeGeneration);AntigravitySearching=true;
+        await ProbeAsync(customPath,Antigravity,agyProbe,gen);
+        if(Volatile.Read(ref agyProbeGeneration)!=gen||stopping.IsCancellationRequested)return;
+        AntigravitySearching=false;Notify();
+    }
     // Settings must not say "not found" while the first lookup is still running.
     internal bool ClaudeSearching {get;private set;}
     internal async Task ProbeClaudeAsync(string? customPath){

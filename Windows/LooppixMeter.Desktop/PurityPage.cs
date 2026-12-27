@@ -115,7 +115,7 @@ sealed partial class MeterWindow {
         var number=Ui.Text(app,score.ToString(),30,true,color);number.HorizontalAlignment=HorizontalAlignment.Right;AutomationProperties.SetAutomationId(number,"purity-score");
         double Below(TextBlock t){t.Measure(Size.Infinity);return t.DesiredSize.Height-t.TextLayout.Baseline;}
         var gap=Below(grade)-Below(number);grade.VerticalAlignment=number.VerticalAlignment=VerticalAlignment.Bottom;number.Margin=new Thickness(0,0,0,gap);
-        var note=Ui.Text(app,"纯净度 · 越高越干净",10,color:secondary);note.HorizontalAlignment=HorizontalAlignment.Right;
+        var note=Ui.Text(app,$"满分 {PurityEvaluator.FullScore}，越高越干净",10,color:secondary);note.HorizontalAlignment=HorizontalAlignment.Right;
         var top=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto"),RowDefinitions=new RowDefinitions("Auto,Auto"),Margin=new Thickness(0,-6,0,0)};
         void Put(Control c,int row,int column){Grid.SetRow(c,row);Grid.SetColumn(c,column);top.Children.Add(c);}
         Put(grade,0,0);Put(number,0,1);Put(Ui.Text(app,"纯净等级",10,color:secondary),1,0);Put(note,1,1);

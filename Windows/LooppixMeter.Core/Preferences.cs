@@ -23,6 +23,8 @@ public sealed class Preferences {
     public bool AutoCheckUpdates {get;set;}=true;
     public int SkippedUpdateBuild {get;set;}
     public string SelectedTool {get;set;}="codex";
+    // Whether the user ever clicked a tab. Until then the first page follows what is installed.
+    public bool ToolChosen {get;set;}
     public double FontScale=>FontSize switch {"small"=>.9,"large"=>1.15,"extraLarge"=>1.3,_=>1};
     public static string DataDirectory=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Looppix Meter");
     public static string FilePath=>Path.Combine(DataDirectory,"settings.json");

@@ -391,6 +391,7 @@ if mode=='tree':
  PurityResult MakePurity(bool vpn=false)=>new("198.51.100.1",now,NetworkType:"Residential",Proxy:false,Vpn:vpn,Tor:false,Hosting:false,Compromised:false);
  PurityScoreChecks.Run(Check);
  await PurityChecks.Run(Check);
+ await PanelRuleChecks.Run(temp,Check);
  await PurityComparisonChecks.Run(Check);
  // IPv4 public validator & masking
  Check(IpAddressValidator.TryParsePublicIPv4("93.184.216.34",out var normIp)&&normIp=="93.184.216.34","public ipv4 accepted");

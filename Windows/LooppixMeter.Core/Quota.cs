@@ -39,19 +39,19 @@ public static class States {
             MeterState.Loading=>"正在读取本机 Claude 的额度。",
             MeterState.Paused=>"上次读取时，Claude Code 报告了对话轮次或费用，可能会消耗额度，所以先停了。要恢复，点面板右上角的 ↻，或到设置里把“读取 Claude 额度”关掉再打开。",
             MeterState.Incomplete=>"只读到一部分额度，下面是已读到的。请稍后刷新核对。",
-            MeterState.Unavailable=>"请检查 Claude Code 和登录资料文件夹，稍后再刷新。",
+            MeterState.Unavailable=>"请检查 Claude Code 和它的配置文件夹（.claude），稍后再刷新。",
             _=>Detail(state,QuotaToolId.Codex) };
         if(tool==QuotaToolId.Antigravity) return state switch {
             MeterState.Login=>"请在终端运行 agy login，登录后再刷新。",MeterState.Offline=>"网络恢复后会自动刷新。",
             MeterState.Missing=>"请先安装 Antigravity 命令行工具；已安装的话，在设置里选择 agy.exe。",MeterState.UpdateRequired=>"请将 agy 更新至 1.5.22 及以上版本。",
-            MeterState.Disabled=>"已在设置中关闭 Antigravity 额度读取。",MeterState.Stale=>"上次数据已过期，刷新后恢复状态颜色。",
+            MeterState.Disabled=>"已在设置中关闭 Antigravity 额度读取。",MeterState.Stale=>"这是之前的数据，点 ↻ 重新读取。",
             MeterState.Incomplete=>"部分额度窗口无法识别，已仅显示有效项；请稍后刷新核对。",
             MeterState.Loading=>"正在读取本机 Antigravity 的额度。",_=>"请稍后再刷新。若未登录，请先在终端运行 agy login。" };
         return state switch {
             MeterState.Login=>"打开 Codex，使用 ChatGPT 账号登录后重试。",MeterState.Offline=>"网络恢复后会自动刷新。",MeterState.Missing=>"已安装？请在设置中选择 Codex 可执行文件。",
             MeterState.UpdateRequired=>"请更新 Codex 后重试。",MeterState.Disabled=>"已关闭 Codex 额度读取。",
             MeterState.Incomplete=>"部分额度窗口无法识别，请稍后刷新核对。",
-            MeterState.Stale=>"上次数据已过期，刷新后恢复状态颜色。",MeterState.Loading=>"正在读取本机 Codex 的额度。",_=>"请确认 Codex 已登录 ChatGPT，稍后重试。" };
+            MeterState.Stale=>"这是之前的数据，点 ↻ 重新读取。",MeterState.Loading=>"正在读取本机 Codex 的额度。",_=>"请确认 Codex 已登录 ChatGPT，稍后重试。" };
     }
 }
 public record QuotaWindow(string Id,string Bucket,string Label,double Remaining,double? Minutes,DateTimeOffset? ResetsAt) {
@@ -108,6 +108,9 @@ public static class QuotaParser {
     }
 }
 public static class RefreshPolicy {
+    static readonly TimeSpan Floor=TimeSpan.FromSeconds(15);
+    // How long a read by hand is still held back.
+    public static TimeSpan RetryAfter(DateTimeOffset now,DateTimeOffset? attempt)=>attempt is {} a&&now>=a&&now-a<Floor?Floor-(now-a):TimeSpan.Zero;
     public static TimeSpan BackoffInterval(int consecutiveFailures)=>consecutiveFailures switch {
         <=0=>TimeSpan.FromMinutes(5),
         1=>TimeSpan.FromMinutes(10),
@@ -115,14 +118,16 @@ public static class RefreshPolicy {
         _=>TimeSpan.FromMinutes(30)
     };
     public static bool Should(DateTimeOffset now,DateTimeOffset? attempt,DateTimeOffset? fetched,bool manual=false,bool opened=false) {
-        if(attempt is {} a && now>=a && now-a<TimeSpan.FromSeconds(15))return false;
+        if(RetryAfter(now,attempt)>TimeSpan.Zero)return false;
         if(manual)return true;
         if(opened)return fetched is not {} f||now<f||now-f>=TimeSpan.FromMinutes(1);
         return attempt is not {} last||now<last||now-last>=TimeSpan.FromMinutes(5);
     }
-    public static bool ShouldWithBackoff(DateTimeOffset now,DateTimeOffset? attempt,DateTimeOffset? fetched,int consecutiveFailures,bool manual=false,bool opened=false) {
-        if(attempt is {} a && now>=a && now-a<TimeSpan.FromSeconds(15))return false;
+    public static bool ShouldWithBackoff(DateTimeOffset now,DateTimeOffset? attempt,DateTimeOffset? fetched,int consecutiveFailures,bool manual=false,bool opened=false,bool signedOut=false) {
+        if(RetryAfter(now,attempt)>TimeSpan.Zero)return false;
         if(manual)return true;
+        // Signing in happens elsewhere; opening the panel afterwards is the moment to look again.
+        if(opened&&signedOut)return attempt is not {} tried||now<tried||now-tried>=TimeSpan.FromMinutes(1);
         if(consecutiveFailures>0)return attempt is not {} last||now<last||now-last>=BackoffInterval(consecutiveFailures);
         return Should(now,attempt,fetched,manual:false,opened:opened);
     }

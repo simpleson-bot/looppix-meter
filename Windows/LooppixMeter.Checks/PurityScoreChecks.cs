@@ -36,17 +36,17 @@ static class PurityScoreChecks {
         var home=new PurityResult(Ip,DateTimeOffset.UnixEpoch,NetworkType:"Residential",Proxy:false,Vpn:false,Tor:false,Hosting:false,Compromised:false);
         PuritySite[] gap=[new("甲",9,"JP","一致",true),new("乙",null,null,"无响应")];
         foreach(var (r,text,spoken) in new[]{
-            (home with{NetworkType="Business"},"没法确认是家庭宽带（最高 88）","没法确认是家庭宽带，最高 88 分"),
+            (home with{NetworkType="Business"},"没法确认是家庭宽带（最高 88），这不代表线路有问题","没法确认是家庭宽带，最高 88 分，这不代表线路有问题"),
             (home with{Sites=gap},"有 1 个网站没响应，结果可能不完整（最高 89）","有 1 个网站没响应，结果可能不完整，最高 89 分"),
-            (home with{Sites=gap,NetworkType="Business"},"有 1 个网站没响应，结果可能不完整。没法确认是家庭宽带（最高 88）","有 1 个网站没响应，结果可能不完整。没法确认是家庭宽带，最高 88 分"),
+            (home with{Sites=gap,NetworkType="Business"},"有 1 个网站没响应，结果可能不完整。没法确认是家庭宽带（最高 88），这不代表线路有问题","有 1 个网站没响应，结果可能不完整。没法确认是家庭宽带，最高 88 分，这不代表线路有问题"),
             (home with{Sites=gap,Hosting=true},"有 1 个网站没响应，结果可能不完整。机房线路（−24）","有 1 个网站没响应，结果可能不完整。机房线路，扣 24 分"),
             (home with{Tor=true,Hosting=true},"机房线路（−24），识别为 Tor（最高 20）","机房线路，扣 24 分；识别为 Tor，最高 20 分"),
             (home with{Tor=true,Hosting=true,Vpn=true},"VPN（−32），机房（−24），Tor（最高 20）","识别为 VPN，扣 32 分；机房线路，扣 24 分；识别为 Tor，最高 20 分"),
             (home with{Attacked=true},"有最近攻击记录（−8）","有最近攻击记录，扣 8 分")
         })check(PurityText.ResultDetail(r)==text&&PurityText.ResultSpoken(r)==spoken,"reason "+PurityText.ResultDetail(r)+" / "+PurityText.ResultSpoken(r));
         var listed=home with{NetworkType="Business",Asn=215859};
-        check(PurityText.Line(listed)==PurityText.Line(listed with{Hosting=true})&&PurityText.Line(listed)=="机房托管线路"&&PurityText.Line(home with{NetworkType="Business"})=="商业宽带"&&
-            PurityText.Line(home with{Asn=24940})=="住宅宽带"&&PurityText.Line(listed with{ExitCount=2})=="多个出口轮换 · 识别为机房","line of a listed network");
+        check(PurityText.Line(listed)==PurityText.Line(listed with{Hosting=true})&&PurityText.Line(listed)=="机房线路"&&PurityText.Line(home with{NetworkType="Business"})=="商业宽带"&&
+            PurityText.Line(home with{Asn=24940})=="家庭宽带"&&PurityText.Line(listed with{ExitCount=2})=="多个出口轮换 · 识别为机房线路","line of a listed network");
         check(PurityText.ResultDetail(listed with{Vpn=null,Proxy=null,Hosting=null})=="出口一致，但没查到这些标记：VPN、代理、机房，所以不打分。","a listed network is not called unknown");
         var broken=PurityParser.ParseProxyCheck(Ip,HttpStatusCode.OK,"""{"status":"ok","IP":{"network":{"asn":"\ud800","type":"Residential"},"detections":{"proxy":false,"vpn":false,"tor":false,"hosting":false,"compromised":false},"attack_history":{"\ud800":1}}}""".Replace("IP",Ip),DateTimeOffset.UnixEpoch);
         check(broken is {State:PurityState.Ready,Result:{Score:88,Asn:null}},"broken text in the number does not fail the check");
