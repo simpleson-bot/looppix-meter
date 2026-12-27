@@ -60,27 +60,46 @@ enum SettingsPlacement {
 struct ToolSettingsView: View {
     @ObservedObject var model: MeterModel
     @ObservedObject var form: PurityKeyForm
+    // Preview images show every group at its natural height instead of a scrolling window.
+    var fullLength = false
     @Environment(\.colorScheme) private var scheme
     static let size = CGSize(width: 420, height: 560)
 
     var body: some View {
         VStack(spacing: 0) {
             // Outside the scrolling part, so the way back is always in view.
-            MeterBackHeader(model: model, title: "Antigravity 与网络检测", help: model.settingsFromPanel ? "返回面板（Esc）" : "返回面板", spoken: "返回面板") {
+            MeterBackHeader(model: model, title: "设置", help: model.settingsFromPanel ? "返回面板（Esc）" : "返回面板", spoken: "返回面板") {
                 model.onLeaveToolSettings?(false)
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    section("Antigravity") { antigravitySection }
-                    section("网络纯净度") { puritySection }
-                }.padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 20).frame(maxWidth: .infinity, alignment: .leading)
-            }
+            if fullLength { groups } else { scrollingGroups }
         }
         .frame(width: Self.size.width)
-        .frame(minHeight: 240, idealHeight: Self.size.height, maxHeight: .infinity, alignment: .top)
+        .frame(minHeight: 240, idealHeight: fullLength ? nil : Self.size.height, maxHeight: .infinity, alignment: .top)
         .background(MeterInk.surface(scheme))
         .onExitCommand { model.onLeaveToolSettings?(true) }
         .preferredColorScheme(model.appearance == "dark" ? .dark : model.appearance == "light" ? .light : nil)
+    }
+    private var groups: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            section("Antigravity") { antigravitySection }
+            section("网络纯净度") { puritySection }
+            section("软件更新") { UpdateSection(model: model) }.id("update")
+        }.padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 20).frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private var scrollingGroups: some View {
+        ScrollViewReader { proxy in
+            ScrollView { groups }
+                .onAppear { revealUpdate(proxy) }
+                .onChange(of: model.updateRevealPending) { _, _ in revealUpdate(proxy) }
+        }
+    }
+    // One pass later, when an unfolded release already has its height. Moves the page only, never the focus.
+    private func revealUpdate(_ proxy: ScrollViewProxy) {
+        guard model.updateRevealPending else { return }
+        DispatchQueue.main.async {
+            proxy.scrollTo("update", anchor: .top)
+            model.updateRevealPending = false
+        }
     }
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 6) {

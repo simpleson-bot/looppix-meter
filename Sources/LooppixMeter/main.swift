@@ -61,6 +61,12 @@ import MeterCore
         model.onShowColorPicker = { [weak self] in self?.closePanel() }
         model.onShowAnalysis = { [weak self] in self?.showAnalysis() }
         model.onShowToolSettings = { [weak self] in self?.showToolSettings(fromPanel: true) }
+        model.onAnnounceUpdate = { [weak self] text in
+            guard let window = self?.toolSettingsWindow, window.isVisible else { return }
+            NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
+                .announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue
+            ])
+        }
         model.onLeaveToolSettings = { [weak self] escape in self?.leaveToolSettings(escape: escape) }
         model.onShowUsagePart = { [weak self] grouping, part in
             guard let self else { return }
@@ -79,6 +85,10 @@ import MeterCore
         let args = CommandLine.arguments
         if let index = args.firstIndex(of: "--preview"), args.count > index + 1, let state = MeterState(rawValue: args[index + 1]) {
             model.applyPreview(state)
+            if let at = args.firstIndex(of: "--update"), args.count > at + 1, let scene = UpdateScene(rawValue: args[at + 1]) {
+                scene.apply(to: model)
+                if args.contains("--show-settings") { model.updateRevealPending = true }
+            }
         } else if !args.contains("--render-previews") && !args.contains("--surface-demo") && !args.contains("--analysis-demo") { model.start(); analysis.start() }
         updateItem()
         if args.contains("--show-analysis") { showAnalysis() }
@@ -222,12 +232,12 @@ import MeterCore
     private func renderPreviews(to directory: URL) {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var metrics: [String: [String: Double]] = [:]
-        func render(_ preview: MeterModel, theme: String, name: String, controls: Bool = false, toolSettings: Bool = false) {
+        func render(_ preview: MeterModel, theme: String, name: String, controls: Bool = false, toolSettings: Bool = false, fullLength: Bool = false) {
             let view = Group {
                 if controls {
                     FrostControls(model: preview).background(Color(nsColor: .windowBackgroundColor))
                 } else if toolSettings {
-                    ToolSettingsView(model: preview, form: PurityKeyForm(model: preview))
+                    ToolSettingsView(model: preview, form: PurityKeyForm(model: preview), fullLength: fullLength)
                 } else if preview.frostControlsVisible { MeterWindowContent(model: preview) }
                 else { MeterPanel(model: preview) }
             }.environment(\.colorScheme, theme == "dark" ? .dark : .light)
@@ -289,6 +299,23 @@ import MeterCore
                 render(preview, theme: theme, name: "purity-low-" + size.rawValue)
                 preview.panelRoom = .infinity
                 render(preview, theme: theme, name: "tool-settings-" + size.rawValue, toolSettings: true)
+            }
+            for size in [MeterTextSize.standard, .extraLarge] {
+                let preview = demo(PurityResult.sample(.f), size: size)
+                UpdateScene.available.apply(to: preview)
+                render(preview, theme: theme, name: "update-panel-codex-" + size.rawValue)
+                preview.selectTool(.antigravity)
+                render(preview, theme: theme, name: "update-panel-antigravity-" + size.rawValue)
+            }
+            for scene in UpdateScene.allCases {
+                let preview = demo(nil, size: .standard)
+                scene.apply(to: preview)
+                render(preview, theme: theme, name: "update-" + scene.rawValue, toolSettings: true, fullLength: true)
+            }
+            for scene in [UpdateScene.available, .long, .failed] {
+                let preview = demo(nil, size: .extraLarge)
+                scene.apply(to: preview)
+                render(preview, theme: theme, name: "update-" + scene.rawValue + "-extraLarge", toolSettings: true, fullLength: true)
             }
             for grade in [PurityGrade.aPlus, .a, .b, .c, .d, .f, .unknown] {
                 let preview = demo(PurityResult.sample(grade), size: .standard); preview.openPurityPage()

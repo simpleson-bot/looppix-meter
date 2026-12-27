@@ -4,7 +4,7 @@
 
 Looppix Meter 是一款中文桌面小工具，常驻 Windows 右下角托盘或 Mac 菜单栏。不用打开网页，就能看到 Codex 和 Antigravity 的剩余额度，还能随手检查当前网络的纯净度。
 
-> Windows 0.9.7 测试版，Mac 0.9.7 测试版 · Looppix Studio 出品 · 非 OpenAI、Google 官方产品
+> Windows 0.9.7 测试版，Mac 0.9.8 测试版 · Looppix Studio 出品 · 非 OpenAI、Google 官方产品
 
 | Codex 额度 | Antigravity 额度 | 网络纯净度 |
 |:---:|:---:|:---:|
@@ -17,7 +17,7 @@ Looppix Meter 是一款中文桌面小工具，常驻 Windows 右下角托盘或
 - **看剩余额度**：绿、黄、红三色提醒，列出 5 小时、每周等额度和重置时间。
 - **看 Token 用在哪里**：按项目或任务统计本机 Codex 的 Token 分布。
 - **查网络纯净度**：比较六个站点的出口，从 96 分起扣，分为 A+、A、B、C、D、F 六档，出口地区显示国家和城市，城市只供参考。分数越高越干净，结果仅供参考。
-- **软件内更新**（仅 Windows）：自动检查新版本，点了才下载安装，不会自动安装。
+- **新版本提醒**：自动检查新版本，有新版本时在“设置”旁显示小圆点。Windows 点了才下载安装，Mac 点了用浏览器打开下载页。
 - **按自己的习惯显示**：深浅色、四档字号、配色和背景透明度都能调。
 
 ## 支持情况
@@ -27,6 +27,7 @@ Looppix Meter 是一款中文桌面小工具，常驻 Windows 右下角托盘或
 | Codex 额度与 Token 分布 | ✓ | ✓ |
 | Antigravity 额度 | ✓ | ✓ 未实测真实额度 |
 | 网络纯净度 | ✓ | ✓ 未实测真实网络 |
+| 软件内更新 | ✓ | 只提醒，不下载安装，未在 Mac 上编译和实测 |
 | 可下载的安装包 | ✓ 测试版 | 暂无 |
 
 Windows 版推荐 Windows 11。Windows 10 和 ARM64 还没有实机测试。Mac 版的 Antigravity 额度只用模拟数据检查过，还没有在装了 Antigravity 的 Mac 上试过。
@@ -41,6 +42,7 @@ Windows 版推荐 Windows 11。Windows 10 和 ARM64 还没有实机测试。Mac 
 
 - 不读取密码和登录凭据，不上传对话。额度通过本机已登录的 Codex 和 Antigravity 命令行程序读取。
 - Token 统计只在本机处理。
+- 启动后和每天各检查一次新版本，会访问 GitHub，可以关闭。GitHub 能看到你的 IP 地址，请求不带账号或设备标识。
 - 网络纯净度只在你点“检测”时联网，结果不保存。软件同时访问 `api.anthropic.com`、`claude.ai`、`platform.claude.com`、`anthropic.auth0.com`、`challenges.cloudflare.com`、`chatgpt.com`，把最常出现的公网 IPv4 或 IPv6 发给 `proxycheck.io`。六站都没有有效出口时跳过查询。两端都已停用 ipify.org。
 
 完整说明：[Windows](Windows/Docs/隐私说明.md) · [Mac](Docs/隐私说明.md)
@@ -85,9 +87,18 @@ Windows 版推荐 Windows 11。Windows 10 和 ARM64 还没有实机测试。Mac 
 
 ## Antigravity 额度与网络纯净度
 
-- **Antigravity 额度**：需要已登录的 `agy` 命令行程序，1.5.22 或更高版本。找到后，面板顶部会出现 Codex 和 Antigravity 切换栏；没有安装时只显示 Codex。可以在“设置 → Antigravity 与网络检测…”里关闭读取，或手动选择 `agy` 的位置。
+- **Antigravity 额度**：需要已登录的 `agy` 命令行程序，1.5.22 或更高版本。找到后，面板顶部会出现 Codex 和 Antigravity 切换栏；没有安装时只显示 Codex。可以在“设置 → 更多设置…”里关闭读取，或手动选择 `agy` 的位置。
 - **网络纯净度**：点面板右上角的“网络”，再点“检测”。只有这时才联网：访问 6 个 AI 相关网站，再把出口地址发给 proxycheck.io 查询，检测中逐个显示进度。离开页面或收起面板时检测继续，睡眠、断网、换网、改密钥或退出会停止。出口地址默认只显示前两段，点眼睛图标才显示完整地址。proxycheck.io 密钥可以不填，填写后存放在这台 Mac 的钥匙串。
 - **返回面板**：从面板打开这个设置窗口时，它会出现在面板的位置，点左上角的箭头或按 Esc 回到原来的页面，已有结果保留。窗口的关闭按钮只关闭。
+
+## 新版本提醒
+
+0.9.8 加入，尚未在 Mac 上编译和实测。
+
+- 启动约 30 秒后检查一次，之后每天一次。有新版本时，面板底部的“设置”旁多一个小圆点，菜单里多一项“有新版本 X…”。不弹窗，不发系统通知，菜单栏图标不变。
+- 在“设置 → 更多设置…”的“软件更新”里可以关掉自动检查、手动检查、看更新说明。“以后再说”只是收起，圆点保留；“跳过这个版本”后不再提醒这一版。
+- 软件不下载也不安装。点“去下载”才用浏览器打开这一版的发布页，装之前先退出 Looppix Meter。
+- 自动检查失败时不提示，手动检查失败会说明原因。Mac 的更新清单还没有发布，现在手动检查会提示暂时找不到更新信息。
 
 ## 项目与任务用量分析
 
@@ -119,7 +130,16 @@ swift Scripts/ContactSheet.swift "$PWD/.build/previews"
 python3 Scripts/check-preview-layout.py .build/previews
 ```
 
-预览图包含纯净度页的各种状态、四档字号和小屏滚动，以及设置窗口。渲染模式不会连接账号，也不会更改正式偏好设置。`build.sh` 最后会运行 `--check-resources`，确认应用包里的城市译名文件能读到，读不到就报错停止。译名只有 `Assets/place-names.json` 一份，两端共用。
+预览图包含纯净度页的各种状态、四档字号和小屏滚动，设置窗口，以及带圆点的面板和软件更新的各种状态。渲染模式不会连接账号，也不会更改正式偏好设置。`build.sh` 最后会运行 `--check-resources`，确认应用包里的城市译名文件能读到，读不到就报错停止。译名只有 `Assets/place-names.json` 一份，两端共用。
+
+预览新版本提醒，不联网，不写设置，“去下载”会打开仓库的发布列表：
+
+```sh
+open "dist/Looppix Meter.app" --args --preview green --update available --show
+open "dist/Looppix Meter.app" --args --preview green --update available --show-settings
+```
+
+`--update` 可填 `available`、`long`（长说明）、`later`（以后再说）、`current`、`failed`、`checking`、`cancelled`、`disabled`。换一种状态前先退出正在运行的预览。
 
 `--preview red --show` 可启动明确标注为“设计预览”的状态，不代表真实账号额度。
 

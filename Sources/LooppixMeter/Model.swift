@@ -230,6 +230,19 @@ import ServiceManagement
     var onShowToolSettings: (() -> Void)?
     var onLeaveToolSettings: ((_ escape: Bool) -> Void)?
     var onShowUsagePart: ((UsageGrouping, UsageDistribution.Part?) -> Void)?
+    // Read out for VoiceOver once a check the user asked for has ended.
+    var onAnnounceUpdate: ((String) -> Void)?
+    // Only ever called from a button. Replaced in checks, so that no browser opens there.
+    var openURL: @MainActor (URL) -> Void = { url in _ = NSWorkspace.shared.open(url) }
+    static let releasesPage = URL(string: "https://github.com/simpleson-bot/looppix-meter/releases")!
+    let updates: UpdateService
+    // "以后再说" folds this one version away; a newer one unfolds by itself.
+    @Published private(set) var collapsedUpdateBuild: Int?
+    // Set by the menu item, cleared by the settings page once it has scrolled there.
+    @Published var updateRevealPending = false
+    // The simulated release always has the same short notes; previews may show others.
+    var previewUpdateNotes: String?
+    private var awaitingUpdateResult = false
     var isPreview = false
     private var reader = CodexRPC()
     private var timer: Timer?
@@ -251,6 +264,7 @@ import ServiceManagement
         antigravityProbeTimeout: TimeInterval = 5,
         purityService: PurityService? = nil,
         purityKeyStore: PurityKeyStore? = nil,
+        updateService: UpdateService? = nil,
         defaults: UserDefaults = .standard,
         allowAntigravityAutoStart: Bool = MeterModel.antigravityAutoStartEnabled,
         preview: Bool = false
@@ -292,7 +306,16 @@ import ServiceManagement
             #endif
             self.purity = PurityService(client: PurityClient(), keyStore: store)
         }
+        if let updateService {
+            self.updates = updateService
+        } else if preview {
+            // Any valid build will do: a preview service never compares, connects or saves.
+            self.updates = UpdateService(version: MeterVersion.name, build: 1, preview: true)
+        } else {
+            self.updates = UpdateService(version: MeterVersion.bundled, build: MeterVersion.build)
+        }
         super.init()
+        self.updates.onChange = { [weak self] in self?.updateChanged() }
         self.antigravity.onChange = { [weak self] in
             Task<Void, Never> { @MainActor [weak self] in
                 guard let self, !self.stopped else { return }
@@ -345,6 +368,7 @@ import ServiceManagement
                 }
             }
         }
+        updates.start(online: online)
         refresh()
         if allowAntigravityAutoStart {
             if antigravityEnabledPreference == nil {
@@ -380,6 +404,7 @@ import ServiceManagement
             antigravity.network(available)
         }
         purity.network(available)
+        updates.network(available)
         if !online { interrupt(); state = .offline; onChange?() }
         else if !previous { lastAttempt = nil; refresh(manual: true) }
     }
@@ -437,6 +462,35 @@ import ServiceManagement
         resetDetailsVisible = false; frostControlsVisible = false
         purityAddressVisible = false
     }
+    private func updateChanged() {
+        guard !stopped else { return }
+        objectWillChange.send()
+        if awaitingUpdateResult && updates.state != .checking {
+            awaitingUpdateResult = false
+            onAnnounceUpdate?(updateSpokenResult)
+        }
+        onChange?()
+    }
+    func checkUpdates() {
+        collapsedUpdateBuild = nil
+        // An automatic check that is already running stays silent, as it would without the press.
+        guard updates.enabled, !updates.busy else { return }
+        awaitingUpdateResult = true
+        updates.check()
+    }
+    func collapseUpdate() { collapsedUpdateBuild = updates.release?.build }
+    func expandUpdate() { collapsedUpdateBuild = nil }
+    func showUpdate() {
+        collapsedUpdateBuild = nil
+        updateRevealPending = true
+        onShowToolSettings?()
+    }
+    // The address always comes from the verified release. A preview has none and shows the general page instead.
+    func openUpdatePage() {
+        if let url = updates.downloadURL { openURL(url) }
+        else if isPreview { openReleasesPage() }
+    }
+    func openReleasesPage() { openURL(MeterModel.releasesPage) }
     // Existence only. A state learned from a real read says more than this query, so keep it.
     func prepareToolSettings() async {
         guard purityKeyState != .ready, purityKeyState != .unreadable else { return }
@@ -593,6 +647,7 @@ import ServiceManagement
         if !isPreview {
             antigravity.sleep()
             purity.networkChanged()
+            updates.sleep(true)
         }
         onChange?()
     }
@@ -603,6 +658,7 @@ import ServiceManagement
             antigravity.wake()
         }
         purity.networkChanged()
+        updates.sleep(false)
         if !online { state = .offline; onChange?(); return }
         refresh(manual: true)
     }
@@ -614,6 +670,7 @@ import ServiceManagement
         monitor.cancel()
         antigravity.stop(waitUpTo: 0.75)
         purity.stop()
+        updates.stop()
         interrupt(waitForExit: true)
         job = nil
     }

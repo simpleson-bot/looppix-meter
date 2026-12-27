@@ -441,13 +441,16 @@ struct MeterPanel: View {
                 Toggle("登录时启动", isOn: Binding(get: { model.launchAtLogin }, set: { model.toggleLogin($0) }))
                 Divider()
                 Button("用量分析…") { model.onShowAnalysis?() }
-                Button("Antigravity 与网络检测…") { model.onShowToolSettings?() }
+                Button("更多设置…") { model.onShowToolSettings?() }
+                if let version = model.updateNotice {
+                    Button { model.showUpdate() } label: { Text(verbatim: "有新版本 " + version + "…") }
+                }
                 Button("选择 Codex 应用或命令…") { model.chooseExecutable() }
                 Button("恢复自动查找 Codex") {
                     UserDefaults.standard.removeObject(forKey: "codexPath"); model.reconnect()
                 }
             } label: { Label("设置", systemImage: "slider.horizontal.3").font(.system(size: model.scaled(10.5))) }
-              .menuStyle(.borderlessButton).fixedSize().frame(minHeight: 28).modifier(MeterHover()).help("设置")
+              .menuStyle(.borderlessButton).fixedSize().frame(minHeight: 28).modifier(MeterHover()).modifier(UpdateNoticeDot(model: model))
             Spacer()
             Button("关于") { showAbout() }.buttonStyle(MeterActionStyle()).modifier(MeterHover()).font(.system(size: model.scaled(10.5))).foregroundStyle(MeterInk.secondary(scheme))
             Text("·").foregroundStyle(MeterInk.muted(scheme)).padding(.horizontal, 10)
@@ -474,7 +477,7 @@ struct MeterPanel: View {
     private func showAbout() {
         let alert = NSAlert(); alert.messageText = "Looppix Meter"
         alert.window.appearance = model.preferredAppearance
-        alert.informativeText = "0.9.7 测试版 · LOOPPIX STUDIO\n\n读取 Codex 和 Antigravity 的剩余额度，每五分钟更新。Antigravity 可在设置里关闭。\nToken 分布只统计本机 Codex。\n网络纯净度只在你点“检测”时联网，会访问 6 个 AI 相关网站，再把出口地址发给 proxycheck.io 查询，结果不保存。\n\n本软件不是 OpenAI、Google 官方产品。\n统计仅在本机保存任务用量元数据。\n不上传对话，不读取登录凭据。\n此测试版尚未完成 Developer ID 公证。"
+        alert.informativeText = MeterVersion.name + " 测试版 · LOOPPIX STUDIO\n\n读取 Codex 和 Antigravity 的剩余额度，每五分钟更新。Antigravity 可在设置里关闭。\nToken 分布只统计本机 Codex。\n网络纯净度只在你点“检测”时联网，会访问 6 个 AI 相关网站，再把出口地址发给 proxycheck.io 查询，结果不保存。\n启动后和每天各访问一次 GitHub 检查新版本，可在“更多设置”里关闭。\n\n本软件不是 OpenAI、Google 官方产品。\n统计仅在本机保存任务用量元数据。\n不上传对话，不读取登录凭据。\n此测试版尚未完成 Developer ID 公证。"
         alert.addButton(withTitle: "知道了"); alert.runModal()
     }
 }
