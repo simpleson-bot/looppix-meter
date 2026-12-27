@@ -71,11 +71,20 @@ public enum ClaudeQuotaParser {
             i += 1
             var depth = 1
             var expectsKey = true
+            var expectsValue = false
             while i < n && depth > 0 {
                 spaces()
                 guard i < n else { break }
                 let byte = bytes[i]
                 if depth == 1 && expectsKey && byte != 34 && byte != 125 { skipLine(); break }
+                if depth == 1 && expectsValue {
+                    // A malformed diagnostic line must not swallow the next standalone result.
+                    guard [34,45,91,102,110,116,123].contains(byte) || (48...57).contains(byte) else {
+                        skipLine()
+                        break
+                    }
+                    expectsValue = false
+                }
                 let start = i
                 i += 1
                 switch byte {
@@ -97,10 +106,12 @@ public enum ClaudeQuotaParser {
                     spaces()
                     guard i < n, bytes[i] == 58 else { depth = 0; continue }
                     i += 1
+                    expectsValue = true
                     guard key == "num_turns" || key == "total_cost_usd" else { continue }
                     spaces()
                     let number = i
                     while i < n && ((48...57).contains(bytes[i]) || [43,45,46,69,101].contains(bytes[i])) { i += 1 }
+                    if i > number { expectsValue = false }
                     if i > number, i == n || [9,10,13,32,44,125].contains(bytes[i]),
                        let value = Double(String(decoding: bytes[number..<i], as: UTF8.self)), value != 0 { return true }
                 default: break

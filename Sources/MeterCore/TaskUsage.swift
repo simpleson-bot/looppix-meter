@@ -1,6 +1,6 @@
 import Foundation
 
-public struct TokenTally: Codable, Equatable {
+public struct TokenTally: Codable, Equatable, Sendable {
     public var input: Int64 = 0, cached: Int64 = 0, output: Int64 = 0
     public var total: Int64 { input + output }
     public init(input: Int64 = 0, cached: Int64 = 0, output: Int64 = 0) {
@@ -21,7 +21,7 @@ public struct TokenTally: Codable, Equatable {
     }
 }
 
-public struct SettledTask: Codable, Identifiable, Equatable {
+public struct SettledTask: Codable, Identifiable, Equatable, Sendable {
     public var id: String, conversationID: String, project: String
     public var startedAt: Date, completedAt: Date
     public var tokens: TokenTally
@@ -151,7 +151,11 @@ public enum TaskUsageSummary {
             // Forked history may repeat the same turn. Keep the most complete single record, never sum copies.
             if let old = map[task.id] {
                 if !old.partial && task.partial { if old.instruction == nil { map[task.id]?.instruction = task.instruction }; continue }
-                if old.partial == task.partial && old.tokens.total >= task.tokens.total { if old.instruction == nil { map[task.id]?.instruction = task.instruction }; continue }
+                let winsTie = old.tokens.total == task.tokens.total && old.conversationID <= task.conversationID
+                if old.partial == task.partial && (old.tokens.total > task.tokens.total || winsTie) {
+                    if old.instruction == nil { map[task.id]?.instruction = task.instruction }
+                    continue
+                }
             }
             var chosen = task
             if chosen.instruction == nil { chosen.instruction = map[task.id]?.instruction }

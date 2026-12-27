@@ -47,10 +47,11 @@ public final class ClaudePauseStore: @unchecked Sendable {
     private let url: URL
     private let marker: URL
     private var value = false, uncertain = false, backedUp = false, pending = false
-    public init(directory: URL? = nil) {
+    public init(directory: URL? = nil, settingsUnreadable: Bool = false) {
         let dir = directory ?? ClaudeStorage.directory
         url = dir.appendingPathComponent("claude-pause.json")
         marker = dir.appendingPathComponent("claude-paused")
+        if settingsUnreadable { value = true; uncertain = true; return }
         do {
             if let data = try ClaudeStorage.read(url) { value = try JSONDecoder().decode(Setting.self, from: data).paused }
             var info = stat()

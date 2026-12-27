@@ -103,13 +103,13 @@ private struct ClaudeRecord: Decodable {
                                   cacheRead: u.cache_read_input_tokens, output: u.output_tokens)
         func identifier(_ raw: String?) throws -> String {
             guard let raw else { return "" }
-            guard raw.utf16.count <= 1024 else { throw CocoaError(.coderReadCorrupt) }
+            guard raw.utf16.count <= 1024 else { throw CocoaError(.fileReadCorruptFile) }
             return raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : raw
         }
         let id = try identifier(message.id)
         let request = try identifier(c.decodeIfPresent(String.self, forKey: .requestId))
         guard !id.isEmpty || !request.isEmpty, tokens.valid, Sample.validProject(project), time.contains("T"),
-              let at = TaskLogState.date(time) else { throw CocoaError(.coderReadCorrupt) }
+              let at = TaskLogState.date(time) else { throw CocoaError(.fileReadCorruptFile) }
         key = digest(Data("\(id.utf16.count):\(id)\(request)".utf8))
         sample = Sample(at: at, project: project.precomposedStringWithCanonicalMapping, tokens: tokens)
     }
@@ -154,8 +154,9 @@ private struct ClaudeCursor: Codable {
         }
     }
     mutating func consume(_ data: Data, decoder: JSONDecoder) {
-        if data.isEmpty || data == Data([13]) { return }
-        guard let r = try? decoder.decode(ClaudeRecord.self, from: data) else { skipped += 1; return }
+        let line = data.starts(with: [239,187,191]) ? Data(data.dropFirst(3)) : data
+        if line.allSatisfy({ $0 == 13 }) { return }
+        guard let r = try? decoder.decode(ClaudeRecord.self, from: line) else { skipped += 1; return }
         guard var key = r.key, let sample = r.sample else { return }
         // Keep different times separate until the as-of filter has run.
         if let prior = samples[key], prior.at != sample.at {
@@ -323,8 +324,9 @@ public final class ClaudeUsageIndex {
                     if errno != 0 { unreadable += 1 }
                     break
                 }
-                let count = Int(entry.pointee.d_namlen)
-                let name = withUnsafeBytes(of: entry.pointee.d_name) { String(decoding: $0.prefix(count), as: UTF8.self) }
+                let name = withUnsafePointer(to: &entry.pointee.d_name) { pointer in
+                    String(cString: UnsafeRawPointer(pointer).assumingMemoryBound(to: CChar.self))
+                }
                 guard name != "." && name != ".." else { continue }
                 let path = folder + "/" + name
                 var info = stat()

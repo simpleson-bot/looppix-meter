@@ -65,8 +65,14 @@ public final class PurityComparison {
 
     @discardableResult
     public func rename(_ id: String, name: String?) -> Bool {
-        let cleaned = Self.cleanCustomName(name)
-        guard let index = slots.firstIndex(where: { $0.item.id == id }), slots[index].item.customName != cleaned else { return false }
+        guard let index = slots.firstIndex(where: { $0.item.id == id }) else { return false }
+        let cleaned = Self.cleanCustomName(name).flatMap { label in
+            Self.cleanCustomName(PurityText.removingAddresses(label) { bytes in
+                let digest = Data(SHA256.hash(data: bytes))
+                return slots.contains { $0.key == digest }
+            })
+        }
+        guard slots[index].item.customName != cleaned else { return false }
         slots[index].item.customName = cleaned
         rebuild()
         return true

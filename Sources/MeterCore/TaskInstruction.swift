@@ -1,7 +1,7 @@
 import Foundation
 
 /// A bounded, locally processed excerpt of the user's instruction. No model call; titles use conservative local phrase rules.
-public struct TaskInstruction: Codable, Equatable {
+public struct TaskInstruction: Codable, Equatable, Sendable {
     public let text: String
     public let truncated: Bool
     public static let characterLimit = 1200

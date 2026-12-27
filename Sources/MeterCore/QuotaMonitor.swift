@@ -34,6 +34,16 @@ public struct QuotaEstimate: Equatable, Sendable {
     public let sampledAt: Date
     public let runsOutAt: Date
     public let percentPerMinute: Double
+    public init(sampledAt: Date, runsOutAt: Date, percentPerMinute: Double) {
+        self.sampledAt = sampledAt; self.runsOutAt = runsOutAt; self.percentPerMinute = percentPerMinute
+    }
+    public func runsOutText(now: Date = Date()) -> String {
+        let minutes = max(1, ceil(runsOutAt.timeIntervalSince(now) / 60))
+        if minutes < 60 { return "约 \(Int(minutes)) 分钟后用完" }
+        let halves = Int((minutes / 30).rounded())
+        let hours = String(halves / 2) + (halves.isMultiple(of: 2) ? "" : ".5")
+        return "约 \(hours) 小时后用完"
+    }
 }
 public struct QuotaAlert: Equatable, Sendable {
     public let tool: QuotaToolId

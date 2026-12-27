@@ -332,10 +332,9 @@ public final class AntigravityClient: @unchecked Sendable {
         return VersionCacheKey(path: keyPath, size: 0, modifiedTime: 0)
     }
 
-    // Spawns child in its own process group via posix_spawn + POSIX_SPAWN_SETPGROUP so parent and any grandchildren
-    // (even ones ignoring SIGTERM or holding inherited pipes open) are cleaned up reliably within bounded time.
 }
 
+// Only the worker that spawned the group can signal and reap it.
 enum QuotaProcess {
     static let maxErrorBytes = 64 * 1024
     // Grace window after parent exit so buffered stdout can finish draining even if a grandchild holds the pipe open.
@@ -409,8 +408,10 @@ enum QuotaProcess {
 
         let cArgs: [UnsafeMutablePointer<CChar>?] = ([path] + arguments).map { strdup($0) } + [nil]
         defer { for ptr in cArgs { free(ptr) } }
+        guard !cArgs.dropLast().contains(where: { $0 == nil }) else { throw AntigravityReaderError.unavailable }
         let cEnv: [UnsafeMutablePointer<CChar>?] = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer { for ptr in cEnv { free(ptr) } }
+        guard !cEnv.dropLast().contains(where: { $0 == nil }) else { throw AntigravityReaderError.unavailable }
 
         if cancelToken?.isCancelled == true { throw AntigravityReaderError.cancelled }
 
@@ -530,8 +531,8 @@ enum QuotaProcess {
                 throw AntigravityReaderError.paused
             }
         }
-        if overflowed || timedOut || failed { throw AntigravityReaderError.unavailable }
         if cancelToken?.isCancelled == true { throw AntigravityReaderError.cancelled }
+        if overflowed || timedOut || failed { throw AntigravityReaderError.unavailable }
         let stdout = String(decoding: stdoutData, as: UTF8.self)
         let stderr = String(decoding: stderrData, as: UTF8.self)
         return (exitCode, stdout, stderr)

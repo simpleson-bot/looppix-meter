@@ -5,13 +5,19 @@ import Darwin
 import Glibc
 #endif
 
-public struct UsageIndexResult {
+public struct UsageIndexResult: Sendable {
     public let tasks: [SettledTask]
     public let activeCount: Int
     public let fileCount: Int
     public let skippedRecords: Int
     public let unreadableFiles: Int
     public let bytesRead: UInt64
+
+    public init(tasks: [SettledTask], activeCount: Int = 0, fileCount: Int = 0, skippedRecords: Int = 0,
+                unreadableFiles: Int = 0, bytesRead: UInt64 = 0) {
+        self.tasks = tasks; self.activeCount = activeCount; self.fileCount = fileCount
+        self.skippedRecords = skippedRecords; self.unreadableFiles = unreadableFiles; self.bytesRead = bytesRead
+    }
 }
 private struct LogCursor: Codable {
     var inode: UInt64 = 0, offset: UInt64 = 0

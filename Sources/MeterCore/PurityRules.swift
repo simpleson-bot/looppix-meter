@@ -218,6 +218,10 @@ public enum PurityText {
     static func external(_ value: String?, ip: String?) -> String? {
         guard let text = PlaceNames.clean(value), text.contains(".") || text.contains(":"),
               let ip, let key = IpAddressValidator.addressKey(ip) else { return PlaceNames.clean(value) }
+        return PlaceNames.clean(removingAddresses(text) { $0 == key })
+    }
+
+    static func removingAddresses(_ text: String, matches: (Data) -> Bool) -> String {
         var line = Array(text.utf8)
         var i = 0
         while i < line.count {
@@ -230,7 +234,7 @@ public enum PurityText {
             var removed = false
             while end >= i + 2 {
                 let part = String(decoding: line[i..<end], as: UTF8.self)
-                if (part.contains(":") || part.contains(".")) && IpAddressValidator.addressKey(part) == key {
+                if part.contains(":") || part.contains("."), let candidate = IpAddressValidator.addressKey(part), matches(candidate) {
                     line.removeSubrange(i..<end)
                     removed = true
                     break
@@ -239,7 +243,7 @@ public enum PurityText {
             }
             if !removed { i += 1 }
         }
-        return PlaceNames.clean(String(decoding: line, as: UTF8.self))
+        return String(decoding: line, as: UTF8.self)
     }
 
     public static func title(_ state: PurityState, grade: PurityGrade? = nil) -> String {

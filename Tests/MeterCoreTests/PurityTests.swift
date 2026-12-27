@@ -693,13 +693,23 @@ extension QuotaTests {
             var r = parsed.result!
             r.exitCount = c["exitCount"] as! Int
             r.warp = c["warp"] as? Bool
-            r.sites = Array(repeating: site("-"), count: c["silentSites"] as! Int)
+            let silent = c["silentSites"] as! Int
+            r.sites = (0..<6).map { site($0 < silent ? "-" : "S") }
             let e = c["expected"] as! [String: Any]
             XCTAssertEqual(r.score, e["score"] as? Int, name)
-            XCTAssertEqual(r.score == nil ? nil : PurityText.gradeTitle(r.grade), e["grade"] as? String, name)
+            XCTAssertEqual(PurityText.gradeTitle(r.grade), e["grade"] as? String ?? "无法判断", name)
             XCTAssertEqual(r.datacenter, e["datacenter"] as! Bool, name)
             XCTAssertEqual(r.deductions.map(\.points), e["deductions"] as! [Int], name)
             XCTAssertEqual(r.cap?.max, e["cap"] as? Int, name)
+            if let score = r.score, r.exitCount > 0 {
+                let text = PurityText.resultDetail(r), spoken = PurityText.resultSpoken(r)
+                if let cap = r.cap {
+                    XCTAssertEqual(score, cap.max)
+                    XCTAssertTrue(text.contains("（最高 \(cap.max)）") && spoken.contains("最高 \(cap.max) 分"), name)
+                } else { XCTAssertFalse(text.contains("最高") || spoken.contains("最高"), name) }
+                XCTAssertEqual(r.datacenter, PurityText.line(r).contains("机房"), name)
+                if silent > 0 { XCTAssertTrue(text.hasPrefix("有 \(silent) 个网站没响应"), name) }
+            }
         }
     }
     func testPurityComparisonAndRedaction() {
@@ -722,6 +732,8 @@ extension QuotaTests {
         XCTAssertTrue(list.items[0].hasCustomName)
         XCTAssertTrue(list.record(result(v4, true)))
         XCTAssertTrue(list.items[0].isCleanest)
+        XCTAssertTrue(list.rename(id, name: "A " + v4))
+        XCTAssertEqual(list.items[0].customName, "A")
         XCTAssertFalse(String(describing: list.items).contains(v4))
         XCTAssertFalse(String(describing: list.items).contains(v6))
         XCTAssertEqual(PurityComparison.cleanCustomName(String(repeating: "👩‍💻", count: 18))?.count, 16)

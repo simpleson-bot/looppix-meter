@@ -29,7 +29,8 @@ extension QuotaTests {
         for row in try reviewRows("cycles") {
             monitor.forget(.claude)
             check(0, 40, 5, nil)
-            check(2, row[0] as! Int, 5, row[0] as! Int <= 5 ? "Critical" : (row[0] as! Int <= 20 ? "Low" : nil))
+            let previous = row[0] as! Int
+            check(2, previous, 5, previous <= 5 ? "Critical" : (previous <= 20 ? "Low" : nil))
             check(6, row[1] as! Int, 305, row[2] as? String)
             check(7, row[1] as! Int, 305, nil)
         }
@@ -51,6 +52,10 @@ extension QuotaTests {
         }
         XCTAssertEqual(monitor.estimate(.codex, windowID: "w")?.runsOutAt, now.addingTimeInterval(6000))
         XCTAssertTrue(monitor.observe([reading(.codex, now, 20)]).isEmpty)
+        for (m, text) in [(59, "约 59 分钟后用完"), (60, "约 1 小时后用完"), (75, "约 1.5 小时后用完")] {
+            let estimate = QuotaEstimate(sampledAt: now, runsOutAt: now.addingTimeInterval(Double(m * 60)), percentPerMinute: 1)
+            XCTAssertEqual(estimate.runsOutText(now: now), text)
+        }
         now.addTimeInterval(600)
         XCTAssertNil(monitor.estimate(.codex, windowID: "w"))
         for id in QuotaToolId.allCases {

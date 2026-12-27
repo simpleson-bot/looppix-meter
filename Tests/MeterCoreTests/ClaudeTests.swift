@@ -26,7 +26,7 @@ extension QuotaTests {
                 XCTAssertEqual(e.meterState.rawValue, (c["error"] as? String)?.lowercased(), name)
             }
         }
-        for text in ["{oops\nNotice\n{\"num_turns\":1", "\u{FEFF}Notice\r\n{}\n {\"total_cost_usd\":1e-7}",
+        for text in ["{\"broken\":oops\n{\"num_turns\":1}", "{oops\nNotice\n{\"num_turns\":1", "\u{FEFF}Notice\r\n{}\n {\"total_cost_usd\":1e-7}",
                      "{\n\"num_turns\": 2}", #"{"num\u005fturns":1,"num_turns":0}"#] {
             XCTAssertTrue(ClaudeQuotaParser.hasCharge(Data(text.utf8)))
         }
@@ -65,6 +65,9 @@ extension QuotaTests {
         XCTAssertEqual(ClaudeLocator.find(home: dir.path, globalPaths: [], searchPath: ""), exe.path)
         XCTAssertNil(ClaudeLocator.find(custom: dir.path, home: dir.path, globalPaths: [exe.path], searchPath: ""))
         let client = ClaudeClient()
+        XCTAssertEqual(ClaudeLocator.configDirectory("selected", environment: "env", home: dir.path), "selected")
+        XCTAssertEqual(ClaudeLocator.configDirectory(" ", environment: "env", home: dir.path), "env")
+        XCTAssertEqual(ClaudeLocator.configDirectory(nil, environment: nil, home: dir.path), dir.path + "/.claude")
         for mode in ["ok","long","timeout","paid","cancel"] {
             try mode.write(to: dir.appendingPathComponent("mode"), atomically: true, encoding: .utf8)
             let token = ClaudeCancelToken()
@@ -92,6 +95,21 @@ extension QuotaTests {
                 XCTAssertEqual(kill(pid, 0), -1)
             }
         }
+        // Stop while a grandchild holds the pipe. A paid reply must survive the service generation change.
+        let sent = dir.appendingPathComponent("sent")
+        try? fm.removeItem(at: sent)
+        let store = ClaudePauseStore(directory: dir)
+        let service = ClaudeService(resolver: { exe.path }, fetcher: { path, token in
+            try client.fetch(path: path, configDir: dir.path, cancelToken: token)
+        }, pauseStore: store)
+        service.refresh()
+        for _ in 0..<200 where !fm.fileExists(atPath: sent.path) { usleep(10000) }
+        service.stop(waitUpTo: 3)
+        XCTAssertTrue(service.paused && ClaudePauseStore(directory: dir).paused)
+        let child = try String(contentsOf: dir.appendingPathComponent("child"), encoding: .utf8)
+        let pid = Int32(child.trimmingCharacters(in: .whitespacesAndNewlines))!
+        for _ in 0..<100 where kill(pid, 0) == 0 { usleep(10000) }
+        XCTAssertEqual(kill(pid, 0), -1)
     }
 
     func testClaudePauseAndBackup() async throws {
@@ -113,6 +131,11 @@ extension QuotaTests {
         try "broken".write(to: setting, atomically: true, encoding: .utf8)
         let bad = ClaudePauseStore(directory: dir)
         XCTAssertTrue(bad.detail.contains("设置无法读取"))
+        let failed = ClaudeService(resolver: { "/mock" }, fetcher: { _,_ in throw ClaudeReaderError.login }, pauseStore: bad)
+        await failed.refresh(manual: true)?.value
+        XCTAssertTrue(failed.paused)
+        XCTAssertNil(failed.refresh())
+        await failed.stopAndWait()
         let service = ClaudeService(resolver: { "/mock" }, fetcher: { _,_ in
             try ClaudeQuotaParser.parse(#"{"num_turns":0,"total_cost_usd":0,"result":"Current session: 4% used"}"#)
         }, pauseStore: bad)

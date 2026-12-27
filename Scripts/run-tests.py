@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Run the same core assertions without XCTest, for Command Line Tools-only Macs."""
-import pathlib,re,shutil,subprocess,tempfile
+import json,pathlib,re,shutil,subprocess,tempfile
 root=pathlib.Path(__file__).resolve().parents[1]
-import json
 tests=root/'Tests/MeterCoreTests'
 s='\n'.join(file.read_text(encoding='utf-8') for file in sorted(tests.glob('*Tests.swift')))
 s=s.replace('import XCTest','import Foundation').replace('@testable import MeterCore','').replace('final class QuotaTests: XCTestCase','struct QuotaTests')
