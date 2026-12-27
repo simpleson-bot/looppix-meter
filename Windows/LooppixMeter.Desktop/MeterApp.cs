@@ -166,6 +166,7 @@ public sealed class MeterController: IAsyncDisposable {
     public bool HasPurityKey=>Purity.HasKey;
     public bool CanClearPurityKey=>Purity.CanClearKey;
     public PurityKeyState PurityKeyState=>Purity.KeyState;
+    public IReadOnlyList<PurityComparisonItem> PurityComparisons=>Purity.Comparison.Items;
     public string? SaveError {get;private set;}
     public event Action? Changed;
     readonly CancellationTokenSource stopping=new();Task? worker;UsageIndex? index;bool sleeping;readonly bool preview;
@@ -224,6 +225,7 @@ public sealed class MeterController: IAsyncDisposable {
         Service.Changed+=QuotaChanged;
         Antigravity.Changed+=QuotaChanged;
         Purity.Changed+=Notify;
+        Purity.Comparison.Changed+=Notify;
     }
     void QuotaChanged(){
         // RefreshAll starts each tool synchronously. Wait until the last reader finishes, including
@@ -305,6 +307,9 @@ public sealed class MeterController: IAsyncDisposable {
     public Task CheckPurityAsync()=>sleeping?Task.CompletedTask:Purity.CheckAsync();
     public void SavePurityKey(string? key)=>Purity.SaveKey(key);
     public void ClearPurityKey()=>Purity.ClearKey();
+    public void ClearPurityComparisons()=>Purity.Comparison.Clear();
+    public bool RemovePurityComparison(string id)=>Purity.Comparison.Remove(id);
+    public bool RenamePurityComparison(string id,string? name)=>Purity.Comparison.Rename(id,name);
     public void SetAntigravityEnabled(bool enabled){monitor.Pause(QuotaToolId.Antigravity);lock(probeGate){Interlocked.Increment(ref agyProbeGeneration);Prefs.AntigravityEnabled=enabled;Antigravity.SetEnabled(enabled);}Save();}
     public void SetAntigravityPath(string? path){
         monitor.Forget(QuotaToolId.Antigravity);

@@ -578,6 +578,7 @@ public sealed class PurityService:IDisposable {
     public bool HasKey=>keyStore?.HasKey??false;
     public PurityKeyState KeyState=>keyStore?.KeyState??PurityKeyState.Missing;
     public bool CanClearKey=>keyStore?.CanClear??false;
+    public PurityComparison Comparison {get;}=new();
     public string StatusTitle=>!ResultIsPrevious&&Result is {} r?PurityText.GradeTitle(r.Grade):PurityText.Title(State,Result?.Grade);
     public string StatusDetail=>State==PurityState.Ready&&Result is {} r?PurityText.ResultDetail(r):
         Result is not null&&!ResultIsPrevious?$"{PurityText.Title(State)}。{PurityText.Detail(State)}":PurityText.Detail(State);
@@ -610,6 +611,7 @@ public sealed class PurityService:IDisposable {
         CancellationTokenSource owner;
         DateTimeOffset now;
         string? key=null;
+        long comparisonEpoch;
         lock(gate) {
             if(checker is null||disposed||Busy)return Task.CompletedTask;
             if(!online){state=PurityState.Offline;Changed?.Invoke();return Task.CompletedTask;}
@@ -631,16 +633,18 @@ public sealed class PurityService:IDisposable {
             state=PurityState.Checking;
             outdated=true;
             progress=PurityClient.Targets.Select(t=>new PurityStep(t.Name)).ToArray();
+            comparisonEpoch=Comparison.Epoch;
             owner=new();
             job=owner;
             Changed?.Invoke();
         }
-        return RunCheckAsync(owner,now,key);
+        return RunCheckAsync(owner,now,key,comparisonEpoch);
     }
 
-    async Task RunCheckAsync(CancellationTokenSource owner,DateTimeOffset startedAt,string? key) {
+    async Task RunCheckAsync(CancellationTokenSource owner,DateTimeOffset startedAt,string? key,long comparisonEpoch) {
         using var lifetime=owner;
         await Task.Yield();
+        PurityResult? completedForComparison=null;
         try {
             owner.Token.ThrowIfCancellationRequested();
             var (nextState,nextResult)=await checker!(key,owner.Token,startedAt,step=>Report(owner,step));
@@ -648,12 +652,14 @@ public sealed class PurityService:IDisposable {
                 if(disposed||!ReferenceEquals(job,owner))return;
                 state=nextState;
                 if(nextResult is not null){Result=nextResult;outdated=false;}
+                if(nextState==PurityState.Ready&&nextResult is not null)completedForComparison=nextResult;
             }
         }catch(OperationCanceledException) {}
         catch {
             lock(gate){if(!disposed&&ReferenceEquals(job,owner))state=PurityState.Failed;}
         }finally {
             lock(gate){if(ReferenceEquals(job,owner)){Busy=false;job=null;progress=null;}}
+            if(completedForComparison is not null)Comparison.Record(completedForComparison,comparisonEpoch);
             Changed?.Invoke();
         }
     }

@@ -386,6 +386,7 @@ if mode=='tree':
  }
  PurityResult MakePurity(bool vpn=false)=>new("198.51.100.1",now,Proxy:false,Vpn:vpn,Tor:false,Hosting:false,Compromised:false);
  await PurityChecks.Run(Check);
+ await PurityComparisonChecks.Run(Check);
  // IPv4 public validator & masking
  Check(IpAddressValidator.TryParsePublicIPv4("93.184.216.34",out var normIp)&&normIp=="93.184.216.34","public ipv4 accepted");
  foreach(var badIp in new[]{"10.0.0.1","127.0.0.1","172.16.0.1","172.31.255.254","192.168.1.1","169.254.1.1","100.64.0.1","192.0.2.1","198.51.100.10","203.0.113.1","0.0.0.0","224.0.0.1","240.0.0.1","255.255.255.255","::1","2001:db8::1","93.184.216","01.2.3.4","not-ip",""})
