@@ -2,7 +2,6 @@ import AppKit
 import Combine
 import Foundation
 import MeterCore
-import Network
 import ServiceManagement
 
 @MainActor final class MeterModel: NSObject, ObservableObject {
@@ -235,7 +234,12 @@ import ServiceManagement
     private var claudeProbeGeneration = 0
     private var claudeProbeTask: Task<Void, Never>?
     // Checks the folder without opening it. Previews use made-up paths that do not exist.
-    var claudeFolderValid: (String?) -> Bool = { ClaudeLocator.validConfigDirectory($0) }
+    var claudeFolderValid: @Sendable (String?) -> Bool = { ClaudeLocator.validConfigDirectory($0) }
+    // What the last look at the chosen folder said. The settings only read this, so a disk that hangs cannot hold them up.
+    @Published private(set) var claudeFolderUsable = true
+    private var folderCheck = 0
+    // One look at a time: behind a disk that hangs, further ones wait here instead of each taking a thread.
+    private let folderQueue = DispatchQueue(label: "studio.looppix.meter.claude-folder", qos: .utility)
     private var claudeMonitor: ClaudeUsageMonitor?
     @Published var claudeUsage = ClaudeUsageState()
     // Set by the scan of the Codex records.
@@ -308,7 +312,7 @@ import ServiceManagement
     var isPreview = false
     private var reader = CodexRPC()
     private var timer: Timer?
-    private let monitor = NWPathMonitor()
+    private let monitor: NetworkSource
     private var lastRouteSignature: String?
     private var online = true, sleeping = false, stopped = false
     private var lastAttempt: Date?
@@ -332,6 +336,7 @@ import ServiceManagement
         claudeProbe: (@Sendable (String?) -> String?)? = nil,
         claudeUsageCache: URL? = nil,
         notifier: QuotaNotifier? = nil,
+        networkSource: NetworkSource? = nil,
         live: Bool = false,
         defaults: UserDefaults = .standard,
         allowAntigravityAutoStart: Bool = MeterModel.antigravityAutoStartEnabled,
@@ -343,6 +348,9 @@ import ServiceManagement
         self.defaults = defaults
         self.allowAntigravityAutoStart = allowAntigravityAutoStart
         self.isPreview = preview
+        if let networkSource { self.monitor = networkSource }
+        else if live && !preview { self.monitor = SystemNetworkSource() }
+        else { self.monitor = SilentNetworkSource() }
         let savedTool = defaults.string(forKey: "selectedTool").flatMap { QuotaToolId(rawValue: $0) }
         _selectedToolRaw = Published(initialValue: preview ? "codex" : (savedTool ?? .codex).rawValue)
         toolChosenSaved = !preview && defaults.bool(forKey: "toolChosen")
@@ -460,15 +468,12 @@ import ServiceManagement
     }
     func start() {
         guard !isPreview, !stopped else { return }
-        monitor.pathUpdateHandler = { [weak self] path in
-            let available = path.status == .satisfied
-            let signature = available ? Self.routeSignature(for: path) : nil
+        monitor.start { [weak self] available, signature in
             Task<Void, Never> { @MainActor [weak self] in
                 guard let self else { return }
                 self.handleNetworkPath(available: available, signature: signature)
             }
         }
-        monitor.start(queue: DispatchQueue(label: "studio.looppix.meter.network"))
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task<Void, Never> { @MainActor [weak self] in
                 guard let self, !self.stopped else { return }
@@ -500,11 +505,6 @@ import ServiceManagement
                 _ = antigravity.refresh()
             }
         }
-    }
-    private nonisolated static func routeSignature(for path: NWPath) -> String {
-        let interfaces = path.availableInterfaces.map(\.name).sorted().joined(separator: ",")
-        let gateways = path.gateways.map { "\($0)" }.sorted().joined(separator: ",")
-        return "\(interfaces)|\(gateways)"
     }
     private func handleNetworkPath(available: Bool, signature: String?) {
         guard !stopped, !isPreview else { return }
@@ -733,9 +733,28 @@ import ServiceManagement
         let waiting = claudeSearching
         if claudeManaged { claude.awaitPath() }
         claudeFolder = path
+        folderCheck += 1
+        claudeFolderUsable = true
         // While the first lookup still runs, it starts the read itself.
         if claudeManaged && !waiting { claude.reconnect() }
         claudeSettingChanged()
+    }
+    // When the settings open. A chosen folder may have been moved away since the last time.
+    @discardableResult
+    func checkClaudeFolder() -> Task<Void, Never> {
+        guard !isPreview, !stopped else { return Task<Void, Never> {} }
+        folderCheck += 1
+        guard let folder = claudeFolder else { claudeFolderUsable = true; return Task<Void, Never> {} }
+        let turn = folderCheck
+        let valid = claudeFolderValid, queue = folderQueue
+        return Task<Void, Never> { [weak self] in
+            let usable = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                queue.async { continuation.resume(returning: valid(folder)) }
+            }
+            guard let self, !self.stopped, self.folderCheck == turn, self.claudeFolderUsable != usable else { return }
+            self.claudeFolderUsable = usable
+            self.openAdvancedOnTrouble()
+        }
     }
     // Replaced in previews, whose paths are made up.
     var claudeProgramValid: (String) -> Bool = { ClaudeLocator.find(custom: $0) != nil }
@@ -777,7 +796,8 @@ import ServiceManagement
     // The records are only read while Claude is switched on and the Mac is awake. A pause does not stop them.
     private func syncClaudeUsage() {
         guard let claudeMonitor, !stopped else { return }
-        let folder = URL(fileURLWithPath: ClaudeLocator.configDirectory(claudeFolder))
+        // Told that it is a folder, the URL does not ask the disk.
+        let folder = URL(fileURLWithPath: ClaudeLocator.configDirectory(claudeFolder), isDirectory: true)
         claudeMonitor.select(claude.enabled && !sleeping ? folder : nil)
         claudeUsage = claudeMonitor.state
     }
@@ -1074,10 +1094,11 @@ import ServiceManagement
         NSWorkspace.shared.open(URL(string: "https://developers.openai.com/codex/app/")!)
     }
     // States of the settings and the search that a preview cannot get into by itself.
-    func applyPreviewSettings(searching: Bool = false, notificationsDenied denied: Bool = false) {
+    func applyPreviewSettings(searching: Bool = false, notificationsDenied denied: Bool = false, folderUsable: Bool = true) {
         guard isPreview else { return }
         claudeSearching = searching; antigravitySearching = searching
         notificationsDenied = denied
+        claudeFolderUsable = folderUsable
     }
     func applyPreview(_ state: MeterState) {
         isPreview = true; self.state = state

@@ -45,7 +45,7 @@ struct UsageDistribution: Equatable {
         let recent = ClaudeUsageSummary.filter(rows, days: 7, now: now)
         let parts = ClaudeUsageSummary.projects(recent).filter { $0.total > 0 }.map { project in
             Part(id: project.id, title: project.name, tokens: project.total,
-                 help: project.id + "\n" + UsageAnalysisModel.amount(Int64(project.messages)) + " 条回复")
+                 help: TaskUsageSummary.shortPath(project.id) + "\n" + UsageAnalysisModel.amount(Int64(project.messages)) + " 条回复")
         }
         result.projects = compact(parts)
         result.total = parts.reduce(Int64(0)) { $0 + $1.tokens }
@@ -63,12 +63,13 @@ struct UsageDistribution: Equatable {
             return nothing
         }
         let projects = TaskUsageSummary.projects(recent, since: since).map { project in
-            Part(id: project.id, title: project.name, tokens: project.total, help: (project.id.isEmpty ? "未记录项目目录" : project.id) + "\n\(project.tasks.count) 次任务已结束")
+            Part(id: project.id, title: project.name, tokens: project.total, help: (project.id.isEmpty ? "未记录项目目录" : TaskUsageSummary.shortPath(project.id)) + "\n\(project.tasks.count) 次任务已结束")
         }
         let ranked = recent.sorted { $0.tokens.total == $1.tokens.total ? $0.id < $1.id : $0.tokens.total > $1.tokens.total }.map { task in
             let project = TaskUsageSummary.projectName(task.project)
             let instruction = task.instruction.map { $0.text + ($0.truncated ? "\n（仅保留前 1200 字）" : "") } ?? "这条旧记录没有可靠关联的指令。"
-            return Part(id: task.id, title: task.title, tokens: task.tokens.total, help: project + " · " + (titles[task.conversationID] ?? "未命名对话") + "\n" + task.completedAt.formatted(.dateTime.month().day().hour().minute()) + "\n" + instruction)
+            let help = project + " · " + (titles[task.conversationID] ?? "未命名对话") + "\n" + task.completedAt.formatted(.dateTime.month().day().hour().minute()) + "\n" + instruction
+            return Part(id: task.id, title: task.title, tokens: task.tokens.total, help: TaskUsageSummary.shortPaths(in: help))
         }
         return UsageDistribution(projects: compact(projects), tasks: compact(ranked), total: total, partial: partial)
     }

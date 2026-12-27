@@ -206,7 +206,8 @@ struct DistributionCard: View {
     }
     private func row(_ part: UsageDistribution.Part, index: Int) -> some View {
         let percentage = UsageAnalysisModel.percentage(part.tokens, of: distribution.total)
-        let details = [part.title, part.help, UsageAnalysisModel.amount(part.tokens) + " Token", distribution.help]
+        let name = TaskUsageSummary.shortPaths(in: part.title)
+        let details = [name, part.help, UsageAnalysisModel.amount(part.tokens) + " Token", distribution.help]
         return Button { model.onShowUsagePart?(tool, grouping, part) } label: {
             HStack(spacing: 4) {
                 RoundedRectangle(cornerRadius: 1.5).fill(ink(index)).frame(width: 6, height: 6)
@@ -216,6 +217,6 @@ struct DistributionCard: View {
             }.frame(height: 18).contentShape(Rectangle())
         }.buttonStyle(.plain).modifier(MeterHover())
          .help(details.joined(separator: "\n"))
-         .accessibilityLabel(part.title + "，" + percentage)
+         .accessibilityLabel(name + "，" + percentage)
     }
 }

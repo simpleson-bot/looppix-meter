@@ -5,6 +5,8 @@ import MeterCore
 
 final class UsageAnalysisWindow: NSWindow {
     var onEscape: (() -> Void)?
+    var onClose: (() -> Void)?
+    override func close() { super.close(); onClose?() }
     override func cancelOperation(_ sender: Any?) { if let onEscape { onEscape() } else { performClose(sender) } }
 }
 
@@ -41,8 +43,17 @@ final class UsageAnalysisWindow: NSWindow {
     private let index: UsageIndex
     init(home: URL? = nil, cache: URL? = nil) {
         let codexHome = home ?? URL(fileURLWithPath: ProcessInfo.processInfo.environment["CODEX_HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex").path)
-        let cacheURL = cache ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Looppix Meter/usage-index-v2.json")
-        index = UsageIndex(codexHome: codexHome, cacheURL: cacheURL)
+        let usual = UsageAnalysisModel.defaultCache
+        index = UsageIndex(codexHome: codexHome, cacheURL: cache ?? usual())
+    }
+    // The index of the real records. Checks replace this to see who asks for it.
+    static var defaultCache: () -> URL = {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Looppix Meter/usage-index-v2.json")
+    }
+    // Made-up tasks: no index is opened, and the folder does not exist.
+    private init(sampleOnly: Void) {
+        index = UsageIndex(codexHome: URL(fileURLWithPath: "/looppix-preview", isDirectory: true), cacheURL: nil)
+        preview = true
     }
     var since: Date {
         if days == 0 { return .distantPast }
@@ -79,7 +90,7 @@ final class UsageAnalysisWindow: NSWindow {
         if !tasks.contains(where: { $0.project == selectedProject }) { self.selectedProject = nil }
     }
     func checkClaudeProject(_ usage: ClaudeUsageState, folder: String) {
-        let changed = claudeSource != nil && claudeSource != folder
+        let changed = claudeSource.map { !ClaudeUsageSummary.sameProject($0, folder) } ?? false
         claudeSource = folder
         guard tool == .claude, let selectedProject else { return }
         if changed { self.selectedProject = nil; return }
@@ -149,7 +160,7 @@ final class UsageAnalysisWindow: NSWindow {
     }
     static func amount(_ value: Int64) -> String { value.formatted(.number.grouping(.automatic)) }
     static func sample(empty: Bool = false) -> UsageAnalysisModel {
-        let model = UsageAnalysisModel(); model.preview = true; model.fileCount = 1
+        let model = UsageAnalysisModel(sampleOnly: ()); model.fileCount = 1
         if !empty {
             for (project, title, amounts) in [("/Projects/Looppix Meter", "优化透明磨砂与外观设置", [420_000, 180_000, 80_000]), ("/Projects/品牌官网", "制作品牌首页与响应式布局", [200_000, 120_000]), ("/Projects/课程制作", "整理课程讲义", [100_000])] {
                 for (i, amount) in amounts.enumerated() {
@@ -220,12 +231,12 @@ struct UsageAnalysisView: View {
                 ProjectRow(meter: meter, name: "全部项目", detail: "按 Codex 工作目录", tokens: analysis.total).tag(ProjectChoice.all)
                 if let idle = analysis.idleProject {
                     ProjectRow(meter: meter, name: TaskUsageSummary.projectName(idle), detail: ProjectChoice.nothing, tokens: nil)
-                        .tag(ProjectChoice.tag(idle)).help(idle)
+                        .tag(ProjectChoice.tag(idle)).help(TaskUsageSummary.shortPath(idle))
                 }
                 ForEach(analysis.projects) { project in
                     ProjectRow(meter: meter, name: project.name, detail: "\(project.tasks.count) 次任务", tokens: project.total,
                                share: UsageAnalysisModel.percentage(project.total, of: analysis.total))
-                        .tag(ProjectChoice.tag(project.id)).help(project.id)
+                        .tag(ProjectChoice.tag(project.id)).help(TaskUsageSummary.shortPath(project.id))
                 }
             }.listStyle(.sidebar)
         }
@@ -234,7 +245,7 @@ struct UsageAnalysisView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(analysis.selectionTitle).font(.system(size: meter.scaled(17), weight: .semibold)).lineLimit(1).help(analysis.selectedProject ?? "全部项目")
+                    Text(analysis.selectionTitle).font(.system(size: meter.scaled(17), weight: .semibold)).lineLimit(1).help(analysis.selectedProject.map { TaskUsageSummary.shortPath($0) } ?? "全部项目")
                     if !analysis.filteredTasks.isEmpty {
                         Text(UsageAnalysisModel.amount(analysis.selectionTotal) + " Token · \(analysis.filteredTasks.count) 次任务已结束").font(.system(size: meter.scaled(11))).foregroundStyle(ink).lineLimit(1)
                     }
@@ -257,7 +268,7 @@ struct UsageAnalysisView: View {
                 List(Array(analysis.ranks.enumerated()), id: \.element.id) { index, row in
                     Button { analysis.toggleDetail(row.id) } label: { taskRow(row, index: index) }
                         .buttonStyle(.plain).help(rowHelp(row))
-                        .accessibilityLabel(row.title + "，" + share(row))
+                        .accessibilityLabel(TaskUsageSummary.shortPaths(in: row.title) + "，" + share(row))
                         .listRowSeparator(.hidden)
                 }.listStyle(.plain)
             }
@@ -285,7 +296,7 @@ struct UsageAnalysisView: View {
     }
     private func rowHelp(_ row: UsageAnalysisModel.Rank) -> String {
         let excerpt = row.instruction.map { $0.text + ($0.truncated ? "…（仅保留前 1200 字）" : "") } ?? (analysis.byConversation ? "切换“按任务”可查看每次具体指令。" : "这条旧记录没有可靠关联的指令，保留编号和时间。")
-        return row.title + "\n" + row.detail + "\n" + excerpt + "\n点击查看指令节选与 Token 明细。"
+        return TaskUsageSummary.shortPaths(in: row.title + "\n" + row.detail + "\n" + excerpt) + "\n点击查看指令节选与 Token 明细。"
     }
     private func taskRow(_ row: UsageAnalysisModel.Rank, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 7) {

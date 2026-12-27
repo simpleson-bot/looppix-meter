@@ -143,7 +143,7 @@ enum SettingsScene: String, CaseIterable {
         case .advanced:
             model.claudePath = "/Users/示例/一个很长的文件夹名/tools/claude-code/bin/claude"
             model.claudeFolder = "/Users/示例/claude-config"
-            model.claudeFolderValid = { _ in false }
+            model.applyPreviewSettings(folderUsable: false)
             model.openAdvanced = Set(QuotaToolId.allCases)
         case .denied: model.applyPreviewSettings(notificationsDenied: true)
         case .missing: model.openAdvancedOnTrouble()

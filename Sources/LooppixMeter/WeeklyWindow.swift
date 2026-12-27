@@ -82,7 +82,9 @@ struct WeeklyRecords: Equatable {
     private(set) var pick: WeeklySource?
     private(set) var imageDark: Bool?
     private(set) var codexGap: String?
-    private var records = WeeklyRecords()
+    private(set) var records = WeeklyRecords()
+    // The folder of Claude the records came from. Nil while Claude is switched off.
+    private var claudeSource: String?
     private var windowDark = false
     private var drawn: Drawn?
     private var statusTurn = 0
@@ -99,10 +101,24 @@ struct WeeklyRecords: Equatable {
         self.clock = clock
     }
     var pictureDark: Bool { imageDark ?? windowDark }
-    // Every opening starts with hidden names and the automatic choices.
+    // Every opening starts with hidden names and the automatic choices, and closing leaves nothing behind.
     func reset() {
-        hideNames = true; pick = nil; imageDark = nil; drawn = nil
+        hideNames = true; pick = nil; imageDark = nil
+        forget()
         say("")
+    }
+    private func forget() {
+        records = WeeklyRecords()
+        drawn = nil; report = nil; picture = nil; shown = nil
+        usable = []; codexGap = nil
+    }
+    // Claude switched on or off, or read from another folder: nothing that was drawn before may stay.
+    func follow(claude source: String?) {
+        let same: Bool
+        if let source, let claudeSource { same = ClaudeUsageSummary.sameProject(source, claudeSource) }
+        else { same = source == nil && claudeSource == nil }
+        claudeSource = source
+        if !same { forget() }
     }
     func update(_ records: WeeklyRecords, dark: Bool) {
         self.records = records

@@ -7,7 +7,7 @@ enum ProjectChoice {
     static let nothing = "这段时间没有用量"
     static func tag(_ project: String) -> String { "p:" + project }
 
-    // "shown" is the spelling used in the list, which for Claude may differ from the chosen one in case only.
+    // "shown" is the spelling used in the list, which for Claude may differ from the chosen one in case or a last slash.
     @MainActor static func binding(_ analysis: UsageAnalysisModel, shown: String?) -> Binding<String?> {
         Binding<String?>(
             get: { shown.map { ProjectChoice.tag($0) } ?? ProjectChoice.all },
@@ -71,7 +71,7 @@ struct ClaudeAnalysis {
     let idleProject: String?
     let days: [Day]
 
-    static func same(_ a: String, _ b: String) -> Bool { a.caseInsensitiveCompare(b) == .orderedSame }
+    static func same(_ a: String, _ b: String) -> Bool { ClaudeUsageSummary.sameProject(a, b) }
     static func replies(_ rows: [ClaudeProjectDay]) -> String {
         rows.reduce(0) { $0 + $1.messages }.formatted(.number.grouping(.automatic)) + " 条回复"
     }
@@ -152,11 +152,11 @@ struct ClaudeAnalysisContent: View {
                 ProjectRow(meter: meter, name: "全部项目", detail: "按 Claude Code 工作目录", tokens: page.total).tag(ProjectChoice.all)
                 if let idle = page.idleProject {
                     ProjectRow(meter: meter, name: TaskUsageSummary.projectName(idle), detail: ProjectChoice.nothing, tokens: nil)
-                        .tag(ProjectChoice.tag(idle)).help(idle)
+                        .tag(ProjectChoice.tag(idle)).help(TaskUsageSummary.shortPath(idle))
                 }
                 ForEach(page.projects) { project in
                     ProjectRow(meter: meter, name: project.name, detail: project.replies, tokens: project.tokens, share: project.percentage)
-                        .tag(ProjectChoice.tag(project.id)).help(project.id)
+                        .tag(ProjectChoice.tag(project.id)).help(TaskUsageSummary.shortPath(project.id))
                 }
             }.listStyle(.sidebar)
         }
@@ -164,7 +164,7 @@ struct ClaudeAnalysisContent: View {
     private func right(_ page: ClaudeAnalysis) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(page.title).font(.system(size: meter.scaled(17), weight: .semibold)).lineLimit(1).help(analysis.selectedProject ?? "全部项目")
+                Text(page.title).font(.system(size: meter.scaled(17), weight: .semibold)).lineLimit(1).help(analysis.selectedProject.map { TaskUsageSummary.shortPath($0) } ?? "全部项目")
                 if page.gap == nil { Text(page.summary).font(.system(size: meter.scaled(11))).foregroundStyle(ink).lineLimit(1) }
             }.padding(.horizontal, 20).frame(height: 76)
             if let gap = page.gap {

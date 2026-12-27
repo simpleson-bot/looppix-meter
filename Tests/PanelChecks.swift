@@ -9,8 +9,11 @@ import Foundation
     private func check(_ valid: Bool, _ message: String) { count += 1; if !valid { failures.append(message) } }
 
     func run() async {
+        launch()
+        samples()
         order()
         choice()
+        await network()
         forecast()
         notices()
         await pause()
@@ -21,6 +24,9 @@ import Foundation
         weekly()
         await comparison()
         settings()
+        await folder()
+        await previewKey()
+        paths()
         await quitting()
     }
 
@@ -56,6 +62,12 @@ import Foundation
             sent.append((notice, tool))
             return works
         }
+    }
+    private final class FakeNetwork: NetworkSource {
+        var changed: (@Sendable (Bool, String?) -> Void)?
+        var cancelled = false
+        func start(_ changed: @escaping @Sendable (Bool, String?) -> Void) { self.changed = changed }
+        func cancel() { cancelled = true }
     }
     private final class FakeOutlet: WeeklyOutlet {
         var copied: [Data] = [], saved: [(Data, String)] = []
@@ -107,10 +119,58 @@ import Foundation
         if enabled { defaults.set(true, forKey: "claudeEnabled") }
         return Bench(suite: suite, defaults: defaults, folder: folder, box: box, claude: service)
     }
-    private func model(_ bench: Bench, notifier: QuotaNotifier? = nil, probe: (@Sendable (String?) -> String?)? = nil) -> MeterModel {
+    private func model(_ bench: Bench, notifier: QuotaNotifier? = nil, probe: (@Sendable (String?) -> String?)? = nil, network: NetworkSource? = nil) -> MeterModel {
         MeterModel(executableResolver: { nil }, antigravityService: AntigravityService(demo: nil, enabled: false),
                    purityService: PurityService(demo: nil, keyStore: MemoryPurityKeyStore()), claudeService: bench.claude,
-                   claudeProbe: probe, notifier: notifier, defaults: bench.defaults, allowAntigravityAutoStart: false)
+                   claudeProbe: probe, notifier: notifier, networkSource: network, defaults: bench.defaults, allowAntigravityAutoStart: false)
+    }
+
+    // MARK: Previews stay away from real data
+
+    private func launch() {
+        func mode(_ options: String) -> LaunchMode { LaunchMode.of(["LooppixMeter"] + options.split(separator: " ").map(String.init)) }
+        func refused(_ options: String) -> Bool { if case .refused = mode(options) { return true }; return false }
+        check(mode("") == .app && mode("--show") == .app, "an ordinary start")
+        check(mode("--preview green --scene claude --show") == .preview && mode("--render-previews out") == .preview, "previews with their options")
+        check(mode("--check") == .diagnostic && mode("--check-usage") == .diagnostic, "a check of the real data on its own")
+        for preview in ["--preview green", "--render-previews out", "--surface-demo", "--analysis-demo"] {
+            check(refused(preview + " --check") && refused("--check-usage " + preview), "no real check together with a preview: \(preview)")
+        }
+        check(refused("--scene claude") && refused("--scene claude --check"), "a scene without a preview would start the real app")
+    }
+
+    private func samples() {
+        let real = UsageAnalysisModel.defaultCache
+        defer { UsageAnalysisModel.defaultCache = real }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var asked = 0
+        UsageAnalysisModel.defaultCache = { asked += 1; return folder.appendingPathComponent("index.json") }
+        _ = UsageAnalysisModel.sample()
+        _ = UsageAnalysisModel.sample(empty: true)
+        _ = UsageDistribution.sample
+        for scene in AnalysisScene.allCases { _ = scene.models() }
+        for scene in WeeklyScene.allCases { _ = scene.records() }
+        for scene in PanelScene.allCases { _ = scene.model() }
+        check(asked == 0, "samples never ask for the real index: \(asked)")
+        _ = UsageAnalysisModel(home: folder)
+        check(asked == 1, "the real window does")
+    }
+
+    private func network() async {
+        let bench = self.bench(enabled: false)
+        defer { bench.clean() }
+        let source = FakeNetwork()
+        let model = self.model(bench, network: source)
+        model.start()
+        check(source.changed != nil && model.state == .missing, "the model listens to the source it was given")
+        source.changed?(false, nil)
+        let offline = await until { model.state == .offline }
+        check(offline, "a lost connection arrives")
+        source.changed?(true, "en0|1")
+        let online = await until { model.state == .missing }
+        check(online, "so does a new one")
+        model.stop()
+        check(source.cancelled, "stopping ends the listening")
     }
 
     // MARK: 1 · Three tools
@@ -126,7 +186,9 @@ import Foundation
 
         let gone = MeterModel.demo(claude: ClaudeService(demo: nil, enabled: true, state: .missing))
         gone.applyPreview(.green)
-        check(!gone.claudeVisible && !gone.trayTooltip.contains("Claude"), "a tool that was not found takes no tab")
+        // Antigravity has a group with Claude in its name, so only a line of its own counts.
+        let ownLine = gone.trayTooltip.split(separator: "\n").contains { $0.hasPrefix("Claude：") }
+        check(!gone.claudeVisible && !gone.toolPages.contains { $0.id == .claude } && !ownLine, "a tool that was not found takes no tab")
         check(PanelScene.missing.model().claudeVisible, "a chosen program that is gone keeps its page")
         let off = MeterModel.demo(claude: ClaudeService(demo: nil, enabled: false))
         check(off.claudeStatusText.contains("没有找到 Claude Code"), "not found is named as such")
@@ -361,6 +423,21 @@ import Foundation
         analysis.checkClaudeProject(usage, folder: "/Users/sample/other")
         check(analysis.selectedProject == nil, "another folder is another set of projects")
 
+        // One folder written in two ways is one project everywhere.
+        let today = Calendar.current.startOfDay(for: Date())
+        let spellings: [(String, Int64)] = [("/demo/a", 10), ("/Demo/a/", 20)]
+        let rows = spellings.map { ClaudeProjectDay(day: today, project: $0.0, tokens: ClaudeTokens(output: $0.1), messages: 1) }
+        let twice = ClaudeUsageState(result: ClaudeUsageResult(rows: rows), indexedAt: Date())
+        for path in ["/demo/a", "/Demo/a/", "/DEMO/A"] {
+            let one = ClaudeAnalysis(usage: twice, enabled: true, gap: nil, days: 7, project: path)
+            check(one.projects.count == 1 && one.projects.first?.tokens == 30 && one.summary.hasPrefix("30 Token") && one.idleProject == nil
+                  && one.shownProject == one.projects.first?.id, "the list and the opened project agree: \(path)")
+            analysis.checkClaudeProject(twice, folder: folder)
+            analysis.selectedProject = path
+            analysis.checkClaudeProject(twice, folder: folder + "/")
+            check(analysis.selectedProject == path, "neither the spelling of the project nor of the source drops the choice: \(path)")
+        }
+
         analysis.tool = .codex
         analysis.selectedProject = "/Projects/旧项目"
         check(analysis.idleProject == "/Projects/旧项目" && analysis.emptyText == ProjectChoice.nothing, "Codex keeps an idle project too")
@@ -429,6 +506,24 @@ import Foundation
         check(single.shown == .claude && single.reason(.codex)?.hasPrefix("Codex：") == true && single.reason(.all) != nil, "a source without figures says why")
         check(WeeklyScene.empty.model(dark: false).picture == nil && WeeklyScene.reading.model(dark: false).emptyText.contains("正在整理"), "no picture without figures")
         check(WeeklyPicture.clean(Data("not a picture".utf8)) == nil, "anything else is refused")
+
+        // Closing the window, and Claude switched off or read from elsewhere, leave no names behind.
+        let kept = WeeklyScene.all.model(dark: false)
+        kept.setHidden(false)
+        check(kept.picture != nil && kept.report?.projectNamesShown == true, "a picture with names")
+        kept.reset()
+        check(kept.picture == nil && kept.report == nil && kept.shown == nil && kept.usable.isEmpty && kept.records == WeeklyRecords() && kept.hideNames, "closing drops records, report and picture")
+        kept.follow(claude: "/Users/sample/.claude")
+        kept.update(WeeklyScene.all.records(), dark: false)
+        check(kept.picture != nil && kept.report?.projectNamesShown == false, "the next opening starts without names")
+        kept.follow(claude: "/Users/sample/.claude/")
+        check(kept.picture != nil, "the same folder changes nothing")
+        for source in [nil, "/Users/sample/other"] as [String?] {
+            kept.follow(claude: source)
+            check(kept.picture == nil && kept.report == nil && kept.records == WeeklyRecords(), "another source drops what was read before: \(source ?? "off")")
+            kept.update(WeeklyScene.all.records(), dark: false)
+        }
+
         let nowhere = WeeklyScene.all.model(dark: false)
         nowhere.copy()
         check(nowhere.failed, "without an outlet nothing leaves the window")
@@ -511,6 +606,50 @@ import Foundation
         check(!AboutText.text.contains("一定不消耗") && AboutText.text.contains("Anthropic"), "no promise about costs")
         model.textSizeRaw = MeterTextSize.extraLarge.rawValue
         check(model.scaled(10) == 13, "one text size for all windows")
+    }
+
+    // Drawing the settings only reads the last answer. The disk is asked once per opening and never on the main thread.
+    private func folder() async {
+        let bench = self.bench()
+        defer { bench.clean() }
+        let model = self.model(bench)
+        defer { model.stop() }
+        let asked = Box(Date())
+        model.claudeFolder = "/nowhere/claude"
+        // Says "usable" only on the main thread, where it must not be called from the settings.
+        model.claudeFolderValid = { _ in _ = try? asked.next(); return Thread.isMainThread }
+        for _ in 0..<20 { _ = model.claudeFolderProblem; _ = model.hasTrouble(.claude) }
+        check(asked.count == 0 && model.claudeFolderProblem == nil, "drawing asks no disk")
+        model.settingsOpened(fromPanel: false)
+        let told = await until { !model.claudeFolderUsable }
+        for _ in 0..<20 { _ = model.claudeFolderProblem; _ = model.hasTrouble(.claude) }
+        check(told && asked.count == 1, "one look per opening, in the background: \(asked.count)")
+        check(model.claudeFolderProblem?.contains("恢复默认位置") == true && model.openAdvanced.contains(.claude), "a folder that is gone is said and unfolds the choices")
+        model.setClaudeFolder(nil)
+        check(model.claudeFolder == nil && model.claudeFolderProblem == nil, "back to the default place")
+    }
+
+    private func previewKey() async {
+        let model = PanelScene.claude.model()
+        let before = model.purityKeyState
+        let form = PurityKeyForm(model: model)
+        form.input = "sample-key"
+        await form.save()
+        await form.clear()
+        check(form.notice == nil && form.input == "sample-key" && model.purityKeyState == before, "a preview takes no key and claims no saving")
+    }
+
+    private func paths() {
+        let home = NSHomeDirectory()
+        let day = Calendar.current.startOfDay(for: Date())
+        let row = ClaudeProjectDay(day: day, project: home + "/demo", tokens: ClaudeTokens(output: 10), messages: 1)
+        let claude = UsageDistribution.make(claude: ClaudeUsageState(result: ClaudeUsageResult(rows: [row])), gap: nil, now: Date())
+        check(claude.projects.first?.help.hasPrefix("~/demo\n") == true && claude.projects.first?.id == row.project, "the tooltip shortens the home folder, the choice keeps the whole path")
+        let task = SettledTask(id: "t", conversationID: "c", project: home + "/demo", startedAt: Date(), completedAt: Date(), tokens: TokenTally(input: 10),
+                               instruction: TaskInstruction("请检查 " + home + "/demo/a.txt 的内容"))
+        let codex = UsageDistribution.make(tasks: [task], titles: [:], now: Date(), fileCount: 1)
+        let help = (codex.projects + codex.tasks).map(\.help).joined()
+        check(help.contains("~/demo") && !help.contains(home), "nor does an instruction in a tooltip name it")
     }
 
     // MARK: 11 · Quitting

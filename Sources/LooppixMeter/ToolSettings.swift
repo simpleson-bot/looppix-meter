@@ -17,7 +17,7 @@ import MeterCore
         if !working { notice = nil; noticeIsError = false }
     }
     func save() async {
-        guard !working else { return }
+        guard !working, !model.isPreview else { return }
         let key = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { show("请先填写密钥。", error: true); return }
         working = true; notice = nil
@@ -31,7 +31,7 @@ import MeterCore
         working = false
     }
     func clear() async {
-        guard !working else { return }
+        guard !working, !model.isPreview else { return }
         working = true; notice = nil
         do {
             try await model.clearPurityKey()
@@ -97,7 +97,7 @@ extension MeterModel {
     }
     var claudeFolderProblem: String? {
         if let claudeFolderError { return claudeFolderError }
-        return claudeFolderValid(claudeFolder) ? nil : "所选文件夹打不开，可能已移走。请重新选择，或恢复默认位置。"
+        return claudeFolderUsable ? nil : "所选文件夹打不开，可能已移走。请重新选择，或恢复默认位置。"
     }
     // What the choices under "高级" may help with. Switched off by the user, nothing is wrong.
     func hasTrouble(_ tool: QuotaToolId) -> Bool {
@@ -109,7 +109,7 @@ extension MeterModel {
             if claudeEnabledPreference == false { return false }
             if !claude.enabled { return claudeEnabledPreference == nil && !claudeSearching }
             let states: [MeterState] = [.missing, .login, .unavailable]
-            return states.contains(claude.state) || !claudeFolderValid(claudeFolder)
+            return states.contains(claude.state) || !claudeFolderUsable
         }
     }
     // Opens "高级" once when the trouble starts. After that the user may fold it again.
@@ -126,6 +126,7 @@ extension MeterModel {
         if settingsReveal == nil { settingsReveal = .top }
         if let group = settingsReveal, let tool = QuotaToolId(rawValue: group.rawValue) { openAdvanced.insert(tool) }
         openAdvancedOnTrouble()
+        checkClaudeFolder()
         settingsOpenings += 1
     }
     static let notificationSettings = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!
@@ -264,13 +265,14 @@ struct SettingsPlace: View {
     let automatic: String
     let problem: String?
     @Environment(\.colorScheme) private var scheme
+    private var shown: String { path.map { TaskUsageSummary.shortPath($0) } ?? automatic }
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(label).font(.system(size: model.scaled(11), weight: .medium))
-                Text(verbatim: path ?? automatic).font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme))
-                    .lineLimit(1).truncationMode(.middle).help(path ?? automatic)
-            }.accessibilityElement(children: .ignore).accessibilityLabel(label + "，" + (path ?? automatic))
+                Text(verbatim: shown).font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme))
+                    .lineLimit(1).truncationMode(.middle).help(shown)
+            }.accessibilityElement(children: .ignore).accessibilityLabel(label + "，" + shown)
             if let problem { SettingsProblem(model: model, text: problem) }
         }
     }
@@ -441,15 +443,16 @@ struct PurityKeySettings: View {
         }
         // Without a key the text above already says everything.
         if model.purityKeyState != .missing { SettingsNote(model: model, text: PurityText.keyDetail(model.purityKeyState)) }
+        if model.isPreview { SettingsNote(model: model, text: "这是预览：不能填写密钥，也不会用到钥匙串。") }
         SecureField("填写新密钥", text: $form.input)
             .textFieldStyle(.roundedBorder).font(.system(size: model.scaled(12)))
-            .disabled(form.working).accessibilityLabel("proxycheck 密钥")
+            .disabled(form.working || model.isPreview).accessibilityLabel("proxycheck 密钥")
         if let notice = form.notice { SettingsProblem(model: model, text: notice, isError: form.noticeIsError) }
         HStack(spacing: 8) {
             Button(form.working ? "正在处理…" : PurityText.keySaveTitle(model.purityKeyState)) { Task { await form.save() } }
-                .disabled(form.working)
+                .disabled(form.working || model.isPreview)
             Button("清除") { Task { await form.clear() } }
-                .disabled(form.working || !model.canClearPurityKey)
+                .disabled(form.working || model.isPreview || !model.canClearPurityKey)
             if model.purityKeyState == .unknown {
                 Button("重新查询") { Task { await model.refreshPurityKeyState() } }.disabled(form.working)
             }

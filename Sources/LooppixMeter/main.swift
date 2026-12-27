@@ -4,10 +4,7 @@ import Combine
 import MeterCore
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
-    private static let isPreviewLaunch: Bool = {
-        let args = CommandLine.arguments
-        return args.contains("--preview") || args.contains("--render-previews") || args.contains("--surface-demo") || args.contains("--analysis-demo")
-    }()
+    private static let isPreviewLaunch = LaunchMode.of(CommandLine.arguments) == .preview
     // Only this model may start programs, read records and send notices.
     private let model: MeterModel = AppDelegate.isPreviewLaunch ? AppDelegate.previewModel() : MeterModel(live: true)
     private static func previewModel() -> MeterModel {
@@ -165,16 +162,29 @@ import MeterCore
             let window = UsageAnalysisWindow(contentRect: NSRect(origin: .zero, size: WeeklyView.size), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
             window.title = "Looppix Meter · 分享周报"; window.isReleasedWhenClosed = false
             window.contentView = NSHostingView(rootView: WeeklyView(share: weekly, meter: model))
+            // A closed window holds neither records nor a picture with names in it.
+            window.onClose = { [weak self] in self?.weekly.reset() }
             window.center(); weeklyWindow = window
         }
         weeklyWindow?.appearance = model.preferredAppearance
-        if weeklyWindow?.isVisible != true { weekly.reset() }
+        if weeklyWindow?.isVisible != true {
+            // The picture without names is there before the window is.
+            weekly.reset()
+            updateWeekly(opening: true)
+            weeklyWindow?.contentView?.layoutSubtreeIfNeeded()
+            weeklyWindow?.displayIfNeeded()
+        }
         if !AppDelegate.isPreviewLaunch { analysis.refresh() }
         NSApp.activate(ignoringOtherApps: true); weeklyWindow?.makeKeyAndOrderFront(nil)
         updateWeekly()
     }
-    private func updateWeekly() {
-        guard let weeklyWindow, weeklyWindow.isVisible else { return }
+    private func updateWeekly(opening: Bool = false) {
+        guard let weeklyWindow else { return }
+        if !AppDelegate.isPreviewLaunch {
+            // Also while the window is minimized: what was read from the old folder has to go.
+            weekly.follow(claude: model.claude.enabled ? ClaudeLocator.configDirectory(model.claudeFolder) : nil)
+        }
+        guard opening || weeklyWindow.isVisible else { return }
         let records = AppDelegate.isPreviewLaunch ? WeeklyScene.all.records() : WeeklyRecords.take(analysis, model)
         weekly.update(records, dark: model.usesDarkPalette)
     }
@@ -451,7 +461,10 @@ import MeterCore
     }
 }
 
-if CommandLine.arguments.contains("--check-resources") {
+if case .refused(let reason) = LaunchMode.of(CommandLine.arguments) {
+    FileHandle.standardError.write(Data((reason + "\n").utf8))
+    exit(2)
+} else if CommandLine.arguments.contains("--check-resources") {
     // Run by build.sh and package.sh on the finished app: both tables must come from inside the bundle.
     let file = PlaceNames.bundledURL?.standardizedFileURL.path ?? ""
     let folder = Bundle.main.bundleURL.standardizedFileURL.path + "/Contents/Resources/"
