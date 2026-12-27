@@ -1,5 +1,5 @@
 {
-  "about": "Windows 0.9.9 起的网络纯净度打分样例。Mac 0.9.8 仍用旧规则，这个文件暂时只供以后对照，Mac 测试不读它。entry 是 proxycheck.io v3 对一个地址的回复；cap 只写真正压低了分数的封顶。hosting-asns.bin 里有 AS24940、AS213230、AS215859。",
+  "about": "0.9.9 起的网络纯净度打分样例，Windows 和 Mac 检查都读它。entry 是 proxycheck.io v3 对一个地址的回复；cap 只写真正压低了分数的封顶。hosting-asns.bin 里有 AS24940、AS213230、AS215859。",
   "responseScores": {"clean-ok": 96, "ignored-risk-25": 96, "ignored-risk-26": 88, "ignored-risk-75": 72, "ignored-risk-76": 72, "warning-vpn": 64, "tor-with-missing-fields": null, "missing-flag-is-unknown": null, "missing-risk-is-ignored": 88},
   "cases": [
     {"name": "home-clean", "entry": {"network": {"type": "Residential"}, "location": {"country_code": "JP"}, "detections": {"proxy": false, "vpn": false, "compromised": false, "tor": false, "hosting": false}}, "exitCount": 1, "silentSites": 0, "warp": false, "expected": {"score": 96, "grade": "A+", "datacenter": false, "deductions": [], "cap": null}},

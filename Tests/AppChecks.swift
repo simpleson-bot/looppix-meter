@@ -132,7 +132,7 @@ import Foundation
         check(UsageAnalysisModel.sample(empty: true).total == 0, "empty index should not invent usage")
         usage.selectedProject = "/Projects/品牌官网"
         usage.days = 30
-        check(usage.selectedProject == nil, "time filter must synchronously clear project before a main-panel drilldown")
+        check(usage.selectedProject == "/Projects/品牌官网" && usage.idleProject == nil, "another time range keeps the project")
         usage.days = 7; usage.selectedProject = "/Projects/品牌官网"
         check(usage.selectionTitle == "品牌官网", "explicit project after changing days must survive")
         let unchangedDays = usage.days; usage.days = unchangedDays
@@ -148,7 +148,7 @@ import Foundation
         check(distribution.tasks.count == 4 && distribution.tasks.last?.isOther == true, "more than four tasks fold tail into other")
         check(distribution.tasks.reduce(0) { $0 + $1.tokens } == distribution.total, "other preserves all task tokens")
         check(distribution.projects.reduce(0) { $0 + $1.tokens } == distribution.total, "project segments sum to the same denominator")
-        check(distribution.help.contains("近 7 天") && distribution.help.contains("不是会员额度"), "distribution scope and metric explicit")
+        check(distribution.help.contains("近 7 天") && distribution.help.contains("不等于会员额度"), "distribution scope and metric explicit")
         check(UsageDistribution.make(tasks: [], titles: [:], now: Date(), fileCount: 1) == .empty, "empty records do not imply zero usage")
         check(UsageDistribution.make(tasks: [], titles: [:], now: Date(), fileCount: 0) == .unavailable, "missing records state")
         let oldTask = SettledTask(id: "old", conversationID: "old", project: "", startedAt: Date().addingTimeInterval(-900_000), completedAt: Date().addingTimeInterval(-900_000), tokens: TokenTally(input: 9_000_000))
@@ -294,7 +294,7 @@ import Foundation
             missing = false; try mode("hang"); let beforeStop = requests(); live.reconnect()
             let started = await eventually { requests() > beforeStop }
             let stopPID = Int32((try? String(contentsOf: pidFile, encoding: .utf8)) ?? "") ?? 0
-            live.stop()
+            await live.shutDown()
             check(started && stopPID > 0 && kill(stopPID, 0) != 0 && !live.isRefreshing, "quit during refresh reaps owned subprocess")
             let stoppedCount = requests(); live.networkChanged(true); live.wake(); live.refresh(manual: true)
             check(requests() == stoppedCount && !live.isRefreshing, "stopped model ignores late wake and network callbacks")
@@ -1037,8 +1037,13 @@ import Foundation
             check((UserDefaults.standard.object(forKey: "antigravityEnabled") as? Bool) == originalAgyEnabled, "tests must never modify real UserDefaults antigravityEnabled")
             check(UserDefaults.standard.string(forKey: "antigravityPath") == originalAgyPath, "tests must never modify real UserDefaults antigravityPath")
         }
+        let panel = PanelChecks()
+        await panel.run()
+        count += panel.count
+        failures += panel.failures
         if !failures.isEmpty {
-            print("FAIL: \(failures.count)/\(count) background/color checks; first: \(failures[0])")
+            print("FAIL: \(failures.count)/\(count) app checks")
+            for failure in failures { print("  - " + failure) }
             exit(1)
         }
         print("PASS: \(count) app model color/state/settings checks; preview mode does not save settings")
