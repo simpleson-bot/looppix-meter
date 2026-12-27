@@ -22,6 +22,11 @@ public enum ClaudeLocator {
         var dir: ObjCBool = false
         return local(path) && FileManager.default.fileExists(atPath: path, isDirectory: &dir) && dir.boolValue
     }
+    /// Same rule as ValidConfigDir on Windows: no choice is fine, a choice must be a folder on a local disk.
+    public static func validConfigDirectory(_ path: String?) -> Bool {
+        guard let path, !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
+        return directory((path as NSString).expandingTildeInPath)
+    }
 
     public static func find(custom: String? = nil, home: String = NSHomeDirectory(),
                             globalPaths: [String] = ["/opt/homebrew/bin/claude", "/usr/local/bin/claude"],

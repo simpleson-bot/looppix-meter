@@ -68,6 +68,9 @@ extension QuotaTests {
         XCTAssertEqual(ClaudeLocator.configDirectory("selected", environment: "env", home: dir.path), "selected")
         XCTAssertEqual(ClaudeLocator.configDirectory(" ", environment: "env", home: dir.path), "env")
         XCTAssertEqual(ClaudeLocator.configDirectory(nil, environment: nil, home: dir.path), dir.path + "/.claude")
+        XCTAssertTrue(ClaudeLocator.validConfigDirectory(nil) && ClaudeLocator.validConfigDirectory(" "))
+        XCTAssertTrue(ClaudeLocator.validConfigDirectory(dir.path))
+        XCTAssertFalse(ClaudeLocator.validConfigDirectory(dir.path + "/missing"))
         for mode in ["ok","long","timeout","paid","cancel"] {
             try mode.write(to: dir.appendingPathComponent("mode"), atomically: true, encoding: .utf8)
             let token = ClaudeCancelToken()
