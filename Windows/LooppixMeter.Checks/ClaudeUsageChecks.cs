@@ -38,6 +38,45 @@ static class ClaudeUsageChecks {
                 cwd,requestId="hidden-request",message=new{content=new[]{new{text=content,tool="hidden-tool",usage=new{input_tokens=999}}},
                     id="hidden-"+id,usage=new{input_tokens=count,cache_creation_input_tokens=1,cache_read_input_tokens=3,output_tokens=4}}
             })+"\r\n";
+        {
+            var home=Folder("growth");
+            var log=Path.Combine(Folder(home,"projects"),"sample.jsonl");
+            var other=Path.Combine(home,"projects","unchanged.jsonl");
+            var path=Path.Combine(home,"cache.json");
+            File.WriteAllText(other,Line("stable"));
+            File.WriteAllText(log,Line("A",count:10));
+            var reader=new ClaudeUsageIndex(home,path);
+            var first=reader.Scan(now:now);
+            check(ReferenceEquals(first.Rows,reader.Scan(now:now).Rows),"Claude reuse unchanged rows");
+            var laterDay=reader.Scan(now:now.AddDays(1));
+            check(!ReferenceEquals(first.Rows,laterDay.Rows),"Claude invalidate across dates");
+            TimeZoneInfo.ClearCachedData();
+            check(!ReferenceEquals(laterDay.Rows,reader.Scan(now:now.AddDays(1)).Rows),"Claude invalidate after local zone reload");
+            var before=File.ReadAllText(path);
+            var replacement=Line("B",count:20)+Line("C",count:30);
+            File.WriteAllText(log,replacement);
+            var grown=reader.Scan(now:now);
+            check(Sum(grown.Rows).Uncached==52&&grown.BytesRead==new FileInfo(log).Length,"Claude same file rewritten larger rescan only that file");
+            File.AppendAllText(log,Line("D"));
+            reader.Scan(now:now);
+            check(File.ReadAllText(path)==before,"Claude batch rapid cache writes");
+            try{reader.Flush(new CancellationToken(true));check(false,"Claude cancel cache write");}
+            catch(OperationCanceledException){check(File.ReadAllText(path)==before,"Claude cancelled flush preserves old cache");}
+            reader.Flush();
+            check(new ClaudeUsageIndex(home,path).Scan(now:now) is {Messages:4,BytesRead:0},"Claude exit flush");
+            File.WriteAllText(path,System.Text.RegularExpressions.Regex.Replace(before,",\"Fingerprint\":\"[A-F0-9]+\"",""));
+            check(Sum(new ClaudeUsageIndex(home,path).Scan(now:now).Rows).Uncached==54,"Claude old cursor without checksum must rescan");
+            File.WriteAllText(log,Line("dup",count:10)+Line("dup",-1,count:80));
+            File.Delete(other);
+            var future=new ClaudeUsageIndex(home,path);
+            check(Sum(future.Scan(now:now).Rows).Uncached==10,"Claude future duplicate excluded before max");
+            var due=new ClaudeUsageIndex(home,path);
+            check(Sum(due.Scan(now:now).Rows).Uncached==10,"Claude future duplicate restart");
+            check(Sum(due.Scan(now:now.AddDays(1).AddSeconds(-1)).Rows).Uncached==10,"Claude future still pending on same date");
+            var later=due.Scan(now:now.AddDays(1));
+            check(later.BytesRead==0&&Sum(later.Rows).Uncached==80&&later.Rows.Single().Day==today,"Claude future duplicate due without append");
+            check(Sum(due.Scan(now:now).Rows).Uncached==10,"Claude clock rollback excludes future again");
+        }
         var previous=Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
         try{
             Environment.SetEnvironmentVariable("CLAUDE_CONFIG_DIR",config);
@@ -94,6 +133,7 @@ static class ClaudeUsageChecks {
         check(Scan() is {Messages:2,Incomplete:false},"Claude multi-block line");
         File.AppendAllText(file1,new string('x',17*1024*1024)+"\n{broken\n"+Line("after"));
         check(Scan() is {Messages:3,Skipped:2,Incomplete:true},"Claude bounded oversize and malformed recover");
+        index.Flush();
         var valid=File.ReadAllText(cache);
         foreach(var invalid in new[]{"{","null","{}","{\"Projects\":null,\"Files\":null}",valid.Replace("\"Uncached\":2","\"Uncached\":-2"),
             valid.Replace("\"Uncached\":2,",""),valid.Replace("\"Samples\":{","\"Samples\":null,\"Unknown\":{")}){
@@ -103,7 +143,8 @@ static class ClaudeUsageChecks {
         }
         using(var held=File.Open(cache,FileMode.Open,FileAccess.Read,FileShare.Read)){
             File.AppendAllText(file2,Line("blocked"));
-            check(Scan().Messages==4&&!Directory.EnumerateFiles(root,"*.tmp").Any(),"Claude atomic cache failure cleanup");
+            var blocked=Scan();index.Flush();
+            check(blocked.Messages==4&&!Directory.EnumerateFiles(root,"*.tmp").Any(),"Claude atomic cache failure cleanup");
         }
         check(Scan().BytesRead==0&&new ClaudeUsageIndex(config,cache).Scan(now:now) is {Messages:4,BytesRead:0},"Claude retry cache without new source");
         File.Delete(file1);
@@ -136,6 +177,7 @@ static class ClaudeUsageChecks {
         Link(redirected,Path.Combine(alias,"projects"));
         File.WriteAllText(file1,Line("real"));
         check(Scan().Messages==1&&ClaudeUsageIndex.ResolveProjects(alias)==projects&&ClaudeUsageIndex.ResolveProjects(alias2)==projects,"Claude config and projects junctions");
+        index.Flush();
         var viaAlias=new ClaudeUsageIndex(alias2,cache);
         check(new ClaudeUsageIndex(alias,cache).Scan(now:now) is {Messages:1,BytesRead:0}&&viaAlias.Scan(now:now) is {Messages:1,BytesRead:0},"Claude aliases reuse cache");
         Directory.Delete(redirected);

@@ -64,13 +64,17 @@ internal sealed class ClaudeUsageMonitor(Action changed,string cachePath) {
                     if(ct.IsCancellationRequested)return;
                     var old=state.Result;
                     notify=state.Busy||old==null||result.Files!=old.Files||result.Skipped!=old.Skipped||
-                        result.Unreadable!=old.Unreadable||!result.Rows.SequenceEqual(old.Rows);
+                        result.Unreadable!=old.Unreadable||!ReferenceEquals(result.Rows,old.Rows)&&!result.Rows.SequenceEqual(old.Rows);
                     if(notify)state=new(result,false,DateTimeOffset.Now);
                 }
                 if(notify)changed();
                 await Task.Delay(5000,ct).ConfigureAwait(false);
             }
         }catch(OperationCanceledException) when(ct.IsCancellationRequested){}
+        finally{
+            using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            try{index.Flush(deadline.Token);}catch(OperationCanceledException){}
+        }
     }
 }
 
