@@ -38,6 +38,7 @@ import MeterCore
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.target = self; item.button?.action = #selector(togglePanel)
         item.button?.setAccessibilityLabel("Looppix Meter，剩余额度")
+        panel.animationBehavior = .none
         panel.isFloatingPanel = true; panel.hidesOnDeactivate = false
         panel.level = .floating; panel.isOpaque = false; panel.backgroundColor = .clear
         panel.hasShadow = true; panel.isReleasedWhenClosed = false
@@ -127,6 +128,7 @@ import MeterCore
     }
     private func makeToolSettingsWindow() -> UsageAnalysisWindow {
         let window = UsageAnalysisWindow(contentRect: NSRect(origin: .zero, size: ToolSettingsView.size), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        window.animationBehavior = .none
         window.title = "Looppix Meter · 设置"; window.isReleasedWhenClosed = false
         let host = NSHostingView(rootView: ToolSettingsView(model: model, form: keyForm))
         // The window decides the height; a small screen gets a shorter one and the content scrolls.
@@ -139,7 +141,12 @@ import MeterCore
     // while hidden, and coming back reads nothing. The window's own close button never gets here.
     private func leaveToolSettings(escape: Bool) {
         guard let window = toolSettingsWindow, window.isVisible else { return }
-        if model.settingsFromPanel || !escape { openPanel(refresh: !model.settingsFromPanel) }
+        if model.settingsFromPanel || !escape {
+            openPanel(refresh: !model.settingsFromPanel)
+            // Present the panel before dismissing the settings window underneath it.
+            panel.displayIfNeeded()
+            CATransaction.flush()
+        }
         window.close()
     }
     // The lowest remaining valid tool decides colour and number; purity never does.
