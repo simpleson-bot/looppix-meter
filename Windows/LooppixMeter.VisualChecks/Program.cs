@@ -236,7 +236,7 @@ void RunningCheck(){
 // A long result on a short screen: everything can be reached by wheel or keyboard, and a rebuild keeps the place.
 void SmallScreen(string tag){
  void Expect(bool ok,string what){checks++;if(!ok)errors.Add(tag+" small screen: "+what);}
- foreach(var scene in new[]{"purity-mixed","purity-needs-key","purity-previous-risk","purity-compare-five"}){
+ foreach(var scene in new[]{"purity-mixed","purity-needs-key","purity-previous-risk","purity-compare-five","purity-compare-previous"}){
   var w=(MeterWindow)Scenes.All(app).First(x=>x.Name==scene).Open();w.Show();w.MaxHeight=420;
   void Settle(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}Settle();
   ScrollViewer View()=>w.GetVisualDescendants().OfType<ScrollViewer>().First();Rect Box(Visual v)=>new Rect(v.Bounds.Size).TransformToAABB(v.TransformToVisual(w)!.Value);var screen=new Rect(w.Bounds.Size).Inflate(.5);
@@ -249,7 +249,7 @@ void SmallScreen(string tag){
   Press(Key.End,PhysicalKey.End);var last=w.GetVisualDescendants().OfType<TextBlock>().Last(t=>t.IsEffectivelyVisible&&t.Text?.Length>0);Expect(screen.Contains(Box(last))&&last.Text!.StartsWith("结果仅供参考"),scene+" end key shows the last line");
   Press(Key.Home,PhysicalKey.Home);Expect(View().Offset.Y==0,scene+" home key");
   // Tab brings the eye into view; pressing it rebuilds the page in place.
-  for(var i=0;i<6&&(w.FocusManager?.GetFocusedElement() is not Control f||AutomationProperties.GetAutomationId(f)!="purity-eye");i++)Press(Key.Tab,PhysicalKey.Tab);
+  for(var i=0;i<20&&(w.FocusManager?.GetFocusedElement() is not Control f||AutomationProperties.GetAutomationId(f)!="purity-eye");i++)Press(Key.Tab,PhysicalKey.Tab);
   var eye=w.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetAutomationId(b)=="purity-eye");Expect(eye.IsFocused&&screen.Contains(Box(eye)),scene+" tab reaches the eye");
   View().Offset=new Vector(0,View().Offset.Y+10);Settle();var before=View().Offset.Y;Press(Key.Enter,PhysicalKey.Enter);Expect(before>0&&w.AddressVisible&&Math.Abs(View().Offset.Y-before)<=1,$"{scene} eye keeps the place, {before:F0} / {View().Offset.Y:F0}");
   w.Close();Settle();
@@ -974,6 +974,22 @@ void Comparing(){
  var last=c.PurityComparisons[^1].Id;var next=c.PurityComparisons[^2].Id;By<Button>("compare-remove-"+last).Focus(NavigationMethod.Tab);Hit(Key.Enter,PhysicalKey.Enter);Check(c.PurityComparisons.All(x=>x.Id!=last)&&Focus()=="compare-remove-"+next,"delete moves on to the next line, focus "+Focus());
  c.DemoClock+=TimeSpan.FromMinutes(5);w.Refresh();Jobs();By<Button>("compare-clear").Focus(NavigationMethod.Tab);Hit(Key.Enter,PhysicalKey.Enter);Check(c.PurityComparisons.Count==0&&Part().Length==0&&c.Purity.Result is not null&&Focus()=="purity-check","clear leaves the result, focus "+Focus());
  Hit(Key.Escape,PhysicalKey.Escape);Check(!w.PurityOpen&&w.IsVisible,"esc leaves the page as before");c.Changed-=Changed;w.Close();app.PrepareVisualCheck();
+ // Always right below the button, or below the progress that follows it; the result comes after, the disclaimer last.
+ foreach(var (scene,lines) in new[]{("one",1),("five",5),("running",5),("failed",5),("previous",5)}){
+  w=(MeterWindow)Scenes.All(app).First(x=>x.Name=="purity-compare-"+scene).Open();w.Show();Jobs();
+  var body=(StackPanel)w.GetVisualDescendants().OfType<StackPanel>().First(p=>AutomationProperties.GetAutomationId(p)=="compare").Parent!;var parts=body.Children.ToList();
+  var at0=parts.FindIndex(p=>AutomationProperties.GetAutomationId(p)=="compare");var button=parts.FindIndex(p=>p.GetSelfAndVisualDescendants().Any(b=>b is Button&&AutomationProperties.GetAutomationId((Button)b)=="purity-check"));
+  Check(at0==button+(scene=="running"?2:1)&&Math.Abs(parts[at0].Bounds.Top-parts[at0-1].Bounds.Bottom-12)<=.5,$"comparison place while {scene}: {button} {at0} {parts[at0].Bounds.Top-parts[at0-1].Bounds.Bottom:F1}");
+  Check(scene is "running" or "failed"?at0==parts.Count-1:parts.Count>at0+2&&parts[^1] is TextBlock{Text:{} end}&&end.StartsWith("结果仅供参考"),"what follows the comparison while "+scene);
+  var tools=w.GetVisualDescendants().OfType<Button>().Where(b=>AutomationProperties.GetAutomationId(b) is {} id&&(id.StartsWith("compare-rename-")||id.StartsWith("compare-remove-"))).ToArray();
+  Rect At(Visual v)=>new Rect(v.Bounds.Size).TransformToAABB(v.TransformToVisual(w)!.Value);
+  Check(tools.Length==lines*2&&tools.All(b=>b.Bounds.Width>=28&&b.Bounds.Height>=32)&&tools.Zip(tools.Skip(1)).All(p=>!At(p.First).Inflate(-.1).Intersects(At(p.Second))),"every line shown, its buttons large and apart: "+scene);
+  // By keyboard: button, clear, then line by line, and only then the result. A running check has its button off.
+  w.FocusById(scene=="running"?"purity-back":"purity-check");var order=new List<string>();for(var i=0;i<lines*2+1;i++){Hit(Key.Tab,PhysicalKey.Tab);order.Add(Focus()??"");}
+  Check(order.SequenceEqual(app.Controller.PurityComparisons.SelectMany(x=>new[]{"compare-rename-"+x.Id,"compare-remove-"+x.Id}).Prepend("compare-clear")),"keyboard order while "+scene+": "+string.Join(' ',order.Take(4)));
+  w.Close();Jobs();
+ }
+ app.PrepareVisualCheck();
 }
 // Whose records the weekly picture is about: both, Claude or Codex. What is chosen counts for this window only.
 void WeeklySources(){
@@ -1247,8 +1263,12 @@ static class Scenes {
  }
  static MeterWindow Tokens(MeterApp app,string scene){Claude(app,"ready");app.Controller.DemoClaudeUsage=Demo.ClaudeUse(scene);return After(app,Panel(app,tool:"claude"));}
  public static bool Compared(Visual v)=>v.GetSelfAndVisualAncestors().OfType<Control>().Any(c=>AutomationProperties.GetAutomationId(c)=="compare");
- static MeterWindow Compare(MeterApp app,int count,bool rename=false){
-  Fresh(app);Check(app,PurityState.Ready,Demo.PurityScene("partial").Result! with{Ip="203.0.113.11"});app.Controller.ClearPurityComparisons();Demo.Compare(app.Controller,count);var w=After(app,Panel(app,true));
+ // state: running, failed without any result, or previous, with the result from before.
+ static MeterWindow Compare(MeterApp app,int count,bool rename=false,string state=""){
+  Fresh(app);Check(app,PurityState.Ready,Demo.PurityScene("partial").Result! with{Ip="203.0.113.11"});if(state=="failed")Fresh(app);var c=app.Controller;c.ClearPurityComparisons();Demo.Compare(c,count);
+  if(state is "failed" or "previous")Check(app,PurityState.Failed,null);
+  if(state=="running"){c.DemoClock+=TimeSpan.FromMinutes(5);var never=new TaskCompletionSource<(PurityState,PurityResult?)>();c.DemoReport=null;c.DemoCheck=()=>never.Task;_=c.CheckPurityAsync();Until(()=>c.DemoReport is not null);foreach(var i in new[]{4,0,3})c.DemoReport!(Demo.Step(Demo.PurityScene("partial").Result!.Sites[i]));}
+  var w=After(app,Panel(app,true));
   if(rename)w.Opened+=(_,_)=>Dispatcher.UIThread.Post(()=>w.BeginRename(app.Controller.PurityComparisons[1]));return w;
  }
  static MeterWindow Address(MeterWindow w){w.ToggleAddress();return w;}
@@ -1295,6 +1315,9 @@ static class Scenes {
   ("purity-compare-one",()=>Compare(app,1)),
   ("purity-compare-five",()=>Compare(app,5)),
   ("purity-compare-renaming",()=>Compare(app,5,rename:true)),
+  ("purity-compare-running",()=>Compare(app,5,state:"running")),
+  ("purity-compare-failed",()=>Compare(app,5,state:"failed")),
+  ("purity-compare-previous",()=>Compare(app,5,state:"previous")),
   ("weekly",()=>Weekly(app,"weekly")),
   ("weekly-names",()=>Weekly(app,"weekly",names:true)),
   ("weekly-partial",()=>Weekly(app,"weekly-partial")),
@@ -1463,7 +1486,8 @@ static class OwnerPreview {
    Shoot("3-周报-隐藏项目名","weekly");Shoot("4-周报-显示项目名","weekly-names");Shoot("5-周报-没有数据","weekly-none");Shoot("6-周报-记录不完整","weekly-partial");Shoot("7-周报-最大字号","weekly-partial","extraLarge");Shoot("8-用量分析-分享周报按钮","analysis");
    void Below(Window w)=>w.GetVisualDescendants().OfType<ScrollViewer>().First().ScrollToEnd();
    Shoot("11-网络页对比-1条","purity-compare-one");Shoot("12-网络页对比-5条","purity-compare-five");Shoot("13-网络页对比-改名中","purity-compare-renaming");
-   Shoot("14-网络页对比-最大字号","purity-compare-five","extraLarge",Below);Shoot("15-网络页对比-矮屏","purity-compare-five",act:w=>{w.MaxHeight=420;Dispatcher.UIThread.RunJobs();Below(w);});
+   Shoot("14-网络页对比-最大字号","purity-compare-five","extraLarge");Shoot("15-网络页对比-矮屏","purity-compare-five",act:w=>{w.MaxHeight=420;Dispatcher.UIThread.RunJobs();});Shoot("16-网络页对比-矮屏-滚到底","purity-compare-five",act:w=>{w.MaxHeight=420;Dispatcher.UIThread.RunJobs();Below(w);});
+   Shoot("17-网络页对比-检测中","purity-compare-running");Shoot("18-网络页对比-检测失败","purity-compare-failed");Shoot("19-网络页对比-上次结果","purity-compare-previous");
    foreach(var (file,names) in new[]{("9-导出图-隐藏项目名",false),("10-导出图-显示项目名",true)})
     File.WriteAllBytes(Path.Combine(folder,file+(theme=="dark"?"-深色":"-浅色")+".png"),WeeklyCard.Png(WeeklyCard.Draw(WeeklyReportBuilder.Build(Demo.Weekly(),names).Report!,theme=="dark")));
   }
