@@ -134,9 +134,14 @@ final class QuotaTests: XCTestCase {
             case "exit": action = "exit 1"
             default: action = "while read -r extra; do :; done"
             }
-            let script = "#!/bin/sh\nread -r init\necho '{\"id\":1,\"result\":{}}'\nread -r notification\nread -r request\n" + action + "\nwhile read -r extra; do :; done\n"
+            let script = "#!/bin/sh\nif [ \"$1\" = --warmup ]; then exit 0; fi\nread -r init\necho '{\"id\":1,\"result\":{}}'\nread -r notification\nread -r request\n" + action + "\nwhile read -r extra; do :; done\n"
             try script.write(to: file, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+            // First launch of a new temporary executable can exceed the RPC deadline on macOS.
+            // Warm only the mock script. The actual handshake and response still share 0.5 s.
+            let warmup = try Process.run(file, arguments: ["--warmup"])
+            warmup.waitUntilExit()
+            XCTAssertEqual(warmup.terminationStatus, 0)
             let start = Date()
             do {
                 let result = try CodexRPC().fetch(path: file.path, timeout: 0.5)
