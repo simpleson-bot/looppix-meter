@@ -7,11 +7,12 @@ extension MeterModel {
         let hex: String
         switch grade {
         // Always greens, whatever colour the user picked for a sufficient quota.
-        case .veryClean: hex = "#199A61"
-        case .clean: hex = "#5FA02E"
-        case .moderate: return interfaceColor(.yellow, dark: dark)
-        case .elevated: hex = "#FF6410"
-        case .highRisk: return interfaceColor(.red, dark: dark)
+        case .aPlus: hex = "#199A61"
+        case .a: hex = "#5FA02E"
+        case .b: return interfaceColor(.yellow, dark: dark)
+        case .c: hex = "#FF6410"
+        case .d: hex = "#D34A35"
+        case .f: return interfaceColor(.red, dark: dark)
         case .unknown: return .secondaryLabelColor
         }
         let rgb = AccentRGB(hex: hex)!.readable(dark: dark)
@@ -44,9 +45,9 @@ struct PurityPage: View {
             VStack(alignment: .leading, spacing: 10) {
                 hero
                 actions
-                if let result = model.purityResult {
+                if !model.purityBusy, let result = model.purityResult {
                     if model.purityResultIsPrevious { previousHeading(result) }
-                    facts(result)
+                    if result.exitCount > 0 { facts(result) }
                 }
                 Text("结果仅供参考，不代表 AI 平台的判断；用分流规则时，测到的是访问检测网站的线路。")
                     .font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme))
@@ -69,7 +70,7 @@ struct PurityPage: View {
             .font(.system(size: model.scaled(24), weight: .semibold)).lineLimit(1)
     }
     private var hero: some View {
-        let flagged = current.map { PurityText.foundFlags($0) != nil } ?? false
+        let flagged = current.map { !$0.deductions.isEmpty } ?? false
         return VStack(alignment: .leading, spacing: current == nil ? 4 : 8) {
             if let result = current { verdict(result) } else { headline }
             Text(PurityText.pageDetail(model.purityState, result: model.purityResult, previous: model.purityResultIsPrevious))
@@ -130,10 +131,10 @@ struct PurityPage: View {
         VStack(alignment: .leading, spacing: 7) {
             if model.purityResultIsPrevious {
                 fact("参考等级", PurityText.gradeTitle(result.grade))
-                if let marks = PurityText.foundFlags(result) { fact("查到标记", marks) }
+                fact("说明", PurityText.resultDetail(result))
             }
-            fact("出口地区", PurityText.place(result))
-            fact("网络类型", PurityText.networkType(result.networkType))
+            fact("出口地区", PurityText.region(result))
+            fact("网络类型", PurityText.line(result))
             if model.purityResultIsPrevious { fact("纯净度", PurityText.score(result.score)) }
             Button { model.togglePurityDetails() } label: {
                 HStack(spacing: 4) {
@@ -153,8 +154,8 @@ struct PurityPage: View {
             fact("识别为 VPN", PurityText.flag(result.vpn))
             fact("识别为代理", PurityText.flag(result.proxy))
             fact("识别为 Tor", PurityText.flag(result.tor))
-            if let other = PurityText.otherFlags(result) { fact("其他标记", other) }
-            fact("网站风险分", PurityText.risk(result.risk))
+            fact("滥用记录", PurityText.flag(result.compromised))
+            fact("WARP", PurityText.warpState(result))
             fact("检测时间", time(result.checkedAt))
         }
     }
@@ -171,7 +172,7 @@ struct PurityPage: View {
         return HStack(spacing: 4) {
             Text("出口地址").font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme))
             Spacer(minLength: 14)
-            Text(shown ? result.ip : result.maskedIp).font(.system(size: model.scaled(11), weight: .semibold)).monospacedDigit()
+            Text(shown ? (result.ip ?? "未知") : result.maskedIp).font(.system(size: model.scaled(11), weight: .semibold)).monospacedDigit()
             Button { model.togglePurityAddress() } label: {
                 Image(systemName: shown ? "eye.slash" : "eye").font(.system(size: model.scaled(11))).frame(width: 24, height: 18).contentShape(Rectangle())
             }.buttonStyle(.plain).help(shown ? "隐藏完整地址" : "显示完整地址").accessibilityLabel(shown ? "隐藏完整地址" : "显示完整地址")

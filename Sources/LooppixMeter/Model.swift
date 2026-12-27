@@ -214,6 +214,7 @@ import ServiceManagement
     var trayTooltip: String { "Looppix Meter\n" + QuotaSummary.trayText(tools) }
     var purityState: PurityState { purity.state }
     var purityResult: PurityResult? { purity.result }
+    var purityProgress: [PurityStep]? { purity.progress }
     var purityBusy: Bool { purity.busy }
     var purityResultIsPrevious: Bool { purity.resultIsPrevious }
     var purityRetryAfter: TimeInterval { purity.retryAfter }
@@ -293,6 +294,12 @@ import ServiceManagement
                 guard let self, !self.stopped else { return }
                 self.objectWillChange.send()
                 self.onChange?()
+            }
+        }
+        self.purity.onProgress = { [weak self] in
+            Task<Void, Never> { @MainActor [weak self] in
+                guard let self, !self.stopped, self.purityBusy else { return }
+                self.objectWillChange.send()
             }
         }
         self.purity.onChange = { [weak self] in
@@ -380,7 +387,8 @@ import ServiceManagement
         _ = antigravity.refresh(manual: manual, panelOpened: panelOpened)
     }
     func checkPurity() async {
-        guard !isPreview, !stopped else { return }
+        guard !isPreview, !stopped, !sleeping else { return }
+        purityAddressVisible = false
         await purity.check()
     }
     func refreshPurityKeyState() async {
@@ -409,6 +417,7 @@ import ServiceManagement
         onChange?()
     }
     func closePurityPage() {
+        purity.cancel()
         purityDetailsVisible = false; purityAddressVisible = false
         purityPageVisible = false
         onChange?()
@@ -422,6 +431,7 @@ import ServiceManagement
     func togglePurityAddress() { purityAddressVisible.toggle() }
     // Hiding the panel masks the address again but keeps the page.
     func panelClosed() {
+        purity.cancel()
         resetDetailsVisible = false; frostControlsVisible = false
         purityAddressVisible = false
     }
@@ -578,7 +588,10 @@ import ServiceManagement
     func sleep() {
         guard !stopped else { return }
         sleeping = true; interrupt(); state = .stale
-        if !isPreview { antigravity.sleep() }
+        if !isPreview {
+            antigravity.sleep()
+            purity.networkChanged()
+        }
         onChange?()
     }
     func wake() {

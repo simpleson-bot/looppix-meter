@@ -417,7 +417,7 @@ import Foundation
             let puritySvc = PurityService(
                 checker: { _, _, at in
                     _ = purityCalls.increment()
-                    return (.ready, PurityResult(ip: "203.0.113.10", country: "Exampleland", region: nil, city: nil, provider: "Example ISP", networkType: "Residential", proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 10, confidence: 100, checkedAt: at))
+                    return (.ready, PurityResult(ip: "203.0.113.10", checkedAt: at, proxy: false, vpn: false, tor: false, hosting: false, compromised: false))
                 },
                 keyStore: memKey,
                 clock: { clock.now }
@@ -530,7 +530,7 @@ import Foundation
                 antigravityProbe: { _ in _ = autoProbes.increment(); return "/mock/agy" },
                 purityService: PurityService(checker: { _, _, at in
                     _ = autoPurityCalls.increment()
-                    return (.ready, PurityResult.sample(.clean, now: at))
+                    return (.ready, PurityResult.sample(.a, now: at))
                 }, keyStore: autoStore),
                 defaults: autoDefaults,
                 preview: false
@@ -573,7 +573,7 @@ import Foundation
             offModel.stop()
 
             // Page and tool switching
-            let pages = MeterModel.demo(purity: PurityResult.sample(.highRisk)); pages.applyPreview(.green)
+            let pages = MeterModel.demo(purity: PurityResult.sample(.f)); pages.applyPreview(.green)
             check(pages.toolTabsVisible && pages.visibleTool == .codex, "Codex is shown first")
             pages.resetDetailsVisible = true
             pages.selectTool(.antigravity)
@@ -588,14 +588,14 @@ import Foundation
             check(pages.purityPageVisible && !pages.purityAddressVisible, "hiding the panel masks the address")
             pages.closePurityPage()
             check(!pages.purityPageVisible && !pages.purityDetailsVisible && pages.visibleTool == .antigravity, "leaving the page returns to the same tool")
-            check(pages.purityResult?.score == 8 && !pages.trayTooltip.contains("纯净度"), "the purity number stays off the menu bar")
+            check(pages.purityResult?.score == 29 && !pages.trayTooltip.contains("纯净度"), "the purity number stays off the menu bar")
             for dark in [false, true] {
-                let before = [PurityGrade.veryClean, .clean].map { pages.purityColor($0, dark: dark) }
+                let before = [PurityGrade.aPlus, .a].map { pages.purityColor($0, dark: dark) }
                 pages.accentHex = "#9B69E8"
-                check(before == [PurityGrade.veryClean, .clean].map { pages.purityColor($0, dark: dark) }, "clean grades stay green whatever quota colour is chosen")
+                check(before == [PurityGrade.aPlus, .a].map { pages.purityColor($0, dark: dark) }, "clean grades stay green whatever quota colour is chosen")
                 pages.accentHex = "#199A61"
-                let shades = [PurityGrade.veryClean, .clean, .moderate, .elevated, .highRisk].map { pages.purityColor($0, dark: dark) }
-                check(Set(shades).count == 5, "five grades keep five colours")
+                let shades = [PurityGrade.aPlus, .a, .b, .c, .d, .f].map { pages.purityColor($0, dark: dark) }
+                check(Set(shades).count == 6, "six grades keep six colours")
             }
 
             // Key form: failures and busy are never shown as success, and a saved key is never shown again.
@@ -638,9 +638,9 @@ import Foundation
 
             // A state learned from a real read survives reopening settings.
             let readStore = MemoryPurityKeyStore(initialKey: "stored")
-            let readModel = MeterModel(executableResolver: { nil }, antigravityService: AntigravityService(demo: nil, enabled: false), purityService: PurityService(checker: { _, _, at in (.ready, PurityResult.sample(.clean, now: at)) }, keyStore: readStore), defaults: autoDefaults)
+            let readModel = MeterModel(executableResolver: { nil }, antigravityService: AntigravityService(demo: nil, enabled: false), purityService: PurityService(checker: { _, _, at in (.ready, PurityResult.sample(.a, now: at)) }, keyStore: readStore), defaults: autoDefaults)
             await readModel.checkPurity()
-            check(readModel.purityKeyState == .ready && readModel.purityResult?.grade == .clean, "manual check reads the key")
+            check(readModel.purityKeyState == .ready && readModel.purityResult?.grade == .a, "manual check reads the key")
             check(!readModel.purityCheckEnabled && readModel.purityCheckTitle.contains("秒后可再次检测"), "the wait is shown on the disabled button")
             await readModel.prepareToolSettings()
             check(readStore.probeCount == 0 && readModel.purityKeyState == .ready, "reopening settings keeps the verified state")
@@ -656,7 +656,7 @@ import Foundation
             let dblPurity = PurityService(
                 checker: { _, _, at in
                     _ = dblCheckerCalls.increment()
-                    return (.ready, PurityResult(ip: "203.0.113.10", country: nil, region: nil, city: nil, provider: nil, networkType: nil, proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 0, confidence: 100, checkedAt: at))
+                    return (.ready, PurityResult(ip: "203.0.113.10", checkedAt: at, proxy: false, vpn: false, tor: false, hosting: false, compromised: false))
                 },
                 keyStore: dblStore
             )
@@ -679,7 +679,7 @@ import Foundation
             let racePurity = PurityService(
                 checker: { _, _, at in
                     _ = raceCheckerCalls.increment()
-                    return (.ready, PurityResult(ip: "203.0.113.10", country: nil, region: nil, city: nil, provider: nil, networkType: nil, proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 0, confidence: 100, checkedAt: at))
+                    return (.ready, PurityResult(ip: "203.0.113.10", checkedAt: at, proxy: false, vpn: false, tor: false, hosting: false, compromised: false))
                 },
                 keyStore: raceStore
             )
@@ -703,7 +703,7 @@ import Foundation
             let netPurity = PurityService(
                 checker: { _, _, at in
                     _ = netCheckerCalls.increment()
-                    return (.ready, PurityResult(ip: "203.0.113.10", country: nil, region: nil, city: nil, provider: nil, networkType: nil, proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 0, confidence: 100, checkedAt: at))
+                    return (.ready, PurityResult(ip: "203.0.113.10", checkedAt: at, proxy: false, vpn: false, tor: false, hosting: false, compromised: false))
                 },
                 keyStore: netStore
             )
@@ -731,7 +731,7 @@ import Foundation
             let mutPurity = PurityService(
                 checker: { _, _, at in
                     _ = mutCheckerCalls.increment()
-                    return (.ready, PurityResult(ip: "203.0.113.10", country: nil, region: nil, city: nil, provider: nil, networkType: nil, proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 0, confidence: 100, checkedAt: at))
+                    return (.ready, PurityResult(ip: "203.0.113.10", checkedAt: at, proxy: false, vpn: false, tor: false, hosting: false, compromised: false))
                 },
                 keyStore: mutStore
             )
@@ -760,7 +760,7 @@ import Foundation
                     await inFlightRelease.wait()
                     if token.isCancelled { throw CancellationError() }
                     _ = leakedAfterCancel.increment()
-                    return (.ready, PurityResult(ip: "203.0.113.10", country: nil, region: nil, city: nil, provider: nil, networkType: nil, proxy: false, vpn: false, tor: false, hosting: false, compromised: false, scraper: false, anonymous: false, risk: 0, confidence: 100, checkedAt: at))
+                    return (.ready, PurityResult(ip: "203.0.113.10", checkedAt: at, proxy: false, vpn: false, tor: false, hosting: false, compromised: false))
                 },
                 keyStore: keyChangeStore
             )
@@ -776,6 +776,38 @@ import Foundation
             await inFlightTask.value
             check(leakedAfterCancel.value == 0 && !cancellingPurity.busy && cancellingPurity.state != .checking && cancellingPurity.retryAfter == 0, "saveKey cancels in-flight check and restores checkable state")
             cancellingPurity.stop()
+
+            // The same progress snapshot is cleared by every Mac lifecycle entry point.
+            for event in ["sleep", "panel", "page", "quit"] {
+                let gate = AsyncGate()
+                let started = FlagBox()
+                let cancelled = FlagBox()
+                let service = PurityService(progressChecker: { _, token, at, report in
+                    report(PurityStep(name: PurityClient.targets[0].name, state: .answered, latencyMs: 7, countryCode: "JP"))
+                    started.set()
+                    await gate.wait()
+                    if token.isCancelled { cancelled.set() }
+                    report(PurityStep(name: PurityClient.targets[1].name, state: .silent))
+                    return (.ready, PurityResult.sample(.aPlus, now: at))
+                }, keyStore: MemoryPurityKeyStore())
+                let lifecycle = MeterModel(executableResolver: { nil }, antigravityService: AntigravityService(demo: nil, enabled: false),
+                                           purityService: service, defaults: autoDefaults)
+                lifecycle.openPurityPage()
+                let running = Task { await lifecycle.checkPurity() }
+                for _ in 0..<200 { if started.value { break }; try? await Task.sleep(nanoseconds: 10_000_000) }
+                check(lifecycle.purityProgress?.first?.latencyMs == 7 && lifecycle.purityResult == nil, "progress before \(event)")
+                switch event {
+                case "sleep": lifecycle.sleep()
+                case "panel": lifecycle.panelClosed()
+                case "page": lifecycle.closePurityPage()
+                default: lifecycle.stop()
+                }
+                check(!lifecycle.purityBusy && lifecycle.purityProgress == nil, "\(event) drops progress immediately")
+                gate.open()
+                await running.value
+                check(cancelled.value && lifecycle.purityProgress == nil && lifecycle.purityResult == nil, "late report after \(event)")
+                if event != "quit" { lifecycle.stop() }
+            }
 
             // Item 8: stopAndWait returns within bounded timeout even when a child fetcher ignores cancellation
             let stuckEntered = FlagBox()

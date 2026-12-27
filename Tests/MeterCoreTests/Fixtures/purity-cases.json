@@ -33,10 +33,10 @@
     },
     "serviceState": "ready",
     "windowsScore": 96,
-    "grade": "veryClean"
+    "grade": "aPlus"
   },
   {
-    "name": "risk-25-clean-boundary",
+    "name": "ignored-risk-25",
     "ip": "198.51.100.25",
     "httpStatus": 200,
     "response": {
@@ -65,10 +65,10 @@
     },
     "serviceState": "ready",
     "windowsScore": 96,
-    "grade": "clean"
+    "grade": "aPlus"
   },
   {
-    "name": "risk-26-moderate-boundary",
+    "name": "ignored-risk-26",
     "ip": "198.51.100.26",
     "httpStatus": 200,
     "response": {
@@ -97,10 +97,10 @@
     },
     "serviceState": "ready",
     "windowsScore": 96,
-    "grade": "moderate"
+    "grade": "aPlus"
   },
   {
-    "name": "risk-75-elevated-boundary",
+    "name": "ignored-risk-75",
     "ip": "198.51.100.75",
     "httpStatus": 200,
     "response": {
@@ -129,10 +129,10 @@
     },
     "serviceState": "ready",
     "windowsScore": 96,
-    "grade": "elevated"
+    "grade": "aPlus"
   },
   {
-    "name": "risk-76-high-boundary",
+    "name": "ignored-risk-76",
     "ip": "198.51.100.76",
     "httpStatus": 200,
     "response": {
@@ -161,10 +161,10 @@
     },
     "serviceState": "ready",
     "windowsScore": 96,
-    "grade": "highRisk"
+    "grade": "aPlus"
   },
   {
-    "name": "warning-vpn-moderate",
+    "name": "warning-vpn",
     "ip": "203.0.113.20",
     "httpStatus": 200,
     "response": {
@@ -195,10 +195,10 @@
     },
     "serviceState": "ready",
     "windowsScore": 78,
-    "grade": "moderate"
+    "grade": "b"
   },
   {
-    "name": "tor-high-risk-with-missing-fields",
+    "name": "tor-with-missing-fields",
     "ip": "203.0.113.30",
     "httpStatus": 200,
     "response": {
@@ -212,7 +212,7 @@
     },
     "serviceState": "ready",
     "windowsScore": null,
-    "grade": "highRisk"
+    "grade": "unknown"
   },
   {
     "name": "missing-flag-is-unknown",
@@ -239,7 +239,7 @@
     "grade": "unknown"
   },
   {
-    "name": "missing-risk-is-unknown",
+    "name": "missing-risk-is-ignored",
     "ip": "192.0.2.16",
     "httpStatus": 200,
     "response": {
@@ -259,7 +259,7 @@
     },
     "serviceState": "ready",
     "windowsScore": 96,
-    "grade": "unknown"
+    "grade": "aPlus"
   },
   {
     "name": "key-mismatch-fails",

@@ -236,7 +236,7 @@ import MeterCore
                 return preview
             }
             for size in MeterTextSize.allCases {
-                let preview = demo(PurityResult.sample(.highRisk), size: size)
+                let preview = demo(PurityResult.sample(.f), size: size)
                 render(preview, theme: theme, name: "tools-codex-" + size.rawValue)
                 preview.selectTool(.antigravity)
                 render(preview, theme: theme, name: "tools-antigravity-" + size.rawValue)
@@ -246,7 +246,7 @@ import MeterCore
                 render(preview, theme: theme, name: "purity-details-" + size.rawValue)
                 render(preview, theme: theme, name: "tool-settings-" + size.rawValue, toolSettings: true)
             }
-            for grade in [PurityGrade.veryClean, .clean, .moderate, .elevated, .highRisk, .unknown] {
+            for grade in [PurityGrade.aPlus, .a, .b, .c, .d, .f, .unknown] {
                 let preview = demo(PurityResult.sample(grade), size: .standard); preview.openPurityPage()
                 render(preview, theme: theme, name: "purity-" + grade.rawValue)
             }
