@@ -838,7 +838,7 @@
   "mac.grade": "純淨等級 ",
   "mac.address": "出口地址，",
   "mac.masked": "出口地址，已隱藏，開頭是 ",
-  "mac.provider": "供應商 ",
+  "mac.provider": "營運商 ",
   "mac.checked": "檢測於 ",
   "mac.back": "返回額度頁",
   "mac.scoreHint": "滿分 96，越高越乾淨",

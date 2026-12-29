@@ -8,11 +8,11 @@ Looppix Meter 是一款桌面小工具，常駐 Windows 右下角系統匣或 Ma
 
 > 可下載：Windows 與 Mac 0.10.0 測試版 · Looppix Studio 出品 · 非 OpenAI、Anthropic、Google 官方產品
 
-<img src="Design/readme/demo.gif" width="900" alt="示範：點擊系統匣圖示開啟面板，切換 Claude、Antigravity 和 Codex 查看剩餘額度，檢測網絡純淨度，產生一週用量圖片">
+<img src="Design/readme/zh-Hant/demo.gif" width="900" alt="示範：點擊系統匣圖示開啟面板，切換 Claude、Antigravity 和 Codex 查看剩餘額度，檢測網絡純淨度，產生一週用量圖片">
 
 | Claude 額度 | Antigravity 額度 | Codex 額度 | 網絡純淨度 |
 |:---:|:---:|:---:|:---:|
-| <img src="Design/readme/claude.png" width="200" alt="Claude 額度頁：剩餘 38%，提示約 40 分鐘後用完，下方為 Token 分佈"> | <img src="Design/readme/antigravity.png" width="200" alt="Antigravity 額度頁：最低剩餘 46%，按模型分組列出 5 小時與每週額度"> | <img src="Design/readme/codex.png" width="200" alt="Codex 額度頁：剩餘 72%，列出 5 小時與每週額度、重設機會和 Token 分佈"> | <img src="Design/readme/purity.png" width="200" alt="網絡純淨度頁：A+，96 分，沒有發現問題，家庭寬頻，出口在日本東京，6 個 AI 網站出口一致"> |
+| <img src="Design/readme/zh-Hant/claude.png" width="200" alt="Claude 額度頁：剩餘 38%，提示約 40 分鐘後用完，下方為 Token 分佈"> | <img src="Design/readme/zh-Hant/antigravity.png" width="200" alt="Antigravity 額度頁：最低剩餘 46%，按模型分組列出 5 小時與每週額度"> | <img src="Design/readme/zh-Hant/codex.png" width="200" alt="Codex 額度頁：剩餘 72%，列出 5 小時與每週額度、重設機會和 Token 分佈"> | <img src="Design/readme/zh-Hant/purity.png" width="200" alt="網絡純淨度頁：A+，96 分，沒有發現問題，家庭寬頻，出口在日本東京，6 個 AI 網站出口一致"> |
 
 <sub>動圖和截圖來自 Windows 版，全部為模擬資料。0.9.9 起兩邊的內容與評分規則相同。</sub>
 

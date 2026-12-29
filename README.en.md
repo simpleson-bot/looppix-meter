@@ -8,11 +8,11 @@ Looppix Meter is a lightweight desktop utility for the Windows system tray and m
 
 > Download: Windows & Mac 0.10.0 beta · By Looppix Studio · Not an official OpenAI, Anthropic, or Google product
 
-<img src="Design/readme/demo.gif" width="900" alt="Demo: click the tray icon to open the panel, switch between Claude, Antigravity, and Codex limits, check network purity, and create a weekly report image">
+<img src="Design/readme/en/demo.gif" width="900" alt="Demo: click the tray icon to open the panel, switch between Claude, Antigravity, and Codex limits, check network purity, and create a weekly report image">
 
 | Claude limits | Antigravity limits | Codex limits | Network purity |
 |:---:|:---:|:---:|:---:|
-| <img src="Design/readme/claude.png" width="200" alt="Claude limits panel: 38% left, runs out in about 40 min, with token usage below"> | <img src="Design/readme/antigravity.png" width="200" alt="Antigravity limits panel: 46% lowest remaining, showing 5-hour and weekly limits by model group"> | <img src="Design/readme/codex.png" width="200" alt="Codex limits panel: 72% left, showing 5-hour and weekly limits, resets available, and token usage"> | <img src="Design/readme/purity.png" width="200" alt="Network purity panel: grade A+, score 96, no issues found, home broadband in Tokyo, Japan, all 6 AI sites on the same exit"> |
+| <img src="Design/readme/en/claude.png" width="200" alt="Claude limits panel: 38% left, runs out in about 40 min, with token usage below"> | <img src="Design/readme/en/antigravity.png" width="200" alt="Antigravity limits panel: 46% lowest remaining, showing 5-hour and weekly limits by model group"> | <img src="Design/readme/en/codex.png" width="200" alt="Codex limits panel: 72% left, showing 5-hour and weekly limits, resets available, and token usage"> | <img src="Design/readme/en/purity.png" width="200" alt="Network purity panel: grade A+, score 96, no issues found, home broadband in Tokyo, Japan, all 6 AI sites on the same exit"> |
 
 <sub>GIF and screenshots are from the Windows app using simulated data. Since 0.9.9, Windows and Mac share the same features and scoring rules.</sub>
 
