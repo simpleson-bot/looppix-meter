@@ -184,7 +184,7 @@ static class I18nChecks {
         I18n.Current=AppLanguage.ZhHant;
         check(PlaceNames.City("US","San Francisco")=="三藩市"&&PlaceNames.City("US","New York")=="紐約"&&PlaceNames.City("AU","Sydney")=="悉尼"&&PlaceNames.City("AE","Dubai")=="杜拜"&&PlaceNames.City("CA","Montreal")=="滿地可","place names HK zh-Hant");
         check(PurityText.CountryName("CN")=="中國大陸"&&PurityText.CountryName("HK")=="中國香港"&&PurityText.CountryName("MO")=="中國澳門"&&PurityText.CountryName("TW")=="中國台灣","country short names HK zh-Hant");
-        check(PurityText.CountryName("AU")=="澳洲"&&PurityText.CountryName("NZ")=="紐西蘭"&&PurityText.CountryName("IT")=="意大利"&&PurityText.CountryName("AE")=="阿拉伯聯合酋長國"&&PurityText.CountryName("SA")=="沙特阿拉伯"&&PurityText.CountryName("QA")=="卡塔爾"&&PurityText.CountryName("HR")=="克羅地亞"&&PurityText.CountryName("KE")=="肯尼亞"&&PurityText.CountryName("NG")=="尼日利亞"&&PurityText.CountryName("KZ")=="哈薩克斯坦","HK country overrides zh-Hant");
+        check(PurityText.CountryName("AU")=="澳洲"&&PurityText.CountryName("NZ")=="紐西蘭"&&PurityText.CountryName("IT")=="意大利"&&PurityText.CountryName("AE")=="阿聯酋"&&PurityText.CountryName("SA")=="沙特阿拉伯"&&PurityText.CountryName("QA")=="卡塔爾"&&PurityText.CountryName("HR")=="克羅地亞"&&PurityText.CountryName("KE")=="肯尼亞"&&PurityText.CountryName("NG")=="尼日利亞"&&PurityText.CountryName("KZ")=="哈薩克斯坦","HK country overrides zh-Hant");
 
         I18n.Current=AppLanguage.En;
         check(PlaceNames.City("US","San Francisco")=="San Francisco"&&PlaceNames.Region("US","California")=="California","place names en keep English");

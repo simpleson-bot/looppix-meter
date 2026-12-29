@@ -111,8 +111,8 @@ sealed partial class MeterWindow {
     // Grade on the left, number on the right, both on one baseline, with the six steps below.
     Control Verdict(PurityResult result,int score){
         var secondary=Ui.Secondary(app.Dark);var color=GradeColor(result.Grade,app.Dark);var title=PurityText.GradeTitle(result.Grade);
-        var grade=Ui.Text(app,title,44,true,color);grade.FontWeight=FontWeight.Bold;AutomationProperties.SetAutomationId(grade,"purity-grade");
-        var number=Ui.Text(app,score.ToString(),30,true,color);number.HorizontalAlignment=HorizontalAlignment.Right;AutomationProperties.SetAutomationId(number,"purity-score");
+        var grade=Ui.Figure(Ui.Text(app,title,44,true,color));grade.FontWeight=FontWeight.Bold;AutomationProperties.SetAutomationId(grade,"purity-grade");
+        var number=Ui.Figure(Ui.Text(app,score.ToString(),30,true,color));number.HorizontalAlignment=HorizontalAlignment.Right;AutomationProperties.SetAutomationId(number,"purity-score");
         double Below(TextBlock t){t.Measure(Size.Infinity);return t.DesiredSize.Height-t.TextLayout.Baseline;}
         var gap=Below(grade)-Below(number);grade.VerticalAlignment=number.VerticalAlignment=VerticalAlignment.Bottom;number.Margin=new Thickness(0,0,0,gap);
         var note=Ui.Text(app,I18n.F("purity.grade.scale",("max",PurityEvaluator.FullScore)),10,color:secondary);note.HorizontalAlignment=HorizontalAlignment.Right;

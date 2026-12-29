@@ -489,7 +489,7 @@ void LanguageSwitching(){
  // Switch to Hong Kong Traditional Chinese live.
  By<ComboBox>(settings,"language").SelectedIndex=2;Jobs();
  Check(c.Prefs.Language=="zh-Hant"&&I18n.Current==AppLanguage.ZhHant,"language switched to zh-Hant");
- Check(settings.FontFamily.FamilyNames.Contains("Microsoft JhengHei UI")&&panel.FontFamily.FamilyNames.Contains("Microsoft JhengHei UI"),"zh-Hant prioritizes Microsoft JhengHei UI");
+ Check(settings.FontFamily.FamilyNames[0]=="Microsoft JhengHei UI"&&panel.FontFamily.FamilyNames[0]=="Microsoft JhengHei UI","zh-Hant prioritizes Microsoft JhengHei UI");
  Check(Texts(settings).Contains("繁體更新內容")&&!Texts(settings).Contains("English release notes"),"update section shows only zh-Hant release notes");
  Check(c.PurityComparisons.Single(x=>x.Id==customItem.Id).DisplayName=="我的主力节点"&&panel.Tool==QuotaToolId.Antigravity&&purityCalls==callsBeforeSwitch,"zh-Hant switch keeps state without network reads");
  NoticeLimits();

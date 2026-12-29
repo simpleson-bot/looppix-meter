@@ -37,7 +37,7 @@ static class WeeklyCard {
         var dates=Shrink(Text(r.DateRangeText,34,look.Quiet),HorizontalAlignment.Right);Grid.SetColumn(dates,2);head.Children.Add(dates);Put(head,0);
 
         Put(Text(I18n.F("weekly.card.lead",("source",r.SourceName)),41,look.Quiet),1,48);
-        var (number,unit)=r.HeroNumber;var hero=Text(number,190,weight:FontWeight.Light);hero.LetterSpacing=-4;
+        var (number,unit)=r.HeroNumber;var hero=Text(number,190,weight:FontWeight.Light);Ui.Figure(hero).LetterSpacing=-4;
         Put(Shrink(Ui.Baseline(236,20,hero,Text(unit==""?I18n.T("weekly.card.unitToken"):I18n.F("weekly.card.unitScaled",("unit",unit)),51,look.Quiet)),HorizontalAlignment.Left),2);
         Control Fact(string before,string strong,string after)=>Line(9,new[]{(before,false),(strong,true),(after,false)}.Where(x=>x.Item1!="").Select(x=>(Control)Text(x.Item1,38,x.Item2?null:look.Quiet,x.Item2?FontWeight.SemiBold:FontWeight.Normal)).ToArray());
         var facts=Line(44,Fact("",r.ActiveDays.ToString(),I18n.Plural("weekly.card.activeDays",r.ActiveDays)));
@@ -78,7 +78,7 @@ static class WeeklyCard {
 
         var card=new Border{Width=Pixels.Width,Height=Pixels.Height,Background=Ui.Brush(look.Back),Child=page};
         // Fixed fonts and grey smoothing: coloured edges only suit the screen the picture was made on.
-        var family=I18n.Current==AppLanguage.ZhHant?"Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI, $Default":"Segoe UI, Microsoft YaHei UI, $Default";
+        var family=I18n.Current==AppLanguage.ZhHant?"Microsoft JhengHei UI, Segoe UI, Microsoft YaHei UI, $Default":"Segoe UI, Microsoft YaHei UI, $Default";
         card.SetValue(TextElement.FontFamilyProperty,new FontFamily(family));TextOptions.SetTextRenderingMode(card,TextRenderingMode.Antialias);
         return card;
     }

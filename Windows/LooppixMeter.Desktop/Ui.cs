@@ -9,7 +9,11 @@ using LooppixMeter.Core;
 using System.Text.RegularExpressions;
 namespace LooppixMeter.Desktop;
 static class Ui {
-    static readonly FontFamily ZhHantFont=new("Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI, $Default");
+    static readonly FontFamily ZhHantFont=new("Microsoft JhengHei UI, Segoe UI, Microsoft YaHei UI, $Default");
+    // The first family decides which Chinese glyphs are used; with Segoe UI in front Windows falls back to Simplified shapes.
+    static readonly FontFamily LatinFont=new("Segoe UI, $Default");
+    // Large figures and grades keep the thin Segoe UI digits in every language.
+    public static TextBlock Figure(TextBlock t){if(I18n.Current==AppLanguage.ZhHant)t.FontFamily=LatinFont;return t;}
     public static void ApplyFont(Window w){if(I18n.Current==AppLanguage.ZhHant)w.FontFamily=ZhHantFont;else w.ClearValue(Avalonia.Controls.Primitives.TemplatedControl.FontFamilyProperty);}
     public static IBrush Brush(string s)=>new SolidColorBrush(Color.Parse(s));
     public static string Surface(bool dark)=>dark?"#1B1C1F":"#F8F8F5";

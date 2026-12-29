@@ -1,6 +1,6 @@
 {
   "countries": {
-    "AE": "阿拉伯聯合酋長國",
+    "AE": "阿聯酋",
     "AG": "安提瓜和巴布達",
     "AU": "澳洲",
     "AZ": "阿塞拜疆",
@@ -99,7 +99,7 @@
     "AU": {
       "Sydney": "悉尼",
       "Melbourne": "墨爾本",
-      "Brisbane": "布里斯本",
+      "Brisbane": "布里斯班",
       "Perth": "珀斯",
       "Adelaide": "阿德萊德",
       "Canberra": "坎培拉"
@@ -132,7 +132,7 @@
       "Bern": "伯爾尼"
     },
     "CL": {
-      "Santiago": "聖地亞哥"
+      "Santiago": "聖地牙哥"
     },
     "CN": {
       "Beijing": "北京",
@@ -238,7 +238,7 @@
       "Milan": "米蘭",
       "Rome": "羅馬",
       "Turin": "都靈",
-      "Naples": "拿玻里"
+      "Naples": "拿坡里"
     },
     "JP": {
       "Tokyo": "東京",
@@ -379,7 +379,7 @@
       "Palo Alto": "帕洛阿爾托",
       "Fremont": "弗里蒙特",
       "San Diego": "聖地牙哥",
-      "Sacramento": "薩克拉門托",
+      "Sacramento": "沙加緬度",
       "Seattle": "西雅圖",
       "Portland": "波特蘭",
       "Las Vegas": "拉斯維加斯",
@@ -394,7 +394,7 @@
       "Chicago": "芝加哥",
       "Detroit": "底特律",
       "Minneapolis": "明尼阿波利斯",
-      "Atlanta": "阿特蘭大",
+      "Atlanta": "亞特蘭大",
       "Miami": "邁阿密",
       "Tampa": "坦帕",
       "Orlando": "奧蘭多",
@@ -421,7 +421,7 @@
   },
   "regions": {
     "AU": {
-      "New South Wales": "新南威爾士州",
+      "New South Wales": "新南威爾斯州",
       "Victoria": "維多利亞州",
       "Queensland": "昆士蘭州"
     },
@@ -435,7 +435,7 @@
     "GB": {
       "England": "英格蘭",
       "Scotland": "蘇格蘭",
-      "Wales": "威爾士",
+      "Wales": "威爾斯",
       "Northern Ireland": "北愛爾蘭"
     },
     "HK": {
@@ -468,7 +468,7 @@
       "Idaho": "愛達荷州",
       "Illinois": "伊利諾伊州",
       "Indiana": "印第安納州",
-      "Iowa": "艾奧瓦州",
+      "Iowa": "愛荷華州",
       "Kansas": "堪薩斯州",
       "Kentucky": "肯塔基州",
       "Louisiana": "路易斯安那州",
