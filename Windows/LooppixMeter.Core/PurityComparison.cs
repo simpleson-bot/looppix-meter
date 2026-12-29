@@ -5,13 +5,15 @@ using System.Text.Json.Serialization;
 namespace LooppixMeter.Core;
 
 // Public read-only snapshot for UI. Never contains the raw exit IP.
+// Stores structured raw fields; display names and place strings are derived when rendered.
 public sealed record PurityComparisonItem(
     string Id,
-    string DefaultName,
+    string? CountryCode,
+    string? City,
+    string? RegionName,
+    string? Provider,
+    bool HasAutoName,
     string? CustomName,
-    string Country,
-    string? Place,
-    string Region,
     int AnsweredSites,
     int TotalSites,
     bool? Supported,
@@ -21,6 +23,17 @@ public sealed record PurityComparisonItem(
     DateTimeOffset CheckedAt,
     string MaskedIp,
     bool IsCleanest) {
+    public string? CountryName=>PurityText.CountryName(CountryCode);
+    public string Country=>CountryName??I18n.T("common.unknown");
+    public string? Place=>PurityText.Place(CountryCode,City,RegionName);
+    public string? RegionText=>CountryName is not {} country?null:Place is {} place?$"{country} · {place}":country;
+    public string Region=>RegionText??I18n.T("common.unknown");
+    public string DefaultName=>(RegionText,Provider) switch {
+        (not null,not null)=>$"{RegionText} · {Provider}",
+        (not null,null)=>RegionText,
+        (null,not null)=>Provider,
+        _=>MaskedIp
+    };
     public string DisplayName=>CustomName??DefaultName;
     public bool HasCustomName=>CustomName is not null;
 }
@@ -34,11 +47,12 @@ public sealed class PurityComparison {
         public required string Id {get;init;}
         // Internal-only canonical main exit key for deduplication; never exposed or serialized.
         public required string ExitKey {get;init;}
-        public required string DefaultName {get;set;}
+        public string? CountryCode {get;set;}
+        public string? City {get;set;}
+        public string? RegionName {get;set;}
+        public string? Provider {get;set;}
+        public bool HasAutoName {get;set;}
         public string? CustomName {get;set;}
-        public required string Country {get;set;}
-        public string? Place {get;set;}
-        public required string Region {get;set;}
         public int AnsweredSites {get;set;}
         public int TotalSites {get;set;}
         public bool? Supported {get;set;}
@@ -74,10 +88,11 @@ public sealed class PurityComparison {
             var existing=slots.FirstOrDefault(s=>string.Equals(s.ExitKey,exitKey,StringComparison.Ordinal));
             var seq=++sequence;
             if(existing is not null) {
-                existing.DefaultName=info.DefaultName;
-                existing.Country=info.Country;
-                existing.Place=info.Place;
-                existing.Region=info.Region;
+                existing.CountryCode=info.CountryCode;
+                existing.City=info.City;
+                existing.RegionName=info.RegionName;
+                existing.Provider=info.Provider;
+                existing.HasAutoName=info.HasAutoName;
                 existing.AnsweredSites=info.AnsweredSites;
                 existing.TotalSites=info.TotalSites;
                 existing.Supported=info.Supported;
@@ -95,11 +110,12 @@ public sealed class PurityComparison {
                 slots.Add(new Slot {
                     Id=$"cmp-{++nextId}",
                     ExitKey=exitKey,
-                    DefaultName=info.DefaultName,
+                    CountryCode=info.CountryCode,
+                    City=info.City,
+                    RegionName=info.RegionName,
+                    Provider=info.Provider,
+                    HasAutoName=info.HasAutoName,
                     CustomName=null,
-                    Country=info.Country,
-                    Place=info.Place,
-                    Region=info.Region,
                     AnsweredSites=info.AnsweredSites,
                     TotalSites=info.TotalSites,
                     Supported=info.Supported,
@@ -227,11 +243,12 @@ public sealed class PurityComparison {
             .ThenByDescending(s=>s.Sequence)
             .Select(s=>new PurityComparisonItem(
                 Id:s.Id,
-                DefaultName:s.DefaultName,
+                CountryCode:s.CountryCode,
+                City:s.City,
+                RegionName:s.RegionName,
+                Provider:s.Provider,
+                HasAutoName:s.HasAutoName,
                 CustomName:s.CustomName,
-                Country:s.Country,
-                Place:s.Place,
-                Region:s.Region,
                 AnsweredSites:s.AnsweredSites,
                 TotalSites:s.TotalSites,
                 Supported:s.Supported,
@@ -257,28 +274,23 @@ public sealed class PurityComparison {
         return IPAddress.TryParse(trimmed,out var addr)?addr.ToString():trimmed;
     }
 
-    static (string DefaultName,string Country,string? Place,string Region,int AnsweredSites,int TotalSites,bool? Supported,long? MedianLatencyMs,int? Score,PurityGrade Grade,DateTimeOffset CheckedAt,string MaskedIp) ExtractInfo(PurityResult r) {
-        // Reuse existing external text cleaning, country-consistency check, and Chinese place names.
+    static (string? CountryCode,string? City,string? RegionName,string? Provider,bool HasAutoName,int AnsweredSites,int TotalSites,bool? Supported,long? MedianLatencyMs,int? Score,PurityGrade Grade,DateTimeOffset CheckedAt,string MaskedIp) ExtractInfo(PurityResult r) {
+        // Reuse existing external text cleaning and country-consistency check; defer localized formatting to display time.
         var cleaned=r with {City=PlaceNames.Clean(r.City),Region=PlaceNames.Clean(r.Region)};
         var verified=PurityEvaluator.CheckPlace(cleaned,cleaned.CountryCode);
-        var country=verified.Country;
-        var place=PurityText.Place(verified);
-        var region=country=="未知"?"未知":place is null?country:$"{country} · {place}";
+        var countryCode=PurityText.CountryName(verified.CountryCode) is not null?verified.CountryCode!.Trim().ToUpperInvariant():null;
+        var city=countryCode is not null?verified.City:null;
+        var regionName=countryCode is not null?verified.Region:null;
         var provider=PlaceNames.Clean(r.Provider);
-        var location=country=="未知"?null:region;
-        var defaultName=(location,provider) switch {
-            (not null,not null)=>$"{location} · {provider}",
-            (not null,null)=>location,
-            (null,not null)=>provider,
-            _=>r.MaskedIp
-        };
+        var hasAutoName=countryCode is not null||provider is not null;
         var totalSites=r.Sites.Count>0?r.Sites.Count:PurityClient.Targets.Count;
-        var answered=r.Sites.Count(s=>s.SameExit is not null);
+        var answered=r.Sites.Count(s=>s.Status!=PuritySiteStatus.Silent&&s.SameExit is not null);
         return (
-            defaultName,
-            country,
-            place,
-            region,
+            countryCode,
+            city,
+            regionName,
+            provider,
+            hasAutoName,
             answered,
             totalSites,
             r.Supported,

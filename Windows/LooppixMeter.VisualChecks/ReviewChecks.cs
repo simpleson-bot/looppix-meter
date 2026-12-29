@@ -74,7 +74,7 @@ static class ReviewChecks {
         c.SetClaudeEnabled(false);c.SetAntigravityEnabled(false);w.Refresh();Jobs();check(w.Tool==QuotaToolId.Codex&&Texts(w).Contains("未找到 Codex"),"with the others switched off it is about Codex alone");w.Close();
         // Nothing at all.
         ReviewScenes.NoCodex(app,null);w=Open(app);check(w.Tool==QuotaToolId.Codex&&Texts(w).Contains(MeterController.NothingFoundText)&&!Texts(w).Contains("未找到 Codex"),"nothing found names all three: "+string.Join('|',Texts(w)));
-        Click(w.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetName(b)=="打开设置"));Jobs();check(app.Settings is {} s&&InView(s,"group-Claude"),"and leads to the first of them");app.Settings?.Close();w.Close();
+        Click(By<Button>(w,"empty-settings")!);Jobs();check(app.Settings is {} s&&InView(s,"group-Claude"),"and leads to the first of them");app.Settings?.Close();w.Close();
         // The lookup is still running: no page is picked before it is over.
         var answer=new TaskCompletionSource<string?>();
         var real=new MeterController(preview:false,simulated:new AntigravityService(_=>Task.FromResult<string?>("agy.exe"),(_,_)=>Task.FromResult(Demo.Antigravity()),enabled:false),
@@ -190,12 +190,12 @@ static class ReviewChecks {
         Demo.Update(c.Updates,"available");app.ShowPanel();Jobs();if(app.Panel?.IsVisible!=true){app.ShowPanel();Jobs();}
         check(By<Border>(app.Panel!,"update-dot") is not null,"the dot stays");Click(By<Button>(app.Panel!,"settings-open")!);Jobs();s=app.Settings!;
         check(Top(s)==0&&Texts(s).Contains("有新版本 1.0.0")&&InView(s,"update-go"),"settings open at the top and name the version");
-        Click(By<Button>(s,"update-go")!);Jobs();check(Top(s)>0&&InView(s,"group-软件更新")&&By<Button>(s,"update-install") is not null,"the link goes to the update");
+        Click(By<Button>(s,"update-go")!);Jobs();check(Top(s)>0&&InView(s,"group-updates")&&By<Button>(s,"update-install") is not null,"the link goes to the update");
         app.ShowSettings();Jobs();check(Top(s)==0,"the tray entry comes back to the top of the open window");
         c.Prefs.SkippedUpdateBuild=c.Updates.Release!.Build;s.RefreshStatus();Jobs();check(!Texts(s).Contains("有新版本 1.0.0"),"no line for a skipped version");c.Prefs.SkippedUpdateBuild=0;s.Close();app.Panel?.Close();Jobs();
         Demo.Update(c.Updates,"disabled");s=new SettingsWindow(app);s.Show();Jobs();check(By<Button>(s,"update-go") is not {IsEffectivelyVisible:true},"nor without a new version");s.Close();
         // Both ways from Claude to its own settings.
-        Scenes.Claude(app,"missing");var w=Open(app);Click(w.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetName(b)=="打开设置"));Jobs();
+        Scenes.Claude(app,"missing");var w=Open(app);Click(By<Button>(w,"empty-settings")!);Jobs();
         check(app.Settings is {} m&&InView(m,"group-Claude")&&m.IsOpen("Claude"),"from the page of a missing Claude");app.Settings?.Close();w.Close();
         Scenes.Claude(app,"ready");app.Controller.SetClaudeEnabled(false);app.ShowAnalysis(tool:QuotaToolId.Claude);Jobs();Click(By<Button>(app.Analysis!,"usage-settings")!);Jobs();
         check(app.Settings is {} n&&InView(n,"group-Claude"),"from the analysis of a Claude switched off");app.Settings?.Close();app.Analysis?.Close();Jobs();

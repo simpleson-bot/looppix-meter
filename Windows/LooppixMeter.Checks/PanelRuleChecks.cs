@@ -87,6 +87,37 @@ static class PanelRuleChecks {
         stored=JsonSerializer.Deserialize<Dictionary<string,UsageIndex.Cursor>>(File.ReadAllText(cache))!;
         foreach(var state in stored.Values.Select(x=>x.State))foreach(var (id,t) in state.Tasks.ToArray())if(id=="turn-a")state.Tasks[id]=t with{Instruction=new(Intro,true)};
         File.WriteAllText(cache,JsonSerializer.Serialize(stored));check(new UsageIndex(home,cache).Scan().BytesRead==0,"the version decides, not the text");
+
+        // Existing v1 index cache with stored Chinese markers ("Orca 任务", "\n补充：", "[已隐藏]") must load without re-reading.
+        var compatHome=Directory.CreateDirectory(Path.Combine(temp,"orca-compat")).FullName;
+        var compatFolder=Directory.CreateDirectory(Path.Combine(compatHome,"sessions")).FullName;
+        var compatCache=Path.Combine(compatHome,"index.json");
+        var compatLog=Path.Combine(compatFolder,"legacy.jsonl");
+        File.WriteAllText(compatLog,"{}\n");
+        var logInfo=new FileInfo(compatLog);
+        var legacyAt=new DateTimeOffset(2026,3,5,14,20,0,TimeSpan.FromHours(8));
+        var legacyCache=new Dictionary<string,UsageIndex.Cursor>{
+            [compatLog]=new(){
+                Version=1,Offset=logInfo.Length,Created=logInfo.CreationTimeUtc.Ticks,
+                State=new(){
+                    Conversation="legacy-conv",Cwd="/示例",
+                    Tasks=new(){
+                        ["t-orca"]=new("t-orca","legacy-conv","/示例",legacyAt,legacyAt.AddMinutes(5),new(100,0,20),Instruction:new("Orca 任务",false)),
+                        ["t-merged"]=new("t-merged","legacy-conv","/示例",legacyAt,legacyAt.AddMinutes(6),new(200,0,30),Instruction:new("修复登录问题\n补充：顺便检查超时",false)),
+                        ["t-secret"]=new("t-secret","legacy-conv","/示例",legacyAt,legacyAt.AddMinutes(7),new(300,0,40),Instruction:new("检查 [已隐藏] 配置",false))
+                    }
+                }
+            }
+        };
+        File.WriteAllText(compatCache,JsonSerializer.Serialize(legacyCache));
+        var loaded=new UsageIndex(compatHome,compatCache).Scan();
+        var byId=loaded.Tasks.ToDictionary(t=>t.Id);
+        check(loaded.BytesRead==0&&loaded.Tasks.Count==3,"legacy v1 cache loads without re-reading");
+        check(byId["t-orca"].Instruction is {Text:"Orca 任务",IsOrcaUnknown:true,DisplayText:"Orca 任务"}&&byId["t-orca"].Title==OrcaTask.Title(legacyAt),"legacy Orca sentinel recognized and formatted");
+        check(byId["t-merged"].Instruction is {Text:"修复登录问题\n补充：顺便检查超时",IsOrcaUnknown:false}&&byId["t-merged"].Title=="修复登录问题","legacy follow-up marker splits title");
+        check(byId["t-secret"].Instruction is {Text:"检查 [已隐藏] 配置",DisplayText:"检查 [已隐藏] 配置"}&&byId["t-secret"].Title=="检查 [已隐藏] 配置","legacy redacted marker preserved");
+        // Chinese prompt-cleaning rules in Usage.cs stay intact.
+        check(From("那你再帮我把透明度调大一点可以吗").Title=="调整透明度"&&From("把磨砂调整透明一点").Title=="调整磨砂透明度","Chinese prompt-cleaning rules stay intact");
     }
     static void Wording(Action<bool,string> check) {
         foreach(var tool in new[]{QuotaToolId.Codex,QuotaToolId.Antigravity,QuotaToolId.Claude})check(MeterState.Stale.Detail(tool)=="这是之前的数据，点 ↻ 重新读取。","old data in plain words, "+tool);

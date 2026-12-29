@@ -7,11 +7,15 @@ def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 def pe(p):
  data=p.read_bytes();assert data[:2]==b'MZ';offset=struct.unpack_from('<I',data,0x3c)[0];assert data[offset:offset+4]==b'PE\0\0';return struct.unpack_from('<H',data,offset+4)[0]
 
+BUNDLED_DOCS=['使用说明.md','隐私说明.md','README.zh-Hant.md','README.en.md','Privacy.zh-Hant.md','Privacy.en.md','LICENSE','TRADEMARKS.md']
+
 def verify_version(folder):
  manifest=f'<assemblyIdentity version="{VERSION}.{BUILD}" name="Looppix.Meter"/>'.encode()
  assert manifest in (folder/'LooppixMeter.exe').read_bytes(),folder
  files=json.loads((folder/'meter-files.json').read_text(encoding='utf-8'))
  assert {p.relative_to(folder).as_posix():sha(p) for p in folder.rglob('*') if p.is_file() and p.name!='meter-files.json'}==files
+ for doc in BUNDLED_DOCS:
+  assert doc in files,(folder,doc)
 
 def verify_universal():
  setup=ROOT/f'dist/Looppix-Meter-{VERSION}-beta-windows-Setup.exe'
@@ -24,9 +28,10 @@ def verify_universal():
  initialization=expanded.split('Function .onInit',1)[1].split('FunctionEnd',1)[0]
  assert 'IsWow64Process2' in initialization
  assert '43620' in initialization and '34404' in initialization
+ assert 'GetUserDefaultUILanguage' in initialization
  assert 'StrCpy $MeterArch "arm64"' in initialization
  assert 'StrCpy $MeterArch "x64"' in initialization
- assert 'SetErrorLevel 2' in initialization and '32 位 Windows' in initialization
+ assert 'SetErrorLevel 2' in initialization and 'MSG_UNSUPPORTED_32BIT' in initialization and '32 位 Windows' in expanded
  assert str(stages['arm64']) in expanded and str(stages['x64']) in expanded
  # Check the actual ownership gates before any migration or deletion.
  lines=[line.strip() for line in expanded.splitlines()]
@@ -68,7 +73,9 @@ def verify_universal():
   actual=(ROOT/'Windows/Scripts/uninstall-files-universal.nsh').read_text(encoding='utf-8')
   actual_files={line[len('Delete "$INSTDIR\\'):-1].replace('$$','$') for line in actual.splitlines() if line.startswith('Delete "$INSTDIR\\')}
   assert actual_files==expected
-  out={'installer':setup.name,'bytes':setup.stat().st_size,'sha256':sha(setup),'expandedNativeArchitectureDetectionChecked':True,'registryGuardsChecked':True,'unsupported32BitBranchChecked':True,'singleInstallWizard':True,'uninstallManifestFiles':len(expected),'payloads':result,'windowsExecuted':False}
+  for doc in BUNDLED_DOCS:
+   assert doc in actual_files,('uninstall missing doc',doc)
+  out={'installer':setup.name,'bytes':setup.stat().st_size,'sha256':sha(setup),'expandedNativeArchitectureDetectionChecked':True,'registryGuardsChecked':True,'unsupported32BitBranchChecked':True,'singleInstallWizard':True,'bundledDocsVerified':BUNDLED_DOCS,'uninstallManifestFiles':len(expected),'payloads':result,'windowsExecuted':False}
   (ROOT/'Windows/Docs/universal-extraction-check.json').write_text(json.dumps(out,indent=2)+'\n',encoding='utf-8')
   print(json.dumps(out,indent=2))
  finally:shutil.rmtree(temporary)
@@ -96,7 +103,9 @@ for arch,machine in [('x64',0x8664),('arm64',0xaa64)]:
   for name in ['LooppixMeter.exe','coreclr.dll','clrjit.dll','e_sqlite3.dll','libSkiaSharp.dll','libHarfBuzzSharp.dll']:
    assert pe(temporary/name)==machine,(name,hex(pe(temporary/name)))
    machines[name]=hex(machine)
-  result[arch]={'installerSHA256':sha(setup),'payloadFilesMatch':len(files),'portableZIPIntegrity':True,'PEMachines':machines,'installerFormat':'NSIS 3 Unicode','windowsExecuted':False,'thirdPartyNoticesIncluded':(temporary/'Notices/Avalonia-MIT.txt').is_file()}
+  for doc in BUNDLED_DOCS:
+   assert (temporary/doc).is_file(),('missing doc in single-arch installer',arch,doc)
+  result[arch]={'installerSHA256':sha(setup),'payloadFilesMatch':len(files),'portableZIPIntegrity':True,'PEMachines':machines,'installerFormat':'NSIS 3 Unicode','windowsExecuted':False,'thirdPartyNoticesIncluded':(temporary/'Notices/Avalonia-MIT.txt').is_file(),'bundledDocsVerified':BUNDLED_DOCS}
  finally:shutil.rmtree(temporary)
 (ROOT/'Windows/Docs/extraction-check.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
 print(json.dumps(result,indent=2))

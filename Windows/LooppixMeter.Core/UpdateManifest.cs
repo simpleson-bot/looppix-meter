@@ -21,11 +21,16 @@ public sealed record UpdateRelease(int SchemaVersion,string Channel,string Versi
     DateTimeOffset PublishedAt,string Notes,Uri ReleasePageUrl,UpdatePackage X64,UpdatePackage Arm64) {
     [JsonIgnore] public UpdatePackage Package=>RuntimeInformation.OSArchitecture switch {
         Architecture.X64=>X64, Architecture.Arm64=>Arm64,
-        _=>throw new UpdateError("更新只支持 x64 和 ARM64 Windows。")
+        _=>throw new UpdateError(()=>I18n.T("win.update.err.arch"))
     };
 }
 
-public sealed class UpdateError(string message):Exception(message);
+public sealed class UpdateError:Exception {
+    readonly Func<string>? provider;
+    public UpdateError(string message):base(message){}
+    public UpdateError(Func<string> provider):base(provider())=>this.provider=provider;
+    internal Func<string> Provider=>provider??(()=>Message);
+}
 internal sealed record Envelope(string KeyId,byte[] Payload,byte[] Signature);
 
 internal static class UpdateManifest {
@@ -46,38 +51,38 @@ internal static class UpdateManifest {
     internal static void CheckUrl(Uri url){
         if(!url.IsAbsoluteUri||url.Scheme!="https"||!url.IsDefaultPort||url.UserInfo!=""||
            url.IdnHost is not ("github.com" or "release-assets.githubusercontent.com"))
-            throw new UpdateError("更新链接不在允许的 HTTPS 地址中。");
+            throw new UpdateError(()=>I18n.T("update.err.urlNotAllowed"));
     }
     internal static byte[] Sign(byte[] payload,string id,ECDsa signer,IReadOnlyDictionary<string,string> keys){
         var signature=signer.SignData(payload,HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         var bytes=JsonSerializer.SerializeToUtf8Bytes(new Envelope(id,payload,signature),Json);
         var release=Verify(bytes,keys);
         if(release.Build!=MeterVersion.Build||release.Version!=MeterVersion.Name)
-            throw new UpdateError("清单版本与本次构建不一致。");
+            throw new UpdateError(()=>I18n.T("update.err.buildMismatch"));
         return bytes;
     }
     internal static UpdateRelease Verify(byte[] data,IReadOnlyDictionary<string,string> keys){
-        if(data.Length>MaxBytes)throw new UpdateError("更新清单过大。");
+        if(data.Length>MaxBytes)throw new UpdateError(()=>I18n.T("update.err.manifestTooLarge"));
         var envelope=JsonSerializer.Deserialize<Envelope>(data,Json);
         if(envelope is null||!keys.TryGetValue(envelope.KeyId,out var encoded)||string.IsNullOrWhiteSpace(encoded))
-            throw new UpdateError("无法识别更新签名的密钥。");
+            throw new UpdateError(()=>I18n.T("update.err.unknownKey"));
         using var key=ECDsa.Create();
         var spki=Convert.FromBase64String(encoded);
         key.ImportSubjectPublicKeyInfo(spki,out int read);
         if(read!=spki.Length||key.ExportParameters(false).Curve.Oid.Value!=ECCurve.NamedCurves.nistP256.Oid.Value||
            !key.VerifyData(envelope.Payload,envelope.Signature,HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
-            throw new UpdateError("更新清单签名不正确。");
+            throw new UpdateError(()=>I18n.T("update.err.badSignature"));
         var release=JsonSerializer.Deserialize<UpdateRelease>(envelope.Payload,Json);
         if(release is null||release.SchemaVersion!=1||release.Channel!="beta"||release.Build<=0||
            !Version.TryParse(release.Version,out var v)||v.Build<0||v.Revision!=-1||
            release.PublishedAt==default||string.IsNullOrWhiteSpace(release.Notes)||
            release.Notes.Any(c=>char.IsControl(c)&&c is not ('\r' or '\n' or '\t')))
-            throw new UpdateError("更新清单的格式或渠道不正确。");
+            throw new UpdateError(()=>I18n.T("update.err.badChannel"));
         CheckUrl(release.ReleasePageUrl);
         foreach(var package in new[]{release.X64,release.Arm64}){
             CheckUrl(package.Url);
             if(package.Bytes is <=0 or >int.MaxValue||package.Sha256.Length!=64||!package.Sha256.All(Uri.IsHexDigit))
-                throw new UpdateError("安装包信息不完整。");
+                throw new UpdateError(()=>I18n.T("update.err.badPackage"));
         }
         return release;
     }

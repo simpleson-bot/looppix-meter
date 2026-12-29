@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 namespace LooppixMeter.Core;
 public sealed class Preferences {
+    public string Language {get;set;}="system";
     public string Theme {get;set;}="system";
     public string FontSize {get;set;}="standard";
     public string Accent {get;set;}="#199A61";
@@ -30,6 +31,7 @@ public sealed class Preferences {
     public static string FilePath=>Path.Combine(DataDirectory,"settings.json");
     public string CodexHome=>RecordsPath??Environment.GetEnvironmentVariable("CODEX_HOME")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".codex");
     public void Normalize() {
+        if(!new[]{"system","zh-Hans","zh-Hant","en"}.Contains(Language))Language="system";
         if(!new[]{"system","light","dark"}.Contains(Theme))Theme="system";
         if(!new[]{"small","standard","large","extraLarge"}.Contains(FontSize))FontSize="standard";
         if(!Palette.Valid(Accent))Accent="#199A61";

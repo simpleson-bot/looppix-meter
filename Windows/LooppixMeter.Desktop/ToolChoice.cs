@@ -31,7 +31,7 @@ public sealed partial class MeterController {
     bool OnlyMissing=>Service.State==MeterState.Missing&&Prefs.ClaudeEnabled!=false&&Prefs.AntigravityEnabled!=false&&!Pages.Any(FirstTool.Found);
     internal bool NothingFound=>OnlyMissing&&!Searching;
     internal bool StillLooking=>OnlyMissing&&Searching;
-    internal const string NothingFoundText="还没有找到 Claude Code、Antigravity 或 Codex，装好任意一个就能用";
+    internal static string NothingFoundText=>I18n.T("panel.empty.noneBody");
     // Whole seconds until ↻ does something again; the preview, which reads nothing, takes them from DemoWait.
     internal Func<QuotaToolId,int>? DemoWait;
     internal int RefreshWait(QuotaToolId tool)=>DemoWait?.Invoke(tool)??(int)Math.Ceiling((tool switch{

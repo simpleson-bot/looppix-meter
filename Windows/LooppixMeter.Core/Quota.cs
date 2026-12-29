@@ -6,11 +6,25 @@ public enum QuotaToolId { Codex, Antigravity, Claude }
 public sealed record QuotaToolStatus(QuotaToolId Id,string Name,bool Enabled,bool Busy,MeterState State,Snapshot? Snapshot,string StatusTitle,string StatusDetail);
 public static class QuotaSummary {
     public static string DisplayName(this QuotaToolId tool)=>tool.ToString();
+    // Windows cuts a tray hint after 127 characters.
+    public const int TrayLimit=127;
+    // The whole hint. When it would be cut, the model behind Claude's limit is left out first.
+    public static string TrayTip(IReadOnlyList<QuotaToolStatus> tools) {
+        const string head="Looppix Meter\n";
+        var full=head+TrayText(tools);
+        return full.Length<=TrayLimit?full:head+TrayText(tools,false);
+    }
     // One line per tool; the tray icon itself follows SelectTrayTool.
-    public static string TrayText(IEnumerable<QuotaToolStatus> tools)=>string.Join("\n",tools.Select(t=>t.Name+"："+(
-        t.Enabled&&t.State.IsQuota()&&t.Snapshot?.Tightest is {} w
-            ?w.Percentage+" 剩余 · "+(t.Id==QuotaToolId.Antigravity?AntigravityGroups.DisplayName(w.Bucket)+" · ":"")+(t.Id==QuotaToolId.Claude?ClaudeGroups.Title(w):w.Period)
-            :t.StatusTitle)));
+    public static string TrayText(IEnumerable<QuotaToolStatus> tools,bool models=true)=>string.Join("\n",tools.Select(t=>{
+        if(t.Enabled&&t.State.IsQuota()&&t.Snapshot?.Tightest is {} w) {
+            if(t.Id==QuotaToolId.Antigravity)
+                return I18n.F("tray.toolQuotaGrouped",("tool",t.Name),("percent",w.Percentage),("group",AntigravityGroups.TrayDisplayName(w.Bucket)),("period",w.TrayPeriod));
+            var period=t.Id==QuotaToolId.Claude&&models?ClaudeTrayTitle(w):w.TrayPeriod;
+            return I18n.F("tray.toolQuota",("tool",t.Name),("percent",w.Percentage),("period",period));
+        }
+        return I18n.F("tray.toolStatus",("tool",t.Name),("status",t.StatusTitle));
+    }));
+    static string ClaudeTrayTitle(QuotaWindow w)=>w.TrayPeriod+(ClaudeGroups.Name(w) is {} name?" · "+name:"");
     // Equal remainders are settled by this fixed order, not by the order the tools are shown in.
     static int TieRank(QuotaToolId tool)=>tool switch{QuotaToolId.Codex=>0,QuotaToolId.Claude=>1,_=>2};
     public static QuotaToolStatus? SelectTrayTool(IEnumerable<QuotaToolStatus> tools)=>
@@ -22,41 +36,54 @@ public static class States {
     public static bool IsQuota(this MeterState state) => state is MeterState.Green or MeterState.Yellow or MeterState.Red;
     public static string Title(this MeterState state) => Title(state,QuotaToolId.Codex);
     public static string Title(this MeterState state,QuotaToolId tool) {
-        if(tool==QuotaToolId.Claude&&state==MeterState.Unavailable)return "暂时读不到";
-        if(state==MeterState.Paused)return "已暂停自动读取";
-        var spaced=" "+tool.DisplayName();
+        if(tool==QuotaToolId.Claude&&state==MeterState.Unavailable)return I18n.T("quota.state.claudeUnavailable");
+        if(state==MeterState.Paused)return I18n.T("quota.state.paused");
+        var name=tool.DisplayName();
         return state switch {
-            MeterState.Green=>"额度充足",MeterState.Yellow=>"留意用量",MeterState.Red=>"额度偏低",MeterState.Loading=>"正在连接",
-            MeterState.Login=>"请先登录"+spaced,MeterState.Offline=>"当前没有网络",MeterState.Missing=>"未找到"+spaced,
-            MeterState.Stale=>"等待更新额度",MeterState.UpdateRequired=>"需要更新"+spaced,MeterState.Disabled=>"已关闭",MeterState.Incomplete=>"额度资料不全",_=>"暂时无法读取额度" };
+            MeterState.Green=>I18n.T("quota.state.green"),MeterState.Yellow=>I18n.T("quota.state.yellow"),MeterState.Red=>I18n.T("quota.state.red"),MeterState.Loading=>I18n.T("quota.state.loading"),
+            MeterState.Login=>I18n.F("quota.state.login",("tool",name)),MeterState.Offline=>I18n.T("quota.state.offline"),MeterState.Missing=>I18n.F("quota.state.missing",("tool",name)),
+            MeterState.Stale=>I18n.T("quota.state.stale"),MeterState.UpdateRequired=>I18n.F("quota.state.updateRequired",("tool",name)),MeterState.Disabled=>I18n.T("quota.state.disabled"),MeterState.Incomplete=>I18n.T("quota.state.incomplete"),_=>I18n.T("quota.state.unavailable") };
     }
     public static string Detail(this MeterState state)=>Detail(state,QuotaToolId.Codex);
     public static string Detail(this MeterState state,QuotaToolId tool) {
         if(tool==QuotaToolId.Claude)return state switch {
-            MeterState.Login=>"请先在 Claude Code 登录，再刷新。",
-            MeterState.Missing=>"没有找到 Claude Code。请到设置里重新选择 claude.exe，或恢复自动查找。",
-            MeterState.Disabled=>"已关闭 Claude 额度读取和本机 Token 统计。",
-            MeterState.Loading=>"正在读取本机 Claude 的额度。",
-            MeterState.Paused=>"上次读取时，Claude Code 报告了对话轮次或费用，可能会消耗额度，所以先停了。要恢复，点面板右上角的 ↻，或到设置里把“读取 Claude 额度”关掉再打开。",
-            MeterState.Incomplete=>"只读到一部分额度，下面是已读到的。请稍后刷新核对。",
-            MeterState.Unavailable=>"请检查 Claude Code 和它的配置文件夹（.claude），稍后再刷新。",
+            MeterState.Login=>I18n.T("quota.detail.claude.login"),
+            MeterState.Missing=>I18n.T("quota.detail.claude.missing"),
+            MeterState.Disabled=>I18n.T("quota.detail.claude.disabled"),
+            MeterState.Loading=>I18n.T("quota.detail.claude.loading"),
+            MeterState.Paused=>I18n.T("quota.detail.claude.paused"),
+            MeterState.Incomplete=>I18n.T("quota.detail.claude.incomplete"),
+            MeterState.Unavailable=>I18n.T("quota.detail.claude.unavailable"),
             _=>Detail(state,QuotaToolId.Codex) };
         if(tool==QuotaToolId.Antigravity) return state switch {
-            MeterState.Login=>"请在终端运行 agy login，登录后再刷新。",MeterState.Offline=>"网络恢复后会自动刷新。",
-            MeterState.Missing=>"请先安装 Antigravity 命令行工具；已安装的话，在设置里选择 agy.exe。",MeterState.UpdateRequired=>"请将 agy 更新至 1.5.22 及以上版本。",
-            MeterState.Disabled=>"已在设置中关闭 Antigravity 额度读取。",MeterState.Stale=>"这是之前的数据，点 ↻ 重新读取。",
-            MeterState.Incomplete=>"部分额度窗口无法识别，已仅显示有效项；请稍后刷新核对。",
-            MeterState.Loading=>"正在读取本机 Antigravity 的额度。",_=>"请稍后再刷新。若未登录，请先在终端运行 agy login。" };
+            MeterState.Login=>I18n.T("quota.detail.agy.login"),MeterState.Offline=>I18n.T("quota.detail.agy.offline"),
+            MeterState.Missing=>I18n.T("quota.detail.agy.missing"),MeterState.UpdateRequired=>I18n.T("quota.detail.agy.updateRequired"),
+            MeterState.Disabled=>I18n.T("quota.detail.agy.disabled"),MeterState.Stale=>I18n.T("quota.detail.agy.stale"),
+            MeterState.Incomplete=>I18n.T("quota.detail.agy.incomplete"),
+            MeterState.Loading=>I18n.T("quota.detail.agy.loading"),_=>I18n.T("quota.detail.agy.unavailable") };
         return state switch {
-            MeterState.Login=>"打开 Codex，使用 ChatGPT 账号登录后重试。",MeterState.Offline=>"网络恢复后会自动刷新。",MeterState.Missing=>"已安装？请在设置中选择 Codex 可执行文件。",
-            MeterState.UpdateRequired=>"请更新 Codex 后重试。",MeterState.Disabled=>"已关闭 Codex 额度读取。",
-            MeterState.Incomplete=>"部分额度窗口无法识别，请稍后刷新核对。",
-            MeterState.Stale=>"这是之前的数据，点 ↻ 重新读取。",MeterState.Loading=>"正在读取本机 Codex 的额度。",_=>"请确认 Codex 已登录 ChatGPT，稍后重试。" };
+            MeterState.Login=>I18n.T("quota.detail.codex.login"),MeterState.Offline=>I18n.T("quota.detail.codex.offline"),MeterState.Missing=>I18n.T("quota.detail.codex.missing"),
+            MeterState.UpdateRequired=>I18n.T("quota.detail.codex.updateRequired"),MeterState.Disabled=>I18n.T("quota.detail.codex.disabled"),
+            MeterState.Incomplete=>I18n.T("quota.detail.codex.incomplete"),
+            MeterState.Stale=>I18n.T("quota.detail.codex.stale"),MeterState.Loading=>I18n.T("quota.detail.codex.loading"),_=>I18n.T("quota.detail.codex.unavailable") };
     }
 }
 public record QuotaWindow(string Id,string Bucket,string Label,double Remaining,double? Minutes,DateTimeOffset? ResetsAt) {
     public string Percentage=>Remaining.ToString("F1",CultureInfo.InvariantCulture)+"%";
-    public string Period => Minutes switch {null=>"额度周期未提供",10080=>"每周额度",var m when m%1440==0=>$"{m/1440:0} 天额度",var m when m%60==0=>$"{m/60:0} 小时额度",var m=>$"{m:0} 分钟额度"};
+    public string Period => Minutes switch {
+        null=>I18n.T("quota.period.unknown"),
+        10080=>I18n.T("quota.period.weekly"),
+        double m when m%1440==0=>I18n.Plural("quota.period.days",m/1440,("n",(m/1440).ToString("0",CultureInfo.InvariantCulture))),
+        double m when m%60==0=>I18n.Plural("quota.period.hours",m/60,("n",(m/60).ToString("0",CultureInfo.InvariantCulture))),
+        double m=>I18n.Plural("quota.period.minutes",m,("n",m.ToString("0",CultureInfo.InvariantCulture)))
+    };
+    public string TrayPeriod => Minutes switch {
+        null=>I18n.T("tray.period.unknown"),
+        10080=>I18n.T("tray.period.weekly"),
+        double m when m%1440==0=>I18n.F("tray.period.days",("n",(m/1440).ToString("0",CultureInfo.InvariantCulture))),
+        double m when m%60==0=>I18n.F("tray.period.hours",("n",(m/60).ToString("0",CultureInfo.InvariantCulture))),
+        double m=>I18n.F("tray.period.minutes",("n",m.ToString("0",CultureInfo.InvariantCulture)))
+    };
 }
 public record ResetCredits(int? Count,List<DateTimeOffset?> Expirations);
 public record Snapshot(List<QuotaWindow> Windows,DateTimeOffset FetchedAt,bool Unknown,ResetCredits? Resets,bool Incomplete=false) {

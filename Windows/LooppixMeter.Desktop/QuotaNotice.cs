@@ -5,29 +5,30 @@ internal sealed record QuotaNotice(string Title,string Body) {
     // The one wording for the forecast, in the panel and in notices: whole minutes, from an hour on half hours.
     public static string RunsOut(DateTimeOffset end,DateTimeOffset now){
         var minutes=Math.Max(1,Math.Ceiling((end-now).TotalMinutes));
-        return minutes<60?$"约 {minutes:0} 分钟后用完":
-            $"约 {(Math.Round(minutes/30,MidpointRounding.AwayFromZero)/2).ToString("0.#",System.Globalization.CultureInfo.InvariantCulture)} 小时后用完";
+        if(minutes<60)return I18n.Plural("forecast.minutes",minutes,("n",minutes.ToString("0",System.Globalization.CultureInfo.InvariantCulture)));
+        var hours=Math.Round(minutes/30,MidpointRounding.AwayFromZero)/2;
+        return I18n.Plural("forecast.hours",hours,("n",hours.ToString("0.#",System.Globalization.CultureInfo.InvariantCulture)));
     }
     public static QuotaNotice Format(IReadOnlyList<QuotaAlert> alerts,DateTimeOffset now){
-        if(alerts.Count>1)return new($"有 {alerts.Count} 条额度提醒",string.Join("\n",alerts.Select(TitleFor)));
+        if(alerts.Count>1)return new(I18n.Plural("notice.multiTitle",alerts.Count,("n",alerts.Count)),string.Join("\n",alerts.Select(TitleFor)));
         var a=alerts.Single();
-        if(a.Kind==QuotaAlertKind.Recovered)return new(TitleFor(a),"现在可以继续用了。");
-        var body=a.Kind==QuotaAlertKind.Critical?"快用完了。":
-            a.Estimate is {} e&&e.RunsOutAt>now?$"照现在的速度，{RunsOut(e.RunsOutAt,now)}。":"请留意剩余额度。";
-        if(a.Window.ResetsAt is {} reset){
-            var local=reset.ToLocalTime();
-            body+=local.ToString(local.Date==now.LocalDateTime.Date?"今天 HH:mm":"M月d日 HH:mm")+" 重置。";
-        }
+        if(a.Kind==QuotaAlertKind.Recovered)return new(TitleFor(a),I18n.T("notice.recoveredBody"));
+        var body=a.Kind==QuotaAlertKind.Critical?I18n.T("notice.criticalBody"):
+            a.Estimate is {} e&&e.RunsOutAt>now?I18n.F("notice.paceBody",("runsOut",RunsOut(e.RunsOutAt,now))):I18n.T("notice.watchBody");
+        if(a.Window.ResetsAt is {} reset)
+            body=I18n.F("notice.bodyWithReset",("body",body),("reset",I18n.FormatResetAt(reset,now,sentence:true)));
         return new(TitleFor(a),body);
     }
     static string TitleFor(QuotaAlert a){
         var w=a.Window;
         var group=a.Tool switch {
-            QuotaToolId.Antigravity=>AntigravityGroups.DisplayName(w.Bucket)+" ",
+            QuotaToolId.Antigravity=>AntigravityGroups.TrayDisplayName(w.Bucket)+" ",
             QuotaToolId.Claude when ClaudeGroups.Name(w) is {} name=>name+" ",
             QuotaToolId.Codex when w.Bucket!="codex"=>w.Label+" ",
             _=>""
         };
-        return $"{a.Tool.DisplayName()} {group}{w.Period}"+(a.Kind==QuotaAlertKind.Recovered?"已恢复":$"剩 {w.Remaining:0.#}%");
+        return a.Kind==QuotaAlertKind.Recovered
+            ?I18n.F("notice.recoveredTitle",("tool",a.Tool.DisplayName()),("group",group),("period",w.Period))
+            :I18n.F("notice.lowTitle",("tool",a.Tool.DisplayName()),("group",group),("period",w.Period),("percent",w.Remaining.ToString("0.#",System.Globalization.CultureInfo.InvariantCulture)));
     }
 }

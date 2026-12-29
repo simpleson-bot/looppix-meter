@@ -10,8 +10,8 @@ static class PurityComparisonChecks {
         for(var i=0;i<6;i++) {
             var ms=i<latencies.Length?latencies[i]:100;
             list[i]=ms is null
-                ?new(PurityClient.Targets[i].Name,null,null,"无响应",null)
-                :new(PurityClient.Targets[i].Name,ms,country,PurityEvaluator.Supported(country)==false?"不支持地区":"一致",true);
+                ?new(PurityClient.Targets[i].Name,null,null,PuritySiteStatus.Silent,null)
+                :new(PurityClient.Targets[i].Name,ms,country,PurityEvaluator.Supported(country)==false?PuritySiteStatus.UnsupportedRegion:PuritySiteStatus.SameExit,true);
         }
         return list;
     }
@@ -61,14 +61,18 @@ static class PurityComparisonChecks {
             check(cmp.Record(jp)&&cmp.Record(sg)&&cmp.Record(mismatch)&&cmp.Record(unknown),"comparison records valid results");
 
             var byMask=cmp.Items.ToDictionary(x=>x.DefaultName);
-            check(byMask.ContainsKey("日本 · 东京 · 示例宽带"),"comparison default name uses Chinese city and provider");
-            check(byMask.ContainsKey("新加坡 · 示例 机房"),"comparison cleans provider and omits duplicate city-country");
-            check(byMask.ContainsKey("美国 · 云商")&&byMask["美国 · 云商"].Place is null&&byMask["美国 · 云商"].Region=="美国","comparison drops unverified city when sites disagree on country");
-            check(byMask.ContainsKey("203.0.*.*")&&byMask["203.0.*.*"].Country=="未知","comparison falls back to masked IP when country and provider absent");
+            check(byMask.ContainsKey("日本 · 东京 · 示例宽带")&&byMask["日本 · 东京 · 示例宽带"] is {CountryCode:"JP",City:"Tokyo",RegionName:"Tokyo",Provider:"示例宽带",HasAutoName:true},"comparison default name uses Chinese city and provider and keeps raw fields");
+            check(byMask.ContainsKey("新加坡 · 示例 机房")&&byMask["新加坡 · 示例 机房"] is {CountryCode:"SG",Provider:"示例 机房",HasAutoName:true},"comparison cleans provider and omits duplicate city-country");
+            check(byMask.ContainsKey("美国 · 云商")&&byMask["美国 · 云商"] is {CountryCode:"US",City:null,RegionName:null,Place:null,Region:"美国",Provider:"云商",HasAutoName:true},"comparison drops unverified city when sites disagree on country");
+            check(byMask.ContainsKey("203.0.*.*")&&byMask["203.0.*.*"] is {CountryCode:null,City:null,RegionName:null,Provider:null,HasAutoName:false,CountryName:null,RegionText:null,Country:"未知"},"comparison falls back to masked IP when country and provider absent");
+
+            // Provider-only entry without a country still has an auto name, while its structured region stays null.
+            var providerOnly=Make(Ip5,t0.AddMinutes(4),null,null,null,"仅运营商");
+            check(cmp.Record(providerOnly)&&cmp.Items.Single(x=>x.DefaultName=="仅运营商") is {CountryCode:null,Provider:"仅运营商",HasAutoName:true,RegionText:null,Country:"未知"},"comparison provider-only has auto name without country");
 
             // Serialization & ToString must never expose raw IP.
             var serialized=JsonSerializer.Serialize(cmp)+JsonSerializer.Serialize(cmp.Items)+string.Join("|",cmp.Items.Select(i=>i.ToString()));
-            foreach(var ip in new[]{Ip1,Ip2,Ip3,Ip4})
+            foreach(var ip in new[]{Ip1,Ip2,Ip3,Ip4,Ip5})
                 check(!serialized.Contains(ip,StringComparison.Ordinal),"comparison never exposes raw IP "+ip);
         }
 
@@ -88,9 +92,9 @@ static class PurityComparisonChecks {
             var id1=cmp.Items.Single().Id;
             check(cmp.Rename(id1,"日本 1")&&cmp.Items.Single().DisplayName=="日本 1"&&cmp.Items.Single().HasCustomName,"comparison rename applies");
 
-            // Re-check same exit -> updates score/latency, preserves custom name & Id.
-            cmp.Record(Make(Ip1,t0.AddMinutes(1),"JP","Tokyo",provider:"节点1",vpn:false,sites:Sites("JP",80,90,100,110,120,130)));
-            check(cmp.Items.Count==1&&cmp.Items[0].Id==id1&&cmp.Items[0].CustomName=="日本 1"&&cmp.Items[0].Score==96&&cmp.Items[0].MedianLatencyMs==105,"comparison recheck updates entry and keeps name");
+            // Re-check same exit -> updates score/latency/raw fields, preserves custom name & Id.
+            cmp.Record(Make(Ip1,t0.AddMinutes(1),"JP","Osaka","Osaka","新宽带",vpn:false,sites:Sites("JP",80,90,100,110,120,130)));
+            check(cmp.Items.Count==1&&cmp.Items[0] is {Id:var keptId,CustomName:"日本 1",HasCustomName:true,DisplayName:"日本 1",City:"Osaka",Provider:"新宽带",DefaultName:"日本 · 大阪 · 新宽带",Score:96,MedianLatencyMs:105}&&keptId==id1,"comparison recheck updates raw fields and keeps custom name");
 
             // IPv6 canonical match.
             cmp.Record(Make(IpV6Full,t0.AddMinutes(2),"US","New York",provider:"V6"));
@@ -133,6 +137,10 @@ static class PurityComparisonChecks {
 
             cmp.Rename(id,"   \r\n\t\u202e  ");
             check(cmp.Items.Single().CustomName is null&&!cmp.Items.Single().HasCustomName&&cmp.Items.Single().DisplayName=="日本 · 东京 · 示例宽带","comparison blank custom name restores default");
+
+            // Literally naming a node "未知线路" is still a user's custom name, not an unnamed fallback.
+            cmp.Rename(id,"未知线路");
+            check(cmp.Items.Single() is {CustomName:"未知线路",HasCustomName:true,DisplayName:"未知线路"},"comparison keeps literal unknown-line custom name");
         }
 
         // 5. Sorting tiers & "最干净" marking rules.
