@@ -22,6 +22,12 @@ source_zip="$project_root/dist/Looppix-Meter-$version-source.zip"
 rm -f "$app_zip" "$app_dmg" "$source_zip" "$project_root/dist/SHA256SUMS.txt"
 ditto -c -k --sequesterRsrc --keepParent "$meter_stage/Looppix Meter.app" "$app_zip"
 ln -s /Applications "$meter_stage/Applications"
+for notice in LICENSE TRADEMARKS.md; do
+  if [[ -f "$notice" ]]; then
+    cmp "$notice" "$meter_stage/Looppix Meter.app/Contents/Resources/$notice"
+    cp "$notice" "$meter_stage/"
+  fi
+done
 cp README.md "$meter_stage/使用说明.md"
 cp Docs/隐私说明.md "$meter_stage/隐私说明.md"
 hdiutil create -volname 'Looppix Meter Test' -srcfolder "$meter_stage" -ov -format UDZO "$app_dmg"

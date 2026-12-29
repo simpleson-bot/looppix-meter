@@ -15,6 +15,9 @@ app="$stage/Looppix Meter.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary_dir/LooppixMeter" "$app/Contents/MacOS/LooppixMeter"
 cp Assets/place-names.json "$app/Contents/Resources/place-names.json"
+for notice in LICENSE TRADEMARKS.md; do
+  if [[ -f "$notice" ]]; then cp "$notice" "$app/Contents/Resources/"; fi
+done
 # The list of hosting networks is shared with Windows; its CC0 notice goes along.
 cp Windows/Assets/hosting-asns.bin "$app/Contents/Resources/hosting-asns.bin"
 cp Windows/Assets/Notices/ipverse-as-metadata.txt "$app/Contents/Resources/ipverse-as-metadata.txt"
@@ -35,7 +38,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSHumanReadableCopyright</key><string>© 2026 LOOPPIX STUDIO. 测试版，非 OpenAI、Anthropic、Google 官方产品。</string>
+<key>NSHumanReadableCopyright</key><string>Copyright © 2026 Looppix Studio</string>
 </dict></plist>
 PLIST
 # Debug entries name the folders of whoever built this. They have to go before signing.
