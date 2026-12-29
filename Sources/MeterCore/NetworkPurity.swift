@@ -42,7 +42,7 @@ public enum IpAddressValidator {
     }
 
     public static func mask(_ ip: String?) -> String {
-        guard let ip else { return "未知" }
+        guard let ip else { return I18n.t("common.unknown") }
         guard ip.contains(":") else { return maskIPv4(ip) }
         guard let address = ipv6(ip) else { return "*:*:*" }
         let b = withUnsafeBytes(of: address) { Array($0) }
@@ -412,12 +412,12 @@ public final class MemoryPurityKeyStore: PurityKeyStore, @unchecked Sendable {
 }
 
 public final class PurityClient: Sendable {
-    public static let userAgent = "LooppixMeter/0.9.9"
+    public static let userAgent = "LooppixMeter/0.10.0"
     public static let maxResponseBytes = 64 * 1024
-    public static let targets: [(host: String, name: String)] = [
-        ("api.anthropic.com", "Claude 接口"), ("claude.ai", "Claude 网页"), ("platform.claude.com", "Claude 控制台"),
-        ("anthropic.auth0.com", "Claude 登录"), ("challenges.cloudflare.com", "人机验证"), ("chatgpt.com", "ChatGPT")
-    ]
+    public static var targets: [(host: String, name: String)] { [
+        ("api.anthropic.com", I18n.t("purity.site.claudeApi")), ("claude.ai", I18n.t("purity.site.claudeWeb")), ("platform.claude.com", I18n.t("purity.site.claudeConsole")),
+        ("anthropic.auth0.com", I18n.t("purity.site.claudeAuth")), ("challenges.cloudflare.com", I18n.t("purity.site.captcha")), ("chatgpt.com", "ChatGPT")
+    ] }
     private static let proxyCheckQueryAllowed = CharacterSet(
         charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
     )
@@ -566,7 +566,7 @@ public final class PurityClient: Sendable {
 
         var description: String { PurityClient.targets[index].name }
         var step: PurityStep {
-            PurityStep(name: description, state: ip == nil ? .silent : .answered, latencyMs: latencyMs, countryCode: countryCode)
+            PurityStep(name: description, state: ip == nil ? .silent : .answered, latencyMs: latencyMs, countryCode: countryCode, targetIndex: index)
         }
         func site(main: String?) -> PuritySite {
             let same = ip.map { $0 == main }
@@ -574,7 +574,7 @@ public final class PurityClient: Sendable {
             if same == nil { status = .silent }
             else if PurityEvaluator.supported(countryCode) == false { status = .unsupported }
             else { status = same == true ? .same : .different }
-            return PuritySite(name: description, latencyMs: latencyMs, countryCode: countryCode, status: status, sameExit: same)
+            return PuritySite(name: description, latencyMs: latencyMs, countryCode: countryCode, status: status, sameExit: same, targetIndex: index)
         }
     }
 
@@ -916,7 +916,7 @@ public final class PurityService: @unchecked Sendable {
         beforeCheck = (_state, outdated)
         _state = .checking
         outdated = true
-        _progress = PurityClient.targets.map { PurityStep(name: $0.name) }
+        _progress = PurityClient.targets.enumerated().map { PurityStep(name: $0.element.name, targetIndex: $0.offset) }
         let token = AntigravityCancelToken()
         activeCancel = token
         let notify = _onChange
@@ -969,7 +969,7 @@ public final class PurityService: @unchecked Sendable {
     private func report(_ step: PurityStep, requestID: UInt64) {
         let notify = lock.withLock { () -> (@Sendable () -> Void)? in
             guard activeRequestID == requestID,
-                  let index = _progress?.firstIndex(where: { $0.name == step.name && $0.state == .waiting }) else { return nil }
+                  let index = _progress?.firstIndex(where: { $0.state == .waiting && (step.targetIndex != nil ? $0.targetIndex == step.targetIndex : $0.name == step.name) }) else { return nil }
             _progress?[index] = step
             return _onProgress
         }

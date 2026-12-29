@@ -23,7 +23,8 @@ public enum UpdateState: Equatable, Sendable {
 /// All calls and change notifications run on the main actor. Only the client performs I/O.
 @MainActor public final class UpdateService {
     public private(set) var state: UpdateState
-    public private(set) var message: String
+    private var messageText: () -> String = { "" }
+    public var message: String { messageText() }
     public private(set) var release: UpdateRelease?
     public private(set) var lastChecked: Date?
     public private(set) var autoCheck: Bool
@@ -64,11 +65,10 @@ public enum UpdateState: Equatable, Sendable {
         if let version, UpdateManifest.validVersion(version), let build, build > 0, build <= Int32.max {
             installed = build
             state = .idle
-            message = ""
         } else {
             installed = nil
             state = .disabled
-            message = "无法读取当前应用版本，已停用更新检查。"
+            messageText = { I18n.t("mac.update.disabled") }
         }
     }
 
@@ -115,17 +115,17 @@ public enum UpdateState: Equatable, Sendable {
         skipped = release.build
         settings?.skippedUpdateBuild = skipped
         self.release = nil
-        set(.idle, "已跳过此版本。")
+        set(.idle) { I18n.t("update.msg.skipped") }
     }
 
     public func check() {
         guard !stopped, enabled, !busy else { return }
         if preview {
             lastChecked = now()
-            if let release { set(.available, "可更新到 " + release.version) }
-            else { set(.current, "已是最新版本。") }
+            if let release { set(.available) { I18n.t("mac.update.available") + release.version } }
+            else { set(.current) { I18n.t("update.msg.current") } }
         } else if !online || sleeping {
-            set(.failed, "网络不可用，请稍后重试。")
+            set(.failed) { I18n.t("update.msg.offline") }
         } else {
             begin(auto: false)
         }
@@ -162,8 +162,10 @@ public enum UpdateState: Equatable, Sendable {
         due = now()
         let manual = !automatic
         automatic = false
-        if manual { set(.cancelled, stopped ? "已停止检查。" : "网络中断或电脑休眠，已停止检查。") }
-        else { onChange?() }
+        if manual {
+            let ended = stopped
+            set(.cancelled) { ended ? I18n.t("mac.update.stopped") : I18n.t("mac.update.interrupted") }
+        } else { onChange?() }
     }
 
     private func begin(auto: Bool) {
@@ -184,7 +186,7 @@ public enum UpdateState: Equatable, Sendable {
             self.finish(result, auto: auto)
         }
         if auto { onChange?() }
-        else { set(.checking, "正在检查更新…") }
+        else { set(.checking) { I18n.t("update.status.checking") } }
     }
 
     private func finish(_ result: Result<UpdateRelease, Error>, auto: Bool) {
@@ -196,18 +198,21 @@ public enum UpdateState: Equatable, Sendable {
             guard let installed else { return }
             lastChecked = now()
             release = candidate.build > installed && !(auto && candidate.build == skipped) ? candidate : nil
-            if let release { set(.available, "可更新到 " + release.version) }
-            else if auto { set(.idle, "") }
-            else { set(.current, "已是最新版本。") }
+            if let release { set(.available) { I18n.t("mac.update.available") + release.version } }
+            else if auto { set(.idle) { "" } }
+            else { set(.current) { I18n.t("update.msg.current") } }
         case .failure(let error):
             if auto { onChange?() }
-            else { set(.failed, ((error as? UpdateError) ?? .connection).rawValue) }
+            else {
+                let reason = (error as? UpdateError) ?? .connection
+                set(.failed) { reason.rawValue }
+            }
         }
     }
 
-    private func set(_ state: UpdateState, _ message: String) {
+    private func set(_ state: UpdateState, _ message: @escaping () -> String) {
         self.state = state
-        self.message = message
+        messageText = message
         onChange?()
     }
 
@@ -217,21 +222,21 @@ public enum UpdateState: Equatable, Sendable {
         release = nil
         skipped = 0
         lastChecked = nil
-        let text: String
+        let text: () -> String
         switch state {
         case .available:
-            release = UpdateRelease(version: "1.2.3", build: 42, publishedAt: now(), notes: "模拟更新说明\n体验改进",
+            release = UpdateRelease(version: "1.2.3", build: 42, publishedAt: now(), notes: I18n.t("mac.update.demo"),
                                     releasePageURL: URL(string: "about:blank")!)
             lastChecked = now()
-            text = "可更新到 1.2.3"
-        case .current: lastChecked = now(); text = "已是最新版本。"
-        case .checking: text = "正在检查更新…"
-        case .disabled: text = "更新功能尚未启用。"
-        case .failed: text = UpdateError.missing.rawValue
-        case .cancelled: text = "已取消。"
-        case .idle: text = ""
+            text = { I18n.t("mac.update.sample") }
+        case .current: lastChecked = now(); text = { I18n.t("update.msg.current") }
+        case .checking: text = { I18n.t("update.status.checking") }
+        case .disabled: text = { I18n.t("update.msg.disabled") }
+        case .failed: text = { UpdateError.missing.rawValue }
+        case .cancelled: text = { I18n.t("update.msg.cancelled") }
+        case .idle: text = { "" }
         }
-        set(state, message.isEmpty ? text : message)
+        set(state) { message.isEmpty ? text() : message }
         return true
     }
 }

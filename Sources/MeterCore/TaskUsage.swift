@@ -27,7 +27,7 @@ public struct SettledTask: Codable, Identifiable, Equatable, Sendable {
     public var tokens: TokenTally
     public var title: String {
         if instruction?.text == OrcaTask.unknown { return OrcaTask.title(startedAt) }
-        guard let title = instruction?.title, !title.isEmpty else { return "任务指令不可用" }
+        guard let title = instruction?.title, !title.isEmpty else { return I18n.t("usage.noInstruction") }
         return title
     }
     public var instruction: TaskInstruction?
@@ -133,19 +133,19 @@ public struct UsageProject: Identifiable {
 }
 public enum TaskUsageSummary {
     public static func projectName(_ path: String) -> String {
-        if path.isEmpty { return "未记录项目" }
+        if path.isEmpty { return I18n.t("usage.project.unrecorded") }
         var folder = path.replacingOccurrences(of: "\\", with: "/")
         while folder.last == "/" { folder.removeLast() }
         if folder.hasPrefix("//?/") { folder.removeFirst(4) }
         var local = folder
         if local.range(of: "^[a-zA-Z]:", options: .regularExpression) != nil { local.removeFirst(2) }
-        if local.isEmpty { return "磁盘根目录" }
+        if local.isEmpty { return I18n.t("usage.project.driveRoot") }
         let parent = (local as NSString).deletingLastPathComponent
         if parent.lowercased() == "/users" || parent == "/home" ||
-            folder.caseInsensitiveCompare(NSHomeDirectory()) == .orderedSame { return "用户目录" }
+            folder.caseInsensitiveCompare(NSHomeDirectory()) == .orderedSame { return I18n.t("usage.project.userHome") }
         // The home folder of someone on another disk or in a backup of one.
         let parts = local.lowercased().split(separator: "/")
-        if local.hasPrefix("/"), parts.count >= 4, parts[0] == "volumes", parts[parts.count - 2] == "users" { return "用户目录" }
+        if local.hasPrefix("/"), parts.count >= 4, parts[0] == "volumes", parts[parts.count - 2] == "users" { return I18n.t("usage.project.userHome") }
         return (folder as NSString).lastPathComponent
     }
     /// For tooltips and VoiceOver: the own home folder, which usually holds the user's name, becomes "~".

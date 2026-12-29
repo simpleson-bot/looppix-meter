@@ -407,11 +407,11 @@ public struct ClaudeUsageState: Sendable {
     public var empty: Bool { result?.messages == 0 && !incomplete }
     public var incomplete: Bool { result?.incomplete == true }
     public func gap(days: Int, now: Date = Date(), enabled: Bool = true, disabledByUser: Bool = false, searching: Bool = false) -> String? {
-        if !enabled { return disabledByUser ? "已关闭 Claude 读取" : (searching ? "正在查找 Claude Code…" : "没有找到 Claude Code") }
-        guard let result else { return "正在整理本机 Claude Code 记录…" }
-        if result.messages == 0 { return incomplete ? "Claude Code 记录暂时读不到" : "没有找到 Claude Code 记录" }
+        if !enabled { return disabledByUser ? I18n.t("usage.claude.off") : (searching ? I18n.t("usage.claude.searching") : I18n.t("usage.claude.notFound")) }
+        guard let result else { return I18n.t("usage.claude.indexing") }
+        if result.messages == 0 { return incomplete ? I18n.t("usage.claude.unreadable") : I18n.t("usage.claude.noLogs") }
         if ClaudeUsageSummary.sum(ClaudeUsageSummary.filter(result.rows, days: days, now: now)).total > 0 { return nil }
-        return days == 0 ? "没有用量" : days == 1 ? "今天没有用量" : "近 \(days) 天没有用量"
+        return days == 0 ? I18n.t("usage.claude.noUsageAll") : days == 1 ? I18n.t("usage.claude.noUsageToday") : I18n.plural("usage.claude.noUsageDays", days, ["n": days])
     }
 }
 

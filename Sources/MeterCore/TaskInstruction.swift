@@ -53,7 +53,17 @@ public struct TaskInstruction: Codable, Equatable, Sendable {
         let joined = text + "\n补充：" + other.text
         return TaskInstruction(text: String(joined.prefix(Self.characterLimit)), truncated: truncated || other.truncated || joined.count > Self.characterLimit)
     }
+    // Keep the on-disk markers stable across all languages and index versions.
+    public static func showRedacted(_ text: String) -> String {
+        text.replacingOccurrences(of: "[已隐藏]", with: I18n.t("usage.redacted"))
+    }
+    public var displayText: String {
+        if text == OrcaTask.unknown { return I18n.t("usage.orcaUnknown") }
+        return Self.showRedacted(text)
+            .replacingOccurrences(of: "\n补充：", with: I18n.t("usage.followUpPrefix"))
+    }
     public var title: String {
+        if text == OrcaTask.unknown { return I18n.t("usage.orcaUnknown") }
         var source = text.replacingOccurrences(of: "(?m)^\\s*\\[@?[^\\]]+\\]\\(plugin://[^)]+\\)\\s*$", with: "", options: .regularExpression)
         source = source.replacingOccurrences(of: "\\[@?([^\\]]+)\\]\\([^)]+\\)", with: "$1", options: .regularExpression)
         let lines = source.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -66,7 +76,7 @@ public struct TaskInstruction: Codable, Equatable, Sendable {
         }
         line = line.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
         guard line.rangeOfCharacter(from: .alphanumerics) != nil else { return "" }
-        if text.hasPrefix("PLEASE IMPLEMENT THIS PLAN:"), let name = line.components(separatedBy: CharacterSet(charactersIn: "：:")).first { line = "实现 " + name }
+        if text.hasPrefix("PLEASE IMPLEMENT THIS PLAN:"), let name = line.components(separatedBy: CharacterSet(charactersIn: "：:")).first { line = I18n.t("usage.implementPrefix") + name }
         // Keep the primary request separate from later steering. The original excerpt
         // remains available in the detail view; the title is only a navigation label.
         let primary = line.components(separatedBy: "补充：")[0]
@@ -91,6 +101,7 @@ public struct TaskInstruction: Codable, Equatable, Sendable {
             }
         }
         short = short.trimmingCharacters(in: .whitespacesAndNewlines)
+        short = Self.showRedacted(short)
         return String(short.prefix(20)) + (short.count > 20 ? "…" : "")
     }
 }
@@ -118,9 +129,6 @@ public enum OrcaTask {
         return String(text[match.upperBound...])
     }
     public static func title(_ at: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "M月d日 HH:mm"
-        return unknown + " · " + formatter.string(from: at)
+        I18n.f("usage.orcaTitle", ["label": I18n.t("usage.orcaUnknown"), "time": I18n.dateTime(at)])
     }
 }

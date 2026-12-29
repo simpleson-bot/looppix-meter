@@ -29,6 +29,8 @@ with tempfile.TemporaryDirectory(prefix='looppix-check-') as folder:
  binary=pathlib.Path(folder)/'meter-checks'
  # A plain program finds its resources in its own folder.
  shutil.copy(root/'Assets/place-names.json',folder)
+ shutil.copy(root/'Assets/place-names-zh-Hant.json',folder)
+ shutil.copytree(root/'Assets/i18n', pathlib.Path(folder)/'i18n')
  shutil.copy(root/'Windows/Assets/hosting-asns.bin',folder)
  # The same minimum system as in Package.swift, which a plain swiftc does not read.
  subprocess.run(['swiftc','-target',f'{platform.machine()}-apple-macosx14.0','-parse-as-library',*map(str,(root/'Sources/MeterCore').glob('*.swift')),str(p),'-o',str(binary)],check=True)

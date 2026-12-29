@@ -4,9 +4,9 @@ public enum MeterBackgroundStyle: String, CaseIterable, Sendable {
     case solid, translucent, frosted
     public var title: String {
         switch self {
-        case .solid: return "纯色"
-        case .translucent: return "半透明"
-        case .frosted: return "透明磨砂"
+        case .solid: return I18n.t("settings.appearance.background.solid")
+        case .translucent: return I18n.t("settings.appearance.background.translucent")
+        case .frosted: return I18n.t("settings.appearance.background.frosted")
         }
     }
 }

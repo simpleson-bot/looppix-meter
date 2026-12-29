@@ -6,11 +6,19 @@ public enum WeeklyNumbers {
         func tenths(_ n: Int64) -> String { n % 10 == 0 ? String(n / 10) : "\(n / 10).\(n % 10)" }
         if value <= 0 { return ("0", "") }
         if value < 1000 { return (String(value), "") }
+        if I18n.current == .english {
+            if value < 100_000 { return (tenths(rounded(100)), "K") }
+            if value < 999_500 { return (String(rounded(1000)), "K") }
+            if value < 100_000_000 { return (tenths(rounded(100_000)), "M") }
+            if value < 999_500_000 { return (String(rounded(1_000_000)), "M") }
+            if value < 100_000_000_000 { return (tenths(rounded(100_000_000)), "B") }
+            return (String(rounded(1_000_000_000)), "B")
+        }
         if value < 10000 { return ("\(value / 1000)," + String(format: "%03d", Int(value % 1000)), "") }
-        if value < 1_000_000 { return (tenths(rounded(1000)), "万") }
-        if value < 99_995_000 { return (String(rounded(10_000)), "万") }
-        if value < 10_000_000_000 { return (tenths(rounded(10_000_000)), "亿") }
-        return (String(rounded(100_000_000)), "亿")
+        if value < 1_000_000 { return (tenths(rounded(1000)), I18n.t("weekly.scale.wan")) }
+        if value < 99_995_000 { return (String(rounded(10_000)), I18n.t("weekly.scale.wan")) }
+        if value < 10_000_000_000 { return (tenths(rounded(10_000_000)), I18n.t("weekly.scale.yi")) }
+        return (String(rounded(100_000_000)), I18n.t("weekly.scale.yi"))
     }
     public static func format(_ value: Int64) -> String {
         let pair = split(value)
@@ -44,8 +52,8 @@ public struct WeeklyComparison: Equatable, Sendable {
     public var roundedPercent: Int { Int(exactly: changePercent.rounded()) ?? Int.max }
     public var summaryText: String {
         let n = roundedPercent
-        if n == 0 { return "持平" }
-        return (n > 0 ? "多 " : "少 ") + "\(abs(n))%"
+        if n == 0 { return I18n.t("weekly.compare.flat") }
+        return n > 0 ? I18n.f("weekly.compare.up", ["n": n]) : I18n.f("weekly.compare.down", ["n": abs(n)])
     }
 }
 
@@ -66,9 +74,9 @@ public struct WeeklyReport: Sendable {
     public let projectNamesShown: Bool
     public var isSparse: Bool { (taskCount.map { $0 < 3 } ?? false) || activeDays <= 1 }
     public var source: QuotaToolId { sources[0] }
-    public var sourceName: String { sources.map(\.displayName).joined(separator: " 和 ") }
-    public var recordsName: String { sources.map { $0 == .claude ? "Claude Code" : $0.displayName }.joined(separator: " 和 ") }
-    public var incompleteText: String { (sources == [.codex] ? "部分任务记录不完整" : "部分记录不完整") + "，只统计了已知用量" }
+    public var sourceName: String { sources.map(\.displayName).joined(separator: I18n.t("common.and")) }
+    public var recordsName: String { sources.map { $0 == .claude ? "Claude Code" : $0.displayName }.joined(separator: I18n.t("common.and")) }
+    public var incompleteText: String { sources == [.codex] ? I18n.t("weekly.incomplete.codex") : I18n.t("weekly.incomplete.general") }
     public var heroNumber: (number: String, unit: String) { WeeklyNumbers.split(totalTokens) }
     public var totalTokensText: String { WeeklyNumbers.format(totalTokens) }
     public var cachedShareText: String { "\(Int(cachedSharePercent.rounded()))%" }
@@ -128,7 +136,7 @@ public enum WeeklyReportBuilder {
         guard total > 0 else { return nil }
         let dates = (-6...0).map(day)
         let peak = dates.max { (dayTotals[$0] ?? 0) < (dayTotals[$1] ?? 0) } ?? start
-        let labels = ["日","一","二","三","四","五","六"]
+        let labels = [I18n.t("weekly.weekday.0"), I18n.t("weekly.weekday.1"), I18n.t("weekly.weekday.2"), I18n.t("weekly.weekday.3"), I18n.t("weekly.weekday.4"), I18n.t("weekly.weekday.5"), I18n.t("weekly.weekday.6")]
         let days = dates.map { date in
             WeeklyReportDay(date: date, weekdayLabel: labels[calendar.component(.weekday, from: date) - 1],
                             tokens: dayTotals[date] ?? 0, isPeak: date == peak)
@@ -160,12 +168,12 @@ public enum WeeklyReportBuilder {
             grouped[display, default: 0] += amount
         }
         let order = sorted(grouped)
-        let anonymous = ["项目 A", "项目 B", "项目 C", "项目 D"]
+        let anonymous = [I18n.t("weekly.anon.0"), I18n.t("weekly.anon.1"), I18n.t("weekly.anon.2"), I18n.t("weekly.anon.3")]
         var result: [WeeklyReportProject] = []
         for (i, item) in order.enumerated() {
             let other = i == 3 && order.count > 4
             let amount = other ? order.dropFirst(3).reduce(Int64(0)) { $0 + $1.value } : item.value
-            let label = other ? "其他" : (named ? TaskUsageSummary.projectName(item.key) : anonymous[i])
+            let label = other ? I18n.t("weekly.other") : (named ? TaskUsageSummary.projectName(item.key) : anonymous[i])
             result.append(WeeklyReportProject(label: label, tokens: amount, sharePercent: TaskUsageSummary.share(amount, of: total),
                                               otherCount: other ? order.count - 3 : 0))
             if other { break }
@@ -176,8 +184,8 @@ public enum WeeklyReportBuilder {
         let y = calendar.component(.year, from: a), z = calendar.component(.year, from: b)
         let m = calendar.component(.month, from: a), n = calendar.component(.month, from: b)
         let d = calendar.component(.day, from: a), e = calendar.component(.day, from: b)
-        if y != z { return "\(y)年\(m)月\(d)日 – \(z)年\(n)月\(e)日" }
-        if m != n { return "\(m)月\(d)日 – \(n)月\(e)日" }
-        return "\(m)月\(d)日 – \(e)日"
+        if y != z { return I18n.f("weekly.range.diffYear", ["startYear": y, "startMonth": I18n.month(m), "startDay": d, "endYear": z, "endMonth": I18n.month(n), "endDay": e]) }
+        if m != n { return I18n.f("weekly.range.diffMonth", ["startMonth": I18n.month(m), "startDay": d, "endMonth": I18n.month(n), "endDay": e]) }
+        return I18n.f("weekly.range.sameMonth", ["startMonth": I18n.month(m), "startDay": d, "endDay": e])
     }
 }

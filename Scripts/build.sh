@@ -14,7 +14,9 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/Looppix Meter.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary_dir/LooppixMeter" "$app/Contents/MacOS/LooppixMeter"
-cp Assets/place-names.json "$app/Contents/Resources/place-names.json"
+cp Assets/place-names.json Assets/place-names-zh-Hant.json "$app/Contents/Resources/"
+mkdir -p "$app/Contents/Resources/i18n"
+cp Assets/i18n/{zh-Hans,zh-Hant,en}.json "$app/Contents/Resources/i18n/"
 for notice in LICENSE TRADEMARKS.md; do
   if [[ -f "$notice" ]]; then cp "$notice" "$app/Contents/Resources/"; fi
 done
@@ -32,8 +34,11 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>Looppix Meter</string>
 <key>CFBundleExecutable</key><string>LooppixMeter</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.9.9</string>
-<key>CFBundleVersion</key><string>23</string>
+<key>CFBundleShortVersionString</key><string>0.10.0</string>
+<key>CFBundleVersion</key><string>24</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key>
+<array><string>zh-Hans</string><string>zh-Hant</string><string>en</string></array>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>

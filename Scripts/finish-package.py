@@ -5,6 +5,8 @@ from pathlib import Path
 
 RESOURCES = [('place-names.json', 'Assets/place-names.json'), ('hosting-asns.bin', 'Windows/Assets/hosting-asns.bin'),
              ('ipverse-as-metadata.txt', 'Windows/Assets/Notices/ipverse-as-metadata.txt')]
+RESOURCES.append(('place-names-zh-Hant.json', 'Assets/place-names-zh-Hant.json'))
+RESOURCES.extend((f'i18n/{lang}.json', f'Assets/i18n/{lang}.json') for lang in ('zh-Hans', 'zh-Hant', 'en'))
 PREFIX = 'looppix-meter/'
 
 

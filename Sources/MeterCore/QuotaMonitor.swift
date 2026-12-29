@@ -39,10 +39,10 @@ public struct QuotaEstimate: Equatable, Sendable {
     }
     public func runsOutText(now: Date = Date()) -> String {
         let minutes = max(1, ceil(runsOutAt.timeIntervalSince(now) / 60))
-        if minutes < 60 { return "约 \(Int(minutes)) 分钟后用完" }
+        if minutes < 60 { return I18n.plural("forecast.minutes", Int(minutes), ["n": Int(minutes)]) }
         let halves = Int((minutes / 30).rounded())
         let hours = String(halves / 2) + (halves.isMultiple(of: 2) ? "" : ".5")
-        return "约 \(hours) 小时后用完"
+        return I18n.plural("forecast.hours", halves == 2 ? 1 : 2, ["n": hours])
     }
 }
 public struct QuotaAlert: Equatable, Sendable {

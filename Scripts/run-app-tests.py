@@ -12,6 +12,8 @@ with tempfile.TemporaryDirectory(prefix='looppix-app-check-') as directory:
     binary = Path(directory)/'checks'
     # A plain program finds its resources in its own folder.
     shutil.copy(root/'Assets/place-names.json', directory)
+    shutil.copy(root/'Assets/place-names-zh-Hant.json', directory)
+    shutil.copytree(root/'Assets/i18n', Path(directory)/'i18n')
     shutil.copy(root/'Windows/Assets/hosting-asns.bin', directory)
     # The same minimum system as in Package.swift, which a plain swiftc does not read.
     subprocess.run(['swiftc', '-target', f'{platform.machine()}-apple-macosx14.0', '-parse-as-library', str(merged), '-o', str(binary)], check=True)

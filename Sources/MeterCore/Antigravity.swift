@@ -104,10 +104,18 @@ public enum AntigravityVersion {
 }
 
 public enum AntigravityGroups {
+    static func trayName(_ raw: String) -> String {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "gemini models": return I18n.t("tray.group.agy.gemini")
+        case "claude and gpt models": return I18n.t("tray.group.agy.3p")
+        default: return raw
+        }
+    }
+
     public static func displayName(_ raw: String) -> String {
         switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "gemini models": return "Gemini 模型"
-        case "claude and gpt models": return "Claude 与 GPT 模型"
+        case "gemini models": return I18n.t("group.agy.gemini")
+        case "claude and gpt models": return I18n.t("group.agy.3p")
         default: return raw
         }
     }

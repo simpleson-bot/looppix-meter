@@ -29,16 +29,21 @@ public enum PuritySiteStatus: Sendable {
 
     public var text: String {
         switch self {
-        case .silent: return "无响应"
-        case .unsupported: return "不支持地区"
-        case .same: return "一致"
-        case .different: return "出口不同"
+        case .silent: return I18n.t("purity.siteStatus.silent")
+        case .unsupported: return I18n.t("purity.siteStatus.unsupported")
+        case .same: return I18n.t("purity.siteStatus.same")
+        case .different: return I18n.t("purity.siteStatus.different")
         }
     }
 }
 
 public struct PuritySite: Equatable, Sendable {
-    public let name: String
+    private let fallbackName: String
+    let targetIndex: Int?
+    public var name: String {
+        if let index = targetIndex, PurityClient.targets.indices.contains(index) { return PurityClient.targets[index].name }
+        return fallbackName
+    }
     public let latencyMs: Int?
     public let countryCode: String?
     public let state: PuritySiteStatus
@@ -47,8 +52,9 @@ public struct PuritySite: Equatable, Sendable {
     public let sameExit: Bool?
     public var country: String { PurityText.chineseCountry(countryCode) }
 
-    public init(name: String, latencyMs: Int?, countryCode: String?, status: PuritySiteStatus, sameExit: Bool? = nil) {
-        self.name = name
+    public init(name: String, latencyMs: Int?, countryCode: String?, status: PuritySiteStatus, sameExit: Bool? = nil, targetIndex: Int? = nil) {
+        self.fallbackName = name
+        self.targetIndex = targetIndex
         self.latencyMs = latencyMs
         self.countryCode = PurityParser.countryCode(countryCode)
         self.state = status
@@ -60,13 +66,19 @@ public enum PurityStepState: Equatable, Sendable { case waiting, answered, silen
 
 // Never carry an address or an exit verdict in progress.
 public struct PurityStep: Equatable, Sendable {
-    public let name: String
+    private let fallbackName: String
+    let targetIndex: Int?
+    public var name: String {
+        if let index = targetIndex, PurityClient.targets.indices.contains(index) { return PurityClient.targets[index].name }
+        return fallbackName
+    }
     public let state: PurityStepState
     public let latencyMs: Int?
     public let countryCode: String?
 
-    public init(name: String, state: PurityStepState = .waiting, latencyMs: Int? = nil, countryCode: String? = nil) {
-        self.name = name
+    public init(name: String, state: PurityStepState = .waiting, latencyMs: Int? = nil, countryCode: String? = nil, targetIndex: Int? = nil) {
+        self.fallbackName = name
+        self.targetIndex = targetIndex
         self.state = state
         self.latencyMs = latencyMs
         self.countryCode = PurityParser.countryCode(countryCode)
@@ -194,9 +206,9 @@ public enum PurityEvaluator {
         guard canScore(r) else { return nil }
         let n = r.sites.filter { $0.sameExit == nil }.count
         let limit: PurityCap
-        if r.tor == true { limit = PurityCap(reason: "识别为 Tor", max: torMax, short: "Tor") }
-        else if !r.datacenter && !home(r) { limit = PurityCap(reason: "没法确认是家庭宽带", max: unconfirmedMax, short: "没确认是家宽") }
-        else if n > 0 { limit = PurityCap(reason: "有 \(n) 个网站没响应", max: silentMax, short: "\(n) 个没响应") }
+        if r.tor == true { limit = PurityCap(reason: I18n.t("purity.torAbuse.tor"), max: torMax, short: "Tor") }
+        else if !r.datacenter && !home(r) { limit = PurityCap(reason: I18n.t("purity.cap.unconfirmed"), max: unconfirmedMax, short: I18n.t("purity.cap.unconfirmedShort")) }
+        else if n > 0 { limit = PurityCap(reason: I18n.plural("purity.cap.silent", n, ["n": n]), max: silentMax, short: I18n.plural("purity.cap.silentShort", n, ["n": n])) }
         else { return nil }
         return raw(r) > limit.max ? limit : nil
     }
@@ -213,17 +225,17 @@ public enum PurityEvaluator {
         func add(_ reason: String, _ points: Int, _ short: String) {
             list.append(PurityDeduction(reason: reason, points: points, short: short))
         }
-        if r.supported == false { add("地区不支持", 50, "地区不支持") }
+        if r.supported == false { add(I18n.t("purity.deduct.unsupported"), 50, I18n.t("purity.deduct.unsupported")) }
         if r.vpnOrProxy == true {
-            let short = r.vpn == true ? (r.proxy == true ? "VPN 和代理" : "VPN") : "代理"
+            let short = r.vpn == true ? (r.proxy == true ? I18n.t("purity.deduct.vpnProxyShort") : "VPN") : I18n.t("purity.deduct.proxyShort")
             add(PurityText.vpnProxy(r), 32, short)
         }
-        if r.exitCount >= 3 { add("有 \(r.exitCount) 个不同出口", 30, "\(r.exitCount) 个出口") }
-        if r.compromised == true { add("有滥用记录", 24, "滥用记录") }
-        if r.datacenter { add("机房线路", 24, "机房") }
-        if r.exitCount == 2 { add("有 2 个不同出口", 22, "2 个出口") }
-        if r.warp == true { add("WARP 已开启", 8, "WARP") }
-        if r.attacked { add("有最近攻击记录", 8, "攻击记录") }
+        if r.exitCount >= 3 { add(I18n.f("purity.deduct.exits", ["n": r.exitCount]), 30, I18n.f("purity.deduct.exitsShort", ["n": r.exitCount])) }
+        if r.compromised == true { add(I18n.t("purity.torAbuse.abuse"), 24, I18n.t("purity.deduct.compromisedShort")) }
+        if r.datacenter { add(I18n.t("purity.line.datacenter"), 24, I18n.t("purity.deduct.datacenterShort")) }
+        if r.exitCount == 2 { add(I18n.t("purity.deduct.twoExits"), 22, I18n.t("purity.deduct.twoExitsShort")) }
+        if r.warp == true { add(I18n.t("purity.deduct.warp"), 8, "WARP") }
+        if r.attacked { add(I18n.t("purity.deduct.attacked"), 8, I18n.t("purity.deduct.attackedShort")) }
         return list
     }
 }
@@ -327,42 +339,42 @@ public enum PurityText {
 
     public static func title(_ state: PurityState, grade: PurityGrade? = nil) -> String {
         switch state {
-        case .idle: return "还没检测"
-        case .checking: return "正在检测"
+        case .idle: return I18n.t("purity.state.idle")
+        case .checking: return I18n.t("purity.state.checking")
         case .ready: return gradeTitle(grade ?? .unknown)
-        case .offline: return "当前没有网络"
-        case .quotaExhausted: return "检测次数已用完"
-        case .rateLimited: return "检测太频繁"
-        case .needsKey: return "需要密钥"
-        case .invalidKey: return "密钥无效"
-        case .keyUnreadable: return "密钥读不出来"
-        case .denied: return "请求被拒绝"
-        case .failed: return "检测失败"
+        case .offline: return I18n.t("quota.state.offline")
+        case .quotaExhausted: return I18n.t("purity.state.quotaExhausted")
+        case .rateLimited: return I18n.t("purity.state.rateLimited")
+        case .needsKey: return I18n.t("purity.state.needsKey")
+        case .invalidKey: return I18n.t("purity.state.invalidKey")
+        case .keyUnreadable: return I18n.t("purity.state.keyUnreadable")
+        case .denied: return I18n.t("purity.state.denied")
+        case .failed: return I18n.t("purity.state.failed")
         }
     }
 
     public static func detail(_ state: PurityState) -> String {
         switch state {
-        case .idle: return "点“检测”后，会访问 6 个 AI 相关网站，看它们看到的出口是否一致，再把出口地址发给 proxycheck.io 查询。结果不保存，退出就清除。"
-        case .checking: return "正在访问 6 个网站并查询线路标记，最多等 20 秒。"
-        case .ready: return "检测结果仅供参考。"
-        case .offline: return "连上网络后，再点一次“检测”。"
-        case .quotaExhausted: return "proxycheck.io 的免费次数用完了。请明天再试，或在设置里填入自己的密钥。"
-        case .rateLimited: return "proxycheck.io 提示请求太快。请稍等一会儿再检测。"
-        case .needsKey: return "proxycheck.io 拒绝了未登记的 VPN 或代理地址。填入自己的免费密钥后可再试。"
-        case .invalidKey: return "proxycheck.io 不认已保存的密钥。请到设置里重新填写，或清除后再试。"
-        case .keyUnreadable: return "已保存的密钥读不出来，请到设置里清除后重填。"
-        case .denied: return "proxycheck.io 没有说明原因。请稍后再试，或换一个网络。"
-        case .failed: return "没能完成查询。请检查网络，稍后再试。"
+        case .idle: return I18n.t("purity.detail.idle")
+        case .checking: return I18n.t("purity.detail.checking")
+        case .ready: return I18n.t("purity.detail.ready")
+        case .offline: return I18n.t("purity.detail.offline")
+        case .quotaExhausted: return I18n.t("purity.detail.quotaExhausted")
+        case .rateLimited: return I18n.t("purity.detail.rateLimited")
+        case .needsKey: return I18n.t("purity.detail.needsKey")
+        case .invalidKey: return I18n.t("purity.detail.invalidKey")
+        case .keyUnreadable: return I18n.t("purity.detail.keyUnreadable")
+        case .denied: return I18n.t("purity.detail.denied")
+        case .failed: return I18n.t("purity.detail.failed")
         }
     }
 
-    public static let notFound = "没查到"
+    public static var notFound: String { I18n.t("common.notFound") }
 
     public static func gradeTitle(_ grade: PurityGrade) -> String {
         switch grade {
         case .aPlus: return "A+"
-        case .unknown: return "无法判断"
+        case .unknown: return I18n.t("purity.grade.unknown")
         default: return grade.rawValue.uppercased()
         }
     }
@@ -370,12 +382,12 @@ public enum PurityText {
     private enum LineKind { case rotating, home, datacenter, business, unknown, other }
     public static func lineType(_ r: PurityResult) -> String {
         switch lineKind(r) {
-        case .rotating: return "多个出口轮换"
-        case .home: return "家庭宽带"
-        case .datacenter: return "机房线路"
-        case .business: return "商业宽带"
+        case .rotating: return I18n.t("purity.line.rotating")
+        case .home: return I18n.t("purity.line.residential")
+        case .datacenter: return I18n.t("purity.line.datacenter")
+        case .business: return I18n.t("purity.line.business")
         case .unknown: return notFound
-        case .other: return "其他线路"
+        case .other: return I18n.t("purity.line.other")
         }
     }
 
@@ -390,69 +402,71 @@ public enum PurityText {
     }
 
     public static func chineseCountry(_ code: String?) -> String {
-        guard let code = PurityParser.countryCode(code) else { return "未知" }
+        guard let code = PurityParser.countryCode(code) else { return I18n.t("common.unknown") }
         switch code {
-        case "CN": return "中国大陆"
-        case "HK": return "中国香港"
-        case "MO": return "中国澳门"
-        case "TW": return "中国台湾"
-        default: return Locale(identifier: "zh_CN").localizedString(forRegionCode: code) ?? "未知"
+        case "CN": return I18n.t("country.CN")
+        case "HK": return I18n.t("country.HK")
+        case "MO": return I18n.t("country.MO")
+        case "TW": return I18n.t("country.TW")
+        default:
+            if I18n.current == .hant, let name = PlaceNames.hkCountry(code) { return name }
+            return I18n.current.locale.localizedString(forRegionCode: code) ?? I18n.t("common.unknown")
         }
     }
 
     public static func flag(_ value: Bool?) -> String {
-        guard let value else { return "未知" }
-        return value ? "是" : "否"
+        guard let value else { return I18n.t("common.unknown") }
+        return value ? I18n.t("common.yes") : I18n.t("common.no")
     }
 
-    public static func score(_ value: Int?) -> String { value.map { String($0) } ?? "数值未知" }
+    public static func score(_ value: Int?) -> String { value.map { String($0) } ?? I18n.t("purity.score.unknown") }
     public static func scoreSpoken(_ value: Int?) -> String {
-        value.map { "纯净度 \($0)，满分 \(PurityEvaluator.fullScore)，越高越干净" } ?? "数值未知"
+        value.map { I18n.f("purity.score.spoken", ["score": $0, "max": PurityEvaluator.fullScore]) } ?? I18n.t("purity.score.unknown")
     }
 
     public static func pageTitle(_ state: PurityState, result: PurityResult?, previous: Bool) -> String {
-        if state == .ready && previous { return "需要重新检测" }
+        if state == .ready && previous { return I18n.t("purity.state.recheckTitle") }
         if let result, !previous { return gradeTitle(result.grade) }
         return title(state)
     }
 
     public static func pageDetail(_ state: PurityState, result: PurityResult?, previous: Bool) -> String {
-        if state == .ready && previous { return "下面是上次结果，网络可能已经变化。" }
+        if state == .ready && previous { return I18n.t("purity.state.recheckDetail") }
         guard let result, !previous else { return detail(state) }
-        return state == .ready ? resultDetail(result) : title(state) + "。" + detail(state)
+        return state == .ready ? resultDetail(result) : title(state) + I18n.t("mac.stop") + detail(state)
     }
 
     private static func silent(_ r: PurityResult) -> Int { r.sites.filter { $0.sameExit == nil }.count }
 
     private static func explanation(_ r: PurityResult, spoken: Bool) -> String {
-        if r.exitCount == 0 { return "出口无响应，请检查网络或节点" }
+        if r.exitCount == 0 { return I18n.t("purity.detail.noResponse") }
         let n = silent(r)
         guard r.score != nil else {
-            var start = r.exitCount > 1 ? "有 \(r.exitCount) 个不同出口，" : ""
-            if n > 0 { start += "有 \(n) 个网站没响应，" }
-            start += start.isEmpty ? "出口一致，但" : "也"
-            if r.vpnOrProxy == nil && r.hosting == nil && !r.datacenter { return start + "没查到是不是 VPN 或机房，所以不打分。" }
-            let flags = [(r.vpn, "VPN"), (r.proxy, "代理"), (r.hosting, "机房"), (r.tor, "Tor"), (r.compromised, "滥用记录")]
-            let missing = flags.filter { $0.0 == nil }.map { $0.1 }.joined(separator: "、")
-            return start + "没查到这些标记：\(missing)，所以不打分。"
+            var start = r.exitCount > 1 ? I18n.f("purity.missing.exits", ["n": r.exitCount]) : ""
+            if n > 0 { start += I18n.plural("purity.missing.silent", n, ["n": n]) }
+            start += start.isEmpty ? I18n.t("purity.missing.sameOnly") : I18n.t("purity.missing.also")
+            if r.vpnOrProxy == nil && r.hosting == nil && !r.datacenter { return I18n.f("purity.missing.noVpnOrDc", ["start": start]) }
+            let flags = [(r.vpn, "VPN"), (r.proxy, I18n.t("purity.deduct.proxyShort")), (r.hosting, I18n.t("purity.deduct.datacenterShort")), (r.tor, "Tor"), (r.compromised, I18n.t("purity.deduct.compromisedShort"))]
+            let missing = flags.filter { $0.0 == nil }.map { $0.1 }.joined(separator: I18n.t("common.listSep"))
+            return I18n.f("purity.missing.flags", ["start": start, "flags": missing])
         }
         let deductions = r.deductions
         let brief = deductions.count + (r.cap == nil ? 0 : 1) > 2
         var reasons = deductions.map { d in
-            spoken ? "\(d.reason)，扣 \(d.points) 分" : "\(brief ? d.short : d.reason)（−\(d.points)）"
+            spoken ? I18n.f("purity.spoken.deductionItem", ["reason": d.reason, "points": d.points]) : I18n.f("purity.detail.deductionItem", ["reason": brief ? d.short : d.reason, "points": d.points])
         }
-        var gap = n > 0 ? "有 \(n) 个网站没响应，结果可能不完整" : ""
+        var gap = n > 0 ? I18n.plural("purity.detail.silentGap", n, ["n": n]) : ""
         if let cap = r.cap {
-            let suffix = spoken ? "，最高 \(cap.max) 分" : "（最高 \(cap.max)）"
+            let suffix = spoken ? I18n.f("purity.spoken.capBare", ["max": cap.max]) : I18n.f("purity.detail.capBare", ["max": cap.max])
             if cap.max == PurityEvaluator.silentMax { gap += suffix }
             else {
-                let note = cap.max == PurityEvaluator.unconfirmedMax ? "，这不代表线路有问题" : ""
+                let note = cap.max == PurityEvaluator.unconfirmedMax ? I18n.t("purity.detail.unconfirmedNote") : ""
                 reasons.append((brief && !spoken ? cap.short : cap.reason) + suffix + note)
             }
         }
-        if !gap.isEmpty && !reasons.isEmpty { gap += "。" }
-        let text = gap + reasons.joined(separator: spoken ? "；" : "，")
-        return text.isEmpty ? "没有发现问题" : text
+        if !gap.isEmpty && !reasons.isEmpty { gap += I18n.t("mac.stop") }
+        let text = gap + reasons.joined(separator: spoken ? I18n.t("purity.spoken.deductionSep") : I18n.t("purity.detail.deductionSep"))
+        return text.isEmpty ? I18n.t("purity.detail.clean") : text
     }
 
     public static func resultDetail(_ r: PurityResult) -> String { explanation(r, spoken: false) }
@@ -461,13 +475,13 @@ public enum PurityText {
     public static func checkingTitle(_ steps: [PurityStep]?) -> String {
         guard let steps, !steps.contains(where: { $0.state == .waiting }),
               steps.contains(where: { $0.state == .answered }) else { return title(.checking) }
-        return "正在查询线路标记"
+        return I18n.t("purity.state.checkingMarks")
     }
 
     public static func stepValue(_ s: PurityStep) -> String {
         switch s.state {
-        case .waiting: return "等待中"
-        case .silent: return "无响应"
+        case .waiting: return I18n.t("purity.step.waiting")
+        case .silent: return I18n.t("purity.siteStatus.silent")
         case .answered:
             let name = chineseCountry(s.countryCode)
             return s.countryCode == nil ? notFound : name
@@ -475,12 +489,12 @@ public enum PurityText {
     }
 
     public static func stepSpoken(_ s: PurityStep) -> String {
-        guard s.state == .answered, let ms = s.latencyMs else { return "\(s.name)，\(stepValue(s))。" }
-        return "\(s.name)，延迟 \(ms) 毫秒，地区\(stepValue(s))。"
+        guard s.state == .answered, let ms = s.latencyMs else { return I18n.f("purity.step.spokenOther", ["name": s.name, "status": stepValue(s)]) }
+        return I18n.f("purity.step.spokenAnswered", ["name": s.name, "ms": ms, "place": stepValue(s)])
     }
 
     public static func line(_ r: PurityResult) -> String {
-        r.datacenter && lineKind(r) != .datacenter ? r.lineType + " · 识别为机房线路" : r.lineType
+        r.datacenter && lineKind(r) != .datacenter ? r.lineType + I18n.t("mac.hosting") : r.lineType
     }
 
     // City, else state or province, for reference only. Nil when unknown or when it only repeats the country.
@@ -500,32 +514,32 @@ public enum PurityText {
     public static func region(_ r: PurityResult, place: String?) -> String {
         guard r.countryCode != nil else { return notFound }
         let middle = place.map { " · " + $0 } ?? ""
-        return r.country + middle + (r.supported == false ? " · 不支持" : " · 支持")
+        return r.country + middle + (r.supported == false ? I18n.t("mac.unsupported") : I18n.t("mac.supported"))
     }
 
     public static func vpnProxy(_ r: PurityResult) -> String {
-        if r.vpn == true { return r.proxy == true ? "识别为 VPN 和代理" : "识别为 VPN" }
-        if r.proxy == true { return "识别为代理" }
-        return r.vpnOrProxy == false ? "未发现" : notFound
+        if r.vpn == true { return r.proxy == true ? I18n.t("purity.vpnProxy.both") : I18n.t("purity.vpnProxy.vpn") }
+        if r.proxy == true { return I18n.t("purity.vpnProxy.proxy") }
+        return r.vpnOrProxy == false ? I18n.t("purity.vpnProxy.none") : notFound
     }
 
     public static func torAbuse(_ r: PurityResult) -> String {
         switch (r.tor, r.compromised) {
-        case (false?, false?): return "未发现"
+        case (false?, false?): return I18n.t("purity.vpnProxy.none")
         case (nil, nil): return notFound
-        case (true?, true?): return "识别为 Tor，有滥用记录"
-        case (true?, false?): return "识别为 Tor"
-        case (false?, true?): return "有滥用记录"
-        case (true?, nil): return "识别为 Tor，滥用记录没查到"
-        case (nil, true?): return "有滥用记录，Tor 没查到"
-        case (false?, nil): return "滥用记录没查到"
-        case (nil, false?): return "Tor 没查到"
+        case (true?, true?): return I18n.t("purity.torAbuse.both")
+        case (true?, false?): return I18n.t("purity.torAbuse.tor")
+        case (false?, true?): return I18n.t("purity.torAbuse.abuse")
+        case (true?, nil): return I18n.t("purity.torAbuse.torUnknownAbuse")
+        case (nil, true?): return I18n.t("purity.torAbuse.abuseUnknownTor")
+        case (false?, nil): return I18n.t("purity.torAbuse.unknownAbuse")
+        case (nil, false?): return I18n.t("purity.torAbuse.unknownTor")
         }
     }
 
     public static func warpState(_ r: PurityResult) -> String {
         guard let warp = r.warp else { return notFound }
-        return warp ? "已开启" : "未开启"
+        return warp ? I18n.t("purity.warp.on") : I18n.t("purity.warp.off")
     }
 
     public static func matchingExits(_ r: PurityResult) -> Bool {
@@ -535,10 +549,10 @@ public enum PurityText {
     public static func siteSummary(_ r: PurityResult) -> String {
         let same = r.sites.filter { $0.sameExit == true }.count
         let n = silent(r)
-        if n == r.sites.count { return "无响应" }
-        if matchingExits(r) { return "出口一致" }
-        let part = same > 1 ? "\(same) 个一致" : (r.exitCount > 1 ? "\(r.exitCount) 个不同出口" : "1 个有响应")
-        return n == 0 ? part : "\(part)，\(n) 个无响应"
+        if n == r.sites.count { return I18n.t("purity.siteStatus.silent") }
+        if matchingExits(r) { return I18n.t("purity.summary.same") }
+        let part = same > 1 ? I18n.plural("purity.summary.sameCount", same, ["n": same]) : (r.exitCount > 1 ? I18n.plural("purity.summary.exitsCount", r.exitCount, ["n": r.exitCount]) : I18n.t("purity.summary.oneAnswered"))
+        return n == 0 ? part : I18n.plural("purity.summary.withSilent", n, ["part": part, "n": n])
     }
 
     public static func siteValue(_ s: PuritySite) -> String {
@@ -547,43 +561,47 @@ public enum PurityText {
     }
 
     public static func siteSpoken(_ s: PuritySite) -> String {
-        guard let same = s.sameExit, let ms = s.latencyMs else { return "\(s.name)，无响应。" }
-        let place = s.countryCode == nil ? "地区没查到" : "地区" + s.country + (s.state == .unsupported ? "，不支持" : "")
-        return "\(s.name)，延迟 \(ms) 毫秒，\(place)，\(same ? "出口一致" : "出口不同")。"
+        guard let same = s.sameExit, let ms = s.latencyMs else { return I18n.f("purity.siteSpoken.silent", ["name": s.name]) }
+        let place: String
+        if s.countryCode == nil { place = I18n.t("purity.siteSpoken.noPlace") }
+        else if s.state == .unsupported { place = I18n.f("purity.siteSpoken.placeUnsupported", ["country": s.country]) }
+        else { place = I18n.f("purity.siteSpoken.place", ["country": s.country]) }
+        if same { return I18n.f("purity.siteSpoken.same", ["name": s.name, "ms": ms, "place": place]) }
+        return I18n.f("purity.siteSpoken.diff", ["name": s.name, "ms": ms, "place": place])
     }
 
     public static func keyStatus(_ state: PurityKeyState) -> String {
         switch state {
-        case .unknown: return "尚未确认"
-        case .missing: return "未填写"
-        case .presentUnverified: return "已保存，尚未读取"
-        case .ready: return "已保存，可以读取"
-        case .unreadable: return "已保存，但读不出来"
+        case .unknown: return I18n.t("mac.key.unknown")
+        case .missing: return I18n.t("settings.purity.keyMissing")
+        case .presentUnverified: return I18n.t("mac.key.unread")
+        case .ready: return I18n.t("mac.key.ok")
+        case .unreadable: return I18n.t("mac.key.failed")
         }
     }
 
     public static func keyDetail(_ state: PurityKeyState) -> String {
         switch state {
-        case .unknown: return "尚未确认钥匙串里是否保存了密钥。可以重新查询；直接保存会覆盖可能已有的密钥。"
-        case .missing: return "不填也能检测，但该网站可能拒绝 VPN 或代理地址。"
-        case .presentUnverified: return "钥匙串里有密钥。点“检测”时才会读取，系统可能会请你允许。"
-        case .ready: return "最近一次检测已读到密钥。该网站是否认可，以检测结果为准。"
-        case .unreadable: return "如果刚才拒绝了系统提示，可以再检测一次；否则请清除后重填。"
+        case .unknown: return I18n.t("mac.key.unsure")
+        case .missing: return I18n.t("mac.key.optional")
+        case .presentUnverified: return I18n.t("mac.key.present")
+        case .ready: return I18n.t("mac.key.read")
+        case .unreadable: return I18n.t("mac.key.denied")
         }
     }
 
     public static func keySaveTitle(_ state: PurityKeyState) -> String {
         switch state {
-        case .unknown, .missing: return "保存"
-        case .presentUnverified, .ready, .unreadable: return "替换"
+        case .unknown, .missing: return I18n.t("common.save")
+        case .presentUnverified, .ready, .unreadable: return I18n.t("mac.replace")
         }
     }
 
     // Never includes the underlying error, which could describe the stored item.
     public static func keyFailure(_ error: Error, clearing: Bool) -> String {
         if let known = error as? PurityKeyStoreError, known == .busy {
-            return "上一次保存或清除还没结束，这次没有生效。请稍后再试。"
+            return I18n.t("mac.key.busy")
         }
-        return clearing ? "没能清除，密钥可能还在。请重试。" : "没能保存，新密钥没有生效。请重试。"
+        return clearing ? I18n.t("mac.key.clearFailed") : I18n.t("mac.key.saveFailed")
     }
 }

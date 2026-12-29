@@ -3,8 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 project_root="$PWD"
 source Scripts/release-guards.sh
-version='0.9.9'
-build='23'
+version='0.10.0'
+build='24'
 app="$project_root/dist/Looppix Meter.app"
 [[ -f "$app/Contents/MacOS/LooppixMeter" ]] || { echo 'Run Scripts/build.sh first.' >&2; exit 1; }
 require_clean_tree

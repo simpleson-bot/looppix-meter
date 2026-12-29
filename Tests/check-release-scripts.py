@@ -42,7 +42,8 @@ else cp -R "$1" "$2"; fi""",
     'python3': 'exec "$PY" "$@"',
 }
 SCRIPTS = ['Scripts/build.sh', 'Scripts/package.sh', 'Scripts/release-guards.sh', 'Scripts/finish-package.py']
-CONTENT = ['Assets/place-names.json', 'Windows/Assets/hosting-asns.bin', 'Windows/Assets/Notices/ipverse-as-metadata.txt',
+CONTENT = ['Assets/place-names.json', 'Assets/place-names-zh-Hant.json',
+           'Assets/i18n/zh-Hans.json', 'Assets/i18n/zh-Hant.json', 'Assets/i18n/en.json', 'Windows/Assets/hosting-asns.bin', 'Windows/Assets/Notices/ipverse-as-metadata.txt',
            'README.md', 'Docs/隐私说明.md']
 
 with tempfile.TemporaryDirectory(prefix='looppix-release-check-') as folder:
@@ -55,6 +56,8 @@ with tempfile.TemporaryDirectory(prefix='looppix-release-check-') as folder:
     for name in SCRIPTS + CONTENT:
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(root / name, repo / name)
+    for name in ('LICENSE', 'TRADEMARKS.md'):
+        (repo / name).write_bytes(b'fixture only')
     (repo / '.gitignore').write_bytes(b'.build/\ndist/\n*.local\n__pycache__/\n')
     real = subprocess.run([bash, '-c', 'command -v mktemp'], capture_output=True, text=True, check=True).stdout.strip()
     base = dict(os.environ, PY=sys.executable, REAL_MKTEMP=real, PATH=str(tools) + os.pathsep + os.environ['PATH'], LEAK='none',
@@ -65,7 +68,11 @@ with tempfile.TemporaryDirectory(prefix='looppix-release-check-') as folder:
                               check=True, capture_output=True).stdout.decode('utf-8').strip()
 
     def run(script, **extra):
-        done = subprocess.run([bash, script], cwd=repo, env=dict(base, **extra), capture_output=True)
+        # Git Bash may prepend /usr/bin (real mktemp, strip and ln) to the supplied PATH.
+        command = [bash, script]
+        if os.name == 'nt':
+            command = [bash, '-c', 'export PATH="$PWD/../tools:$PATH"; source "$0"', script]
+        done = subprocess.run(command, cwd=repo, env=dict(base, **extra), capture_output=True)
         return done.returncode, (done.stdout + done.stderr).decode('utf-8', 'replace')
 
     def guard(command, *args):
@@ -92,6 +99,8 @@ with tempfile.TemporaryDirectory(prefix='looppix-release-check-') as folder:
     (app / 'Contents/Resources/old.txt').write_bytes(b'old')
     code, said = run('Scripts/build.sh')
     check(code == 0 and (app / 'Contents/Resources/hosting-asns.bin').is_file(), 'build: ' + said)
+    for name in ('LICENSE', 'TRADEMARKS.md'):
+        check((app / 'Contents/Resources' / name).read_bytes() == b'fixture only', 'bundled ' + name)
     check(not (app / 'Contents/Resources/old.txt').exists(), 'the app is put together in a new folder')
     check(not list((repo / '.build').glob('app-stage*')), 'the staging folder is gone afterwards')
     before = (dist / 'build-commit.txt').read_bytes()
@@ -103,7 +112,7 @@ with tempfile.TemporaryDirectory(prefix='looppix-release-check-') as folder:
     (dist / 'Looppix-Meter-0.9.8-beta-arm64.zip').write_bytes(b'old')
     code, said = run('Scripts/package.sh')
     check(code == 0, 'package: ' + said)
-    names = ['Looppix-Meter-0.9.9-beta-arm64.zip', 'Looppix-Meter-0.9.9-source.zip', 'Looppix-Meter-0.9.9-beta-arm64.dmg']
+    names = ['Looppix-Meter-0.10.0-beta-arm64.zip', 'Looppix-Meter-0.10.0-source.zip', 'Looppix-Meter-0.10.0-beta-arm64.dmg']
     sums = dist / 'SHA256SUMS.txt'
     listed = [line.split('  ')[1] for line in sums.read_text(encoding='utf-8').splitlines()] if sums.exists() else []
     check(listed == names, f'checksums of exactly these three files: {listed}')
@@ -118,7 +127,7 @@ with tempfile.TemporaryDirectory(prefix='looppix-release-check-') as folder:
         check(code == 1 and word in said, f'{extra}: {said}')
     plist = app / 'Contents/Info.plist'
     good = plist.read_bytes()
-    for old, new, word in [(b'0.9.9', b'0.9.8', 'version 0.9.8'), (b'<string>23<', b'<string>22<', 'build 22')]:
+    for old, new, word in [(b'0.10.0', b'0.9.8', 'version 0.9.8'), (b'<string>24<', b'<string>22<', 'build 22')]:
         plist.write_bytes(good.replace(old, new))
         code, said = run('Scripts/package.sh')
         check(code == 1 and word in said, f'{word}: {said}')
@@ -131,6 +140,19 @@ with tempfile.TemporaryDirectory(prefix='looppix-release-check-') as folder:
         code, said = run('Scripts/package.sh', PYTHONOPTIMIZE='1')
         check(code == 1 and word in said and not sums.exists(), f'{word}: {said}')
     table.write_bytes(kept)
+    for resource in ('place-names-zh-Hant.json', 'i18n/zh-Hans.json', 'i18n/zh-Hant.json', 'i18n/en.json'):
+        table = app / 'Contents/Resources' / resource
+        kept = table.read_bytes()
+        table.write_bytes(b'{}')
+        code, said = run('Scripts/package.sh', PYTHONOPTIMIZE='1')
+        check(code == 1 and 'differs' in said and not sums.exists(), f'{resource}: {said}')
+        table.write_bytes(kept)
+
+    for name in ('LICENSE', 'TRADEMARKS.md'):
+        (repo / name).unlink()
+    git('add', '-A')
+    git('commit', '-q', '-m', 'without optional notices')
+    check(run('Scripts/build.sh')[0] == 0 and run('Scripts/package.sh')[0] == 0, 'optional notices may both be absent')
 
     (repo / 'new.txt').write_bytes(b'new')
     code, said = run('Scripts/package.sh')

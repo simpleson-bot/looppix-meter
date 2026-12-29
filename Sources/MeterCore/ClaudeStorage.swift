@@ -75,8 +75,8 @@ public final class ClaudePauseStore: @unchecked Sendable {
     public var pendingWrite: Bool { lock.lock(); defer { lock.unlock() }; return pending }
     public var detail: String {
         lock.lock(); defer { lock.unlock() }
-        var message = uncertain ? "设置无法读取，已暂停自动读取。点 ↻ 可手动重试，查询可能会消耗额度。" : MeterState.paused.detail(for: .claude)
-        if saveFailed { message = "暂停状态没能保存，重启后可能再次读取。正在重试保存。" + message }
+        var message = uncertain ? I18n.t("quota.detail.claude.pauseUncertain") : MeterState.paused.detail(for: .claude)
+        if saveFailed { message = I18n.t("mac.pauseFailed") + message }
         return message
     }
     func save(_ paused: Bool) {

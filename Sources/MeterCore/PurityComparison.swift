@@ -14,7 +14,7 @@ public struct PurityComparisonItem: Identifiable, Equatable, Sendable {
     public var region: String { country + (place.map { " · " + $0 } ?? "") }
     public var defaultName: String {
         let parts = [countryCode == nil ? nil : region, provider].compactMap { $0 }
-        return parts.isEmpty ? "线路 \(sequence)" : parts.joined(separator: " · ")
+        return parts.isEmpty ? I18n.f("mac.route", ["n": sequence]) : parts.joined(separator: " · ")
     }
     public let answeredSites: Int
     public let totalSites: Int

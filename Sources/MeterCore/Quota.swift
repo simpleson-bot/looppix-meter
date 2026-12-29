@@ -42,10 +42,16 @@ public enum QuotaSummary {
     public static func trayText(_ tools: [QuotaToolStatus]) -> String {
         tools.map { tool in
             if tool.enabled, tool.state.isQuota, let window = tool.snapshot?.tightest {
-                let groupPrefix = tool.id == .antigravity ? AntigravityGroups.displayName(window.bucket) + " · " : ""
-                return "\(tool.name)：\(window.percentageText)% 剩余 · \(groupPrefix)\(tool.id == .claude ? ClaudeGroups.title(window) : window.periodText)"
+                let percent = window.percentageText + "%"
+                if tool.id == .antigravity {
+                    let group = AntigravityGroups.trayName(window.bucket)
+                    return I18n.f("tray.toolQuotaGrouped", ["tool": tool.name, "percent": percent, "group": group, "period": window.trayPeriod])
+                }
+                let model = tool.id == .claude ? ClaudeGroups.name(window) : nil
+                let period = window.trayPeriod + (model.map { " · " + $0 } ?? "")
+                return I18n.f("tray.toolQuota", ["tool": tool.name, "percent": percent, "period": period])
             }
-            return "\(tool.name)：\(tool.statusTitle)"
+            return I18n.f("tray.toolStatus", ["tool": tool.name, "status": tool.statusTitle])
         }.joined(separator: "\n")
     }
 }
@@ -60,60 +66,60 @@ public enum MeterState: String, Codable, CaseIterable, Sendable {
     public func title(for tool: QuotaToolId) -> String {
         let name = tool.displayName
         switch self {
-        case .green: return "额度充足"
-        case .yellow: return "留意用量"
-        case .red: return "额度偏低"
-        case .loading: return "正在连接"
-        case .login: return "请先登录 \(name)"
-        case .offline: return "当前没有网络"
-        case .missing: return "未找到 \(name)"
-        case .unavailable: return tool == .claude ? "暂时读不到" : "暂时无法读取额度"
-        case .paused: return "已暂停自动读取"
-        case .stale: return "等待更新额度"
-        case .updateRequired: return "需要更新 \(name)"
-        case .disabled: return "已关闭"
-        case .incomplete: return "额度资料不全"
+        case .green: return I18n.t("quota.state.green")
+        case .yellow: return I18n.t("quota.state.yellow")
+        case .red: return I18n.t("quota.state.red")
+        case .loading: return I18n.t("quota.state.loading")
+        case .login: return I18n.f("quota.state.login", ["tool": name])
+        case .offline: return I18n.t("quota.state.offline")
+        case .missing: return I18n.f("quota.state.missing", ["tool": name])
+        case .unavailable: return tool == .claude ? I18n.t("quota.state.claudeUnavailable") : I18n.t("quota.state.unavailable")
+        case .paused: return I18n.t("quota.state.paused")
+        case .stale: return I18n.t("quota.state.stale")
+        case .updateRequired: return I18n.f("quota.state.updateRequired", ["tool": name])
+        case .disabled: return I18n.t("quota.state.disabled")
+        case .incomplete: return I18n.t("quota.state.incomplete")
         }
     }
     public var detail: String { detail(for: .codex) }
     public func detail(for tool: QuotaToolId) -> String {
         if tool == .claude {
             switch self {
-            case .login: return "请先在 Claude Code 登录，再刷新。"
-            case .missing: return "没有找到 Claude Code。请到设置里重新选择 claude，或恢复自动查找。"
-            case .disabled: return "已关闭 Claude 额度读取和本机 Token 统计。"
-            case .loading: return "正在读取本机 Claude 的额度。"
-            case .paused: return "上次读取时，Claude Code 报告了对话轮次或费用，可能会消耗额度，所以先停了。要恢复，点面板右上角的 ↻，或到设置里把“读取 Claude 额度”关掉再打开。"
-            case .incomplete: return "只读到一部分额度，下面是已读到的。请稍后刷新核对。"
-            case .unavailable: return "请检查 Claude Code 和它的配置文件夹（.claude），稍后再刷新。"
+            case .login: return I18n.t("quota.detail.claude.login")
+            case .missing: return I18n.t("mac.missingClaude")
+            case .disabled: return I18n.t("quota.detail.claude.disabled")
+            case .loading: return I18n.t("quota.detail.claude.loading")
+            case .paused: return I18n.t("quota.detail.claude.paused")
+            case .incomplete: return I18n.t("quota.detail.claude.incomplete")
+            case .unavailable: return I18n.t("quota.detail.claude.unavailable")
             default: break
             }
         }
         if tool == .antigravity {
             switch self {
-            case .loading: return "正在读取本机 Antigravity 的额度。"
-            case .login: return "请在终端运行 agy login，登录后再刷新。"
-            case .offline: return "网络恢复后会自动刷新。"
-            case .missing: return "请先安装 Antigravity 命令行工具；已安装的话，在设置里选择 agy。"
-            case .updateRequired: return "请将 agy 更新至 1.5.22 及以上版本。"
-            case .disabled: return "已在设置中关闭 Antigravity 额度读取。"
-            case .incomplete: return "部分额度窗口无法识别，已仅显示有效项；请稍后刷新核对。"
-            case .unavailable: return "请稍后再刷新。若未登录，请先在终端运行 agy login。"
-            case .stale: return "这是之前的数据，点 ↻ 重新读取。"
-            default: return "以剩余最少的有效额度为准"
+            case .loading: return I18n.t("quota.detail.agy.loading")
+            case .login: return I18n.t("quota.detail.agy.login")
+            case .offline: return I18n.t("quota.detail.agy.offline")
+            case .missing: return I18n.t("mac.missingAgy")
+            case .updateRequired: return I18n.t("quota.detail.agy.updateRequired")
+            case .disabled: return I18n.t("quota.detail.agy.disabled")
+            case .incomplete: return I18n.t("quota.detail.agy.incomplete")
+            case .unavailable: return I18n.t("quota.detail.agy.unavailable")
+            case .stale: return I18n.t("quota.detail.agy.stale")
+            default: return I18n.t("mac.lowest")
             }
         }
         switch self {
-        case .loading: return "正在读取本机 Codex 的额度。"
-        case .login: return "打开 Codex，使用 ChatGPT 账号登录后重试。"
-        case .offline: return "网络恢复后会自动刷新。"
-        case .missing: return "已安装？请在设置中直接选择 Codex 应用。"
-        case .updateRequired: return "请更新 Codex 后重试。"
-        case .disabled: return "已关闭 Codex 额度读取。"
-        case .incomplete: return "部分额度窗口无法识别，请稍后刷新核对。"
-        case .unavailable: return "请确认 Codex 已登录 ChatGPT，稍后重试。"
-        case .stale: return "这是之前的数据，点 ↻ 重新读取。"
-        default: return "以剩余最少的有效额度为准"
+        case .loading: return I18n.t("quota.detail.codex.loading")
+        case .login: return I18n.t("quota.detail.codex.login")
+        case .offline: return I18n.t("quota.detail.agy.offline")
+        case .missing: return I18n.t("mac.missingCodex")
+        case .updateRequired: return I18n.t("quota.detail.codex.updateRequired")
+        case .disabled: return I18n.t("quota.detail.codex.disabled")
+        case .incomplete: return I18n.t("mac.incompleteQuota")
+        case .unavailable: return I18n.t("quota.detail.codex.unavailable")
+        case .stale: return I18n.t("quota.detail.agy.stale")
+        default: return I18n.t("mac.lowest")
         }
     }
 }
@@ -126,12 +132,19 @@ public struct QuotaWindow: Identifiable, Codable, Equatable, Sendable {
     public let durationMinutes: Double?
     public let resetsAt: Date?
     public var percentageText: String { String(format: "%.1f", remaining) }
+    var trayPeriod: String {
+        guard let minutes = durationMinutes, minutes.isFinite, minutes > 0 else { return I18n.t("tray.period.unknown") }
+        if minutes == 10080 { return I18n.t("tray.period.weekly") }
+        if minutes.truncatingRemainder(dividingBy: 1440) == 0 { return I18n.f("tray.period.days", ["n": Int(minutes / 1440)]) }
+        if minutes.truncatingRemainder(dividingBy: 60) == 0 { return I18n.f("tray.period.hours", ["n": Int(minutes / 60)]) }
+        return I18n.f("tray.period.minutes", ["n": Int(minutes)])
+    }
     public var periodText: String {
-        guard let minutes = durationMinutes, minutes.isFinite, minutes > 0 else { return "额度周期未提供" }
-        if minutes == 10080 { return "每周额度" }
-        if minutes.truncatingRemainder(dividingBy: 1440) == 0 { return "\(Int(minutes / 1440)) 天额度" }
-        if minutes.truncatingRemainder(dividingBy: 60) == 0 { return "\(Int(minutes / 60)) 小时额度" }
-        return "\(Int(minutes)) 分钟额度"
+        guard let minutes = durationMinutes, minutes.isFinite, minutes > 0 else { return I18n.t("quota.period.unknown") }
+        if minutes == 10080 { return I18n.t("quota.period.weekly") }
+        if minutes.truncatingRemainder(dividingBy: 1440) == 0 { return I18n.plural("quota.period.days", Int(minutes / 1440), ["n": Int(minutes / 1440)]) }
+        if minutes.truncatingRemainder(dividingBy: 60) == 0 { return I18n.plural("quota.period.hours", Int(minutes / 60), ["n": Int(minutes / 60)]) }
+        return I18n.plural("quota.period.minutes", Int(minutes), ["n": Int(minutes)])
     }
     public init(id: String, bucket: String, label: String, remaining: Double, durationMinutes: Double?, resetsAt: Date?) {
         self.id = id; self.bucket = bucket; self.label = label; self.remaining = remaining
@@ -143,10 +156,10 @@ public enum MeterTextSize: String, CaseIterable, Sendable {
     case small, standard, large, extraLarge
     public var title: String {
         switch self {
-        case .small: return "小"
-        case .standard: return "标准"
-        case .large: return "大"
-        case .extraLarge: return "更大"
+        case .small: return I18n.t("settings.appearance.fontSize.small")
+        case .standard: return I18n.t("settings.appearance.fontSize.standard")
+        case .large: return I18n.t("settings.appearance.fontSize.large")
+        case .extraLarge: return I18n.t("settings.appearance.fontSize.extraLarge")
         }
     }
     public var scale: Double {

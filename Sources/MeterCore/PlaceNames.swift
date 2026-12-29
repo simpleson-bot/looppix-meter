@@ -1,23 +1,36 @@
 import Foundation
 
-// Chinese names from Assets/place-names.json, looked up by country code and English name, never by name alone.
+// Both Chinese tables are keyed by country code and English name, never by name alone.
 // Without the file every place simply keeps its English name.
 public enum PlaceNames {
     public static let maxLength = 80
 
     struct Table: Sendable {
+        var countries: [String: String] = [:]
         var cities: [String: String] = [:]
         var regions: [String: String] = [:]
     }
 
-    private static let table: Table = loadTable()
+    private static let hans = loadTable("place-names.json")
+    private static let hant = loadTable("place-names-zh-Hant.json")
+    private static var table: Table {
+        switch I18n.current {
+        case .hans: return hans
+        case .hant: return hant
+        case .english: return Table()
+        }
+    }
+    static func hkCountry(_ code: String) -> String? { hant.countries[code] }
 
     // Inside the app this is Contents/Resources. For a plain program, such as the check runners, it is the folder of the program.
     public static var bundledURL: URL? {
         Bundle.main.url(forResource: "place-names", withExtension: "json")
     }
 
-    public static var isLoaded: Bool { !table.cities.isEmpty && !table.regions.isEmpty }
+    public static var isLoaded: Bool {
+        !hans.cities.isEmpty && !hans.regions.isEmpty && !hant.countries.isEmpty
+            && Set(hans.cities.keys) == Set(hant.cities.keys) && Set(hans.regions.keys) == Set(hant.regions.keys)
+    }
 
     public static func city(_ country: String?, _ name: String?) -> String? {
         translated(name, country: country, in: table.cities)
@@ -36,15 +49,8 @@ public enum PlaceNames {
         (country + "/" + name).lowercased()
     }
 
-    private static func loadTable() -> Table {
-        if let url = bundledURL, let data = try? Data(contentsOf: url), let table = parse(data) { return table }
-        #if DEBUG
-        // `swift test` and `swift run` have no app bundle. Release builds never contain this path.
-        let source = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Assets/place-names.json")
-        if let data = try? Data(contentsOf: source), let table = parse(data) { return table }
-        #endif
+    private static func loadTable(_ file: String) -> Table {
+        if let data = I18n.asset(file), let table = parse(data) { return table }
         return Table()
     }
 
@@ -52,7 +58,7 @@ public enum PlaceNames {
         guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let cities = root["cities"] as? [String: [String: String]],
               let regions = root["regions"] as? [String: [String: String]] else { return nil }
-        return Table(cities: flatten(cities), regions: flatten(regions))
+        return Table(countries: root["countries"] as? [String: String] ?? [:], cities: flatten(cities), regions: flatten(regions))
     }
 
     private static func flatten(_ countries: [String: [String: String]]) -> [String: String] {

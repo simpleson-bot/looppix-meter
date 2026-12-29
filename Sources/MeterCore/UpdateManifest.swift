@@ -9,17 +9,22 @@ public struct UpdateRelease: Equatable, Sendable {
     public let releasePageURL: URL
 }
 
-enum UpdateError: String, Error, Sendable {
-    case format = "更新清单格式错误。"
-    case key = "无法识别更新签名的密钥。"
-    case signature = "更新清单签名不正确。"
-    case oversized = "更新清单过大。"
-    case url = "更新链接不在允许的 HTTPS 地址中。"
-    case redirects = "更新链接跳转次数过多。"
-    case missing = "暂时找不到更新信息，请稍后再试。"
-    case server = "更新服务器返回异常，请稍后重试。"
-    case timeout = "更新请求超时，请重试。"
-    case connection = "连接更新服务器失败，请检查网络。"
+enum UpdateError: Error, Equatable, Sendable {
+    case format, key, signature, oversized, url, redirects, missing, server, timeout, connection
+    var rawValue: String {
+        switch self {
+        case .format: return I18n.t("update.err.manifestFormat")
+        case .key: return I18n.t("update.err.unknownKey")
+        case .signature: return I18n.t("update.err.badSignature")
+        case .oversized: return I18n.t("update.err.manifestTooLarge")
+        case .url: return I18n.t("update.err.urlNotAllowed")
+        case .redirects: return I18n.t("update.err.tooManyRedirects")
+        case .missing: return I18n.t("update.err.notFound")
+        case .server: return I18n.t("mac.update.server")
+        case .timeout: return I18n.t("update.err.timeout")
+        case .connection: return I18n.t("update.err.network")
+        }
+    }
 }
 
 enum UpdateManifest {
