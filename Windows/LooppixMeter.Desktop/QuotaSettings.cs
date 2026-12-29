@@ -20,7 +20,7 @@ sealed partial class SettingsWindow {
 
     Control AlertSection(){
         lowOn=Tick("额度快用完时提醒我","alert-low",SaveAlerts);recoveryOn=Tick("用完后恢复时也提醒我","alert-recovery",SaveAlerts);ShowAlerts();
-        return Section("额度提醒",lowOn,Hint(lowOn,"剩 20% 和 5% 时各提醒一次。"),recoveryOn);
+        return Section("alerts","额度提醒",lowOn,Hint(lowOn,"剩 20% 和 5% 时各提醒一次。"),recoveryOn);
     }
     // Without the first notice there is nothing to recover from, so the second one is switched off with it.
     void SaveAlerts(){var low=lowOn!.IsChecked==true;app.Controller.SetQuotaAlerts(low,low&&recoveryOn!.IsChecked==true);ShowAlerts();}
@@ -52,7 +52,7 @@ sealed partial class SettingsWindow {
         var standard=Ui.Outlined(app,"恢复默认位置","claude-folder-auto",()=>PickClaudeFolder(null),"改回 Claude Code 默认的配置文件夹");
         claudeMore=More("Claude",claudeProgram.Row,claudeProgram.Problem,Pair(pick,auto),claudeFolder.Row,claudeFolder.Problem,Pair(folder,standard));
         ShowClaude();
-        return Section("Claude",claudeOn,Hint(claudeOn,"通过 Claude Code 读取，不读登录信息。若报告对话轮次或费用，会暂停自动读取。关闭后也不再统计本机 Claude Code 的 Token。"),claudeStatus,claudeMore.Toggle,claudeMore.Content);
+        return Section("Claude","Claude",claudeOn,Hint(claudeOn,"通过 Claude Code 读取，不读登录信息。若报告对话轮次或费用，会暂停自动读取。关闭后也不再统计本机 Claude Code 的 Token。"),claudeStatus,claudeMore.Toggle,claudeMore.Content);
     }
     // Null goes back to looking for it. A file that cannot be used changes nothing.
     internal void PickClaude(string? path){

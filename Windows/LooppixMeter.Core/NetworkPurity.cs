@@ -13,13 +13,16 @@ namespace LooppixMeter.Core;
 public enum PurityState { Idle, Checking, Ready, Offline, QuotaExhausted, RateLimited, NeedsKey, InvalidKey, KeyUnreadable, Denied, Failed }
 public enum PurityGrade { APlus, A, B, C, D, F, Unknown }
 public enum PurityKeyState { Missing, Ready, Unreadable }
+public enum PuritySiteStatus { SameExit, DifferentExit, UnsupportedRegion, Silent }
+public enum PurityLineKind { RotatingExits, Residential, Datacenter, Business, Unknown, Other }
 
 // Short is used when several reasons share the line.
 public sealed record PurityDeduction(string Reason,int Points,string Short);
 // The highest score a result can still reach, whatever the deductions are.
 public sealed record PurityCap(string Reason,int Max,string Short);
 // SameExit is null without a response. Status alone cannot tell, because an unsupported region hides a different exit.
-public sealed record PuritySite(string Name,long? LatencyMs,string? CountryCode,string Status,bool? SameExit=null) {
+public sealed record PuritySite(string Name,long? LatencyMs,string? CountryCode,PuritySiteStatus Status,bool? SameExit=null) {
+    public string? CountryName=>PurityText.CountryName(CountryCode);
     public string Country=>PurityText.ChineseCountry(CountryCode);
 }
 
@@ -51,11 +54,15 @@ public sealed record PurityResult(
     public IReadOnlyList<PuritySite> Sites {get;init;}=[];
     public string MaskedIp=>IpAddressValidator.Mask(Ip);
     public override string ToString()=>$"PurityResult ({MaskedIp}, {Grade})";
+    public string? CountryName=>PurityText.CountryName(CountryCode);
     public string Country=>PurityText.ChineseCountry(CountryCode);
     public bool? Supported=>PurityEvaluator.Supported(CountryCode);
     public bool? VpnOrProxy=>Vpn|Proxy;
     public bool Datacenter=>PurityEvaluator.Datacenter(this);
-    public string LineType=>PurityText.LineType(this);
+    public PurityLineKind LineKind=>PurityEvaluator.LineKind(this);
+    public string LineType=>PurityText.LineType(LineKind);
+    public int SilentSiteCount=>Sites.Count(s=>s.Status==PuritySiteStatus.Silent||s.SameExit is null);
+    public bool AllSitesConsistent=>Sites.Count>0&&ExitCount==1&&SilentSiteCount==0;
     public IReadOnlyList<PurityDeduction> Deductions=>PurityEvaluator.Deductions(this);
     // Only a cap that really lowers the score; null otherwise.
     public PurityCap? Cap=>PurityEvaluator.Cap(this);
@@ -116,19 +123,26 @@ public static class PurityText {
         _=>grade.ToString()
     };
     // proxycheck v3, Network Types: https://proxycheck.io/api/
-    public static string LineType(PurityResult r)=>r.ExitCount>1?"多个出口轮换":r.NetworkType?.Trim().ToLowerInvariant() switch {
-        "residential" or "wireless"=>"家庭宽带",
-        _ when r.Datacenter=>"机房线路",
-        "business" when r.Hosting==false=>"商业宽带",
-        null or ""=>"没查到",
-        "business" when r.Hosting is null=>"没查到",
+    public static string LineType(PurityLineKind kind)=>kind switch {
+        PurityLineKind.RotatingExits=>"多个出口轮换",
+        PurityLineKind.Residential=>"家庭宽带",
+        PurityLineKind.Datacenter=>"机房线路",
+        PurityLineKind.Business=>"商业宽带",
+        PurityLineKind.Unknown=>NotFound,
         _=>"其他线路"
+    };
+    public static string LineType(PurityResult r)=>LineType(r.LineKind);
+    public static string SiteStatus(PuritySiteStatus status)=>status switch {
+        PuritySiteStatus.SameExit=>"一致",
+        PuritySiteStatus.DifferentExit=>"出口不同",
+        PuritySiteStatus.UnsupportedRegion=>"不支持地区",
+        _=>"无响应"
     };
     public static string Flag(bool? value)=>value switch {true=>"是",false=>"否",_=>"未知"};
     public static string ScoreSpoken(int? score)=>score is {} n?$"纯净度 {n}，满分 {PurityEvaluator.FullScore}，越高越干净":"数值未知";
-    public static string ChineseCountry(string? code) {
-        switch(code?.ToUpperInvariant()) {
-            case null:return "未知";
+    public static string? CountryName(string? code) {
+        if(PurityParser.CountryCode(code) is not {} valid)return null;
+        switch(valid) {
             // Windows spells these out in full, which does not fit the rows.
             case "CN":return "中国大陆";
             case "HK":return "中国香港";
@@ -136,11 +150,12 @@ public static class PurityText {
             case "TW":return "中国台湾";
         }
         try {
-            var name=new RegionInfo("zh-Hans-"+code).NativeName;
-            return name.Any(c=>c is >='\u4e00' and <='\u9fff')?name:code;
-        }catch(ArgumentException){return "未知";}
+            var name=new RegionInfo("zh-Hans-"+valid).NativeName;
+            return name.Any(c=>c is >='\u4e00' and <='\u9fff')?name:valid;
+        }catch(ArgumentException){return null;}
     }
-    static int Silent(PurityResult r)=>r.Sites.Count(s=>s.SameExit is null);
+    public static string ChineseCountry(string? code)=>CountryName(code)??"未知";
+    static int Silent(PurityResult r)=>r.SilentSiteCount;
     // A score based on fewer sites must say so before anything else, with the cap when that is what limits the score.
     static string Detail(PurityResult r,string reasons,string between,Func<PurityCap,string> cap) {
         var gap=Silent(r) is >0 and var n?$"有 {n} 个网站没响应，结果可能不完整":"";
@@ -170,22 +185,24 @@ public static class PurityText {
     public static string CheckingTitle(IReadOnlyList<PurityStep>? steps)=>steps is not null&&steps.All(s=>s.State!=PurityStepState.Waiting)&&steps.Any(s=>s.State==PurityStepState.Answered)
         ?"正在查询线路标记":Title(PurityState.Checking);
     public static string StepValue(PurityStep s)=>s.State switch {
-        PurityStepState.Waiting=>"等待中",PurityStepState.Silent=>"无响应",_=>ChineseCountry(s.CountryCode) is var name&&name=="未知"?NotFound:name
+        PurityStepState.Waiting=>"等待中",PurityStepState.Silent=>"无响应",_=>CountryName(s.CountryCode)??NotFound
     };
     public static string StepSpoken(PurityStep s)=>s.State==PurityStepState.Answered
         ?$"{s.Name}，延迟 {s.LatencyMs} 毫秒，地区{StepValue(s)}。":$"{s.Name}，{StepValue(s)}。";
     public const string NotFound="没查到";
     // A residential line may still carry the data-centre mark that costs points.
-    public static string Line(PurityResult r)=>r.Datacenter&&r.LineType!="机房线路"?r.LineType+" · 识别为机房线路":r.LineType;
+    public static string Line(PurityResult r)=>r.Datacenter&&r.LineKind!=PurityLineKind.Datacenter?LineType(r.LineKind)+" · 识别为机房线路":LineType(r.LineKind);
     // City, else state or province, for reference only. Null when unknown or when it only repeats the country.
-    public static string? Place(PurityResult r) {
-        var name=PlaceNames.City(r.CountryCode,r.City)??PlaceNames.Region(r.CountryCode,r.Region);
-        return name is null||r.Country=="未知"||name==r.Country?null:name;
+    public static string? Place(string? countryCode,string? city,string? region) {
+        if(CountryName(countryCode) is not {} country)return null;
+        var name=PlaceNames.City(countryCode,city)??PlaceNames.Region(countryCode,region);
+        return name is null||name==country?null:name;
     }
+    public static string? Place(PurityResult r)=>Place(r.CountryCode,r.City,r.Region);
     public static string Region(PurityResult r)=>Region(r,Place(r));
     // The panel passes a shortened place when the full one does not fit.
-    public static string Region(PurityResult r,string? place)=>r.Country=="未知"?NotFound:
-        r.Country+(place is null?"":" · "+place)+(r.Supported==false?" · 不支持":" · 支持");
+    public static string Region(PurityResult r,string? place)=>r.CountryName is not {} country?NotFound:
+        country+(place is null?"":" · "+place)+(r.Supported==false?" · 不支持":" · 支持");
     public static string VpnProxy(PurityResult r)=>(r.Vpn,r.Proxy) switch {
         (true,true)=>"识别为 VPN 和代理",(true,_)=>"识别为 VPN",(_,true)=>"识别为代理",(false,false)=>"未发现",_=>NotFound
     };
@@ -201,14 +218,14 @@ public static class PurityText {
         var same=r.Sites.Count(s=>s.SameExit==true);
         var silent=Silent(r);
         if(silent==r.Sites.Count)return "无响应";
-        if(r.ExitCount==1&&silent==0)return "出口一致";
+        if(r.AllSitesConsistent)return "出口一致";
         var part=same>1?$"{same} 个一致":r.ExitCount>1?$"{r.ExitCount} 个不同出口":"1 个有响应";
         return silent==0?part:$"{part}，{silent} 个无响应";
     }
-    public static string SiteValue(PuritySite s)=>s.Status!="一致"?s.Status:s.Country=="未知"?NotFound:s.Country;
+    public static string SiteValue(PuritySite s)=>s.Status!=PuritySiteStatus.SameExit?SiteStatus(s.Status):s.CountryName??NotFound;
     public static string SiteSpoken(PuritySite s) {
-        if(s.SameExit is null)return s.Name+"，无响应。";
-        var place=s.Country=="未知"?"地区没查到":"地区"+s.Country+(s.Status=="不支持地区"?"，不支持":"");
+        if(s.Status==PuritySiteStatus.Silent||s.SameExit is null)return s.Name+"，无响应。";
+        var place=s.CountryName is not {} country?"地区没查到":"地区"+country+(s.Status==PuritySiteStatus.UnsupportedRegion?"，不支持":"");
         return $"{s.Name}，延迟 {s.LatencyMs} 毫秒，{place}，{(s.SameExit==true?"出口一致":"出口不同")}。";
     }
 }
@@ -304,6 +321,14 @@ public static class PurityEvaluator {
     // proxycheck's own marks come first. The built-in list only fills in where it names no home or mobile network.
     public static bool Datacenter(PurityResult r)=>r.Hosting==true||!HomeType(r)&&
         (string.Equals(r.NetworkType?.Trim(),"hosting",StringComparison.OrdinalIgnoreCase)||HostingNetworks.Contains(r.Asn));
+    public static PurityLineKind LineKind(PurityResult r)=>r.ExitCount>1?PurityLineKind.RotatingExits:r.NetworkType?.Trim().ToLowerInvariant() switch {
+        "residential" or "wireless"=>PurityLineKind.Residential,
+        _ when Datacenter(r)=>PurityLineKind.Datacenter,
+        "business" when r.Hosting==false=>PurityLineKind.Business,
+        null or ""=>PurityLineKind.Unknown,
+        "business" when r.Hosting is null=>PurityLineKind.Unknown,
+        _=>PurityLineKind.Other
+    };
     // The lowest cap that applies, and only if the deductions leave more than that.
     public static PurityCap? Cap(PurityResult r) {
         if(!CanScore(r))return null;
@@ -493,8 +518,8 @@ public sealed class PurityClient:IDisposable {
         ("anthropic.auth0.com","Claude 登录"),("challenges.cloudflare.com","人机验证"),("chatgpt.com","ChatGPT")
     });
     readonly record struct Trace(string Name,string? Ip=null,long? LatencyMs=null,string? CountryCode=null,bool? Warp=null) {
-        public PuritySite Site(string? mainIp)=>new(Name,LatencyMs,CountryCode,Ip is null?"无响应":
-            PurityEvaluator.Supported(CountryCode)==false?"不支持地区":Ip==mainIp?"一致":"出口不同",Ip is null?null:Ip==mainIp);
+        public PuritySite Site(string? mainIp)=>new(Name,LatencyMs,CountryCode,Ip is null?PuritySiteStatus.Silent:
+            PurityEvaluator.Supported(CountryCode)==false?PuritySiteStatus.UnsupportedRegion:Ip==mainIp?PuritySiteStatus.SameExit:PuritySiteStatus.DifferentExit,Ip is null?null:Ip==mainIp);
         public PurityStep Step=>Ip is null?new(Name,PurityStepState.Silent):new(Name,PurityStepState.Answered,LatencyMs,CountryCode);
         public override string ToString()=>Name;
     }

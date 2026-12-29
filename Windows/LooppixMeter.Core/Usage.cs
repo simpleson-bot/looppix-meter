@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 namespace LooppixMeter.Core;
@@ -10,6 +11,11 @@ public record Tokens(long Input=0,long Cached=0,long Output=0) {
     public static Tokens operator +(Tokens a,Tokens b)=>new(a.Input+b.Input,Math.Min(a.Input+b.Input,a.Cached+b.Cached),a.Output+b.Output);
 }
 public record Instruction(string Text,bool Truncated) {
+    // Stored markers kept in index caches for backward compatibility; separated from UI display.
+    internal const string FollowUpMarker="补充：";
+    internal const string RedactedMarker="[已隐藏]";
+    [JsonIgnore] public bool IsOrcaUnknown=>OrcaTask.IsUnknown(Text);
+    [JsonIgnore] public string DisplayText=>IsOrcaUnknown?OrcaTask.UnknownTitle:Text;
     public static Instruction? From(string raw) {
         // Before anything is cut: the task stands behind the introduction.
         if(OrcaTask.Sent(raw) is {} sent)return OrcaTask.Body(sent) is {} task&&OrcaTask.Sent(task) is null&&Clean(OrcaTask.WithoutHeading(task)) is {} given?given:new(OrcaTask.Unknown,false);
@@ -25,17 +31,18 @@ public record Instruction(string Text,bool Truncated) {
         if(value.StartsWith("<send_user_message_question_reply>")){
             try{using var d=JsonDocument.Parse(Regex.Replace(value,@"</?send_user_message_question_reply>","").Trim());var a=d.RootElement.EnumerateArray().ToArray();var answers=a.Select(x=>x.Get("answer").Str()).Where(x=>!string.IsNullOrEmpty(x)).ToArray();if(answers.Length==0)return null;var q=a.Select(x=>x.Get("question").Str()).FirstOrDefault(x=>!string.IsNullOrEmpty(x));value=q is null?"补充确认："+string.Join("；",answers):"确认："+q+"\n答复："+string.Join("；",answers);}catch{return null;}
         }
-        foreach(var p in new[]{@"(?i)\bsk-[a-z0-9_-]{8,}\b",@"(?i)Bearer\s+[^\s,;]+","(?i)(?:api[_ -]?key|password|密码|cookie|access[_ -]?token|refresh[_ -]?token|token)\\s*[:=：]\\s*[\"']?[^\\s\"',;，；]+",@"https?://[^\s<>]+"})value=Regex.Replace(value,p,"[已隐藏]");
+        foreach(var p in new[]{@"(?i)\bsk-[a-z0-9_-]{8,}\b",@"(?i)Bearer\s+[^\s,;]+","(?i)(?:api[_ -]?key|password|密码|cookie|access[_ -]?token|refresh[_ -]?token|token)\\s*[:=：]\\s*[\"']?[^\\s\"',;，；]+",@"https?://[^\s<>]+"})value=Regex.Replace(value,p,RedactedMarker);
         var chars=value.EnumerateRunes().ToArray();return new(string.Concat(chars.Take(1200)),chars.Length>1200);
     }
-    public Instruction Merge(Instruction other)=>Text.Contains(other.Text)||other.Text==OrcaTask.Unknown?this:Text==OrcaTask.Unknown?other:Clean(Text+"\n补充："+other.Text) is {} result?result with{Truncated=result.Truncated||Truncated||other.Truncated}:this;
+    public Instruction Merge(Instruction other)=>Text.Contains(other.Text)||other.IsOrcaUnknown?this:IsOrcaUnknown?other:Clean(Text+"\n"+FollowUpMarker+other.Text) is {} result?result with{Truncated=result.Truncated||Truncated||other.Truncated}:this;
     public string Title {
         get {
+            if(IsOrcaUnknown)return OrcaTask.UnknownTitle;
             var source=Regex.Replace(Text,@"(?m)^\s*\[@?[^\]]+\]\(plugin://[^)]+\)\s*$","");source=Regex.Replace(source,@"\[@?([^\]]+)\]\([^)]+\)","$1");
             var line=source.Split('\n').Select(x=>x.Trim()).FirstOrDefault(x=>x.Length>0&&x!="PLEASE IMPLEMENT THIS PLAN:"&&x!="My request:"&&x!="我的请求："&&!x.StartsWith("# Files mentioned"))??source;
             line=Regex.Replace(line,@"^[#>*\-\s]+","");for(int i=0;i<5;i++){var s=Regex.Replace(line,@"^(?:那你再|然后|另外|还有|现在|那|你再|请你|麻烦你|能帮我|我还想|我想要|我想|我希望|能不能|可不可以|能否|帮我|请)[，,：: ]*","");if(s.Length==0||s==line)break;line=s;}
             if(Text.StartsWith("PLEASE IMPLEMENT THIS PLAN:"))line="实现 "+Regex.Split(line,"[：:]")[0];
-            var shortName=Regex.Split(line.Split("补充：")[0],"[，。！？；,;!?]")[0];
+            var shortName=Regex.Split(line.Split(FollowUpMarker)[0],"[，。！？；,;!?]")[0];
             if(!shortName.Contains("不要")&&!shortName.Replace("能不能","").Contains("不能")&&!shortName.StartsWith("别")&&!shortName.StartsWith("先别")){
                 if(shortName.Contains("磨砂")&&new[]{"调整","调节","再透明","透明一点","淡一点"}.Any(shortName.Contains)&&!shortName.Contains("滑块"))shortName="调整磨砂透明度";
                 else if(shortName.Contains("透明度滑块")&&shortName.Contains("加"))shortName="添加透明度滑块";
@@ -48,7 +55,7 @@ public record Instruction(string Text,bool Truncated) {
     }
 }
 public record SettledTask(string Id,string Conversation,string Project,DateTimeOffset Started,DateTimeOffset Completed,Tokens Tokens,bool Partial=false,bool Aborted=false,Instruction? Instruction=null) {
-    public string Title=>Instruction?.Text==OrcaTask.Unknown?OrcaTask.Title(Started):!string.IsNullOrEmpty(Instruction?.Title)?Instruction.Title:"任务指令不可用";
+    public string Title=>Instruction?.IsOrcaUnknown==true?OrcaTask.Title(Started):!string.IsNullOrEmpty(Instruction?.Title)?Instruction.Title:"任务指令不可用";
 }
 public sealed class LogState {
     public string Conversation {get;set;}=""; public string Cwd {get;set;}="";

@@ -28,7 +28,7 @@ sealed partial class SettingsWindow {
         updateStatus=Note("");AutomationProperties.SetAutomationId(updateStatus,"update-status");
         updateNote=Note("");AutomationProperties.SetAutomationId(updateNote,"update-restored");updateNote.Foreground=Ui.Brush(Warning);
         updateDetail=new StackPanel{Spacing=8};updateShown=null;
-        updateGroup=Section("软件更新",updateAuto,Note("启动后和每天各检查一次，不会自动安装。"),Ui.Row(Ui.Text(app,"当前版本",11),Ui.Text(app,MeterVersion.Name,11,true)),updateCheck,updateStatus,updateNote,updateDetail);
+        updateGroup=Section("updates","软件更新",updateAuto,Note("启动后和每天各检查一次，不会自动安装。"),Ui.Row(Ui.Text(app,"当前版本",11),Ui.Text(app,MeterVersion.Name,11,true)),updateCheck,updateStatus,updateNote,updateDetail);
         ShowUpdates();return updateGroup;
     }
     string Warning=>Palette.Readable("#F24A4F",app.Dark,app.Dark?"#252629":"#FFFFFF");
@@ -53,7 +53,7 @@ sealed partial class SettingsWindow {
         updateNote!.Text="上次更新没有装好，已还原到现在的 "+MeterVersion.Name+"，可以照常使用。";updateNote.IsVisible=updates.PreviousInstallFailed&&(!on||!UpdateRunning&&!UpdateFailed);
         var view=!on?"":UpdateRunning?"run":UpdateFailed?"failed":updates.Release is null?"":updateLater?"later":"release";
         // Progress arrives often; the controls are only replaced when there is something else to show.
-        var key=(view,updates.Release,view is "run" or "failed"?updates.State+updates.Message:updates.InstallRestriction??"");
+        var key=(view,updates.Release,view is "run" or "failed"?$"{updates.State}|{updates.IsRollbackFailure}|{updates.LastWasInstall}|{updates.Message}":updates.InstallRestriction??"");
         if(key!=updateShown){
             updateShown=key;
             var focused=FocusManager?.GetFocusedElement() as Control;var had=focused is not null&&updateDetail.IsVisualAncestorOf(focused);var ring=had&&((IPseudoClasses)focused!.Classes).Contains(":focus-visible");
@@ -72,7 +72,7 @@ sealed partial class SettingsWindow {
         if(!updates.Enabled)return "更新功能尚未启用";
         var last=updates.LastChecked is {} at?"上次检查："+When(at):"本次启动后还没有检查";
         // An automatic check runs without its own state; say so when the button is pressed meanwhile.
-        var now=UpdateRunning||UpdateFailed?"":updates.Busy?"正在检查更新…":updates.Message.TrimEnd('。');
+        var now=UpdateRunning||UpdateFailed?"":updates.Busy?"正在检查更新…":updates.Message.TrimEnd('。','.');
         return now==""?last:updates.State==UpdateState.Checking||updates.Busy?now:now+" · "+last;
     }}
     internal static string When(DateTimeOffset at){
@@ -86,7 +86,7 @@ sealed partial class SettingsWindow {
     Control[] NewVersion(UpdateRelease r){
         var text=Ui.Wrapped(app,r.Notes.Trim(),11,Ui.Ink(app.Dark));AutomationProperties.SetAutomationId(text,"update-notes");
         // Long notes scroll on their own so the choices below stay close.
-        var notes=new ScrollViewer{Content=text,MaxHeight=170,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,Focusable=true};AutomationProperties.SetName(notes,"更新说明");
+        var notes=new ScrollViewer{Content=text,MaxHeight=170,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,Focusable=true};AutomationProperties.SetName(notes,"更新说明");AutomationProperties.SetAutomationId(notes,"update-notes-scroll");
         Control[] action=updates.InstallRestriction is {} reason
             ?[Note(reason),Ui.Accented(app,"去网页下载 ↗","update-web",()=>Ui.OpenUrl(r.ReleasePageUrl.AbsoluteUri))]
             :[Ui.Accented(app,"更新并重新打开","update-install",()=>{_=updates.InstallAsync();ShowUpdates();})];
@@ -103,7 +103,7 @@ sealed partial class SettingsWindow {
     }
     Control[] Failure(){
         // Started after a rolled-back installation: nothing was tried in this run yet.
-        var restored=updates.PreviousInstallFailed&&updates.Message.StartsWith("上次安装失败");
+        var restored=updates.IsRollbackFailure;
         var install=updates.LastWasInstall||restored;
         var reason=Note(updates.Message+"现在的 "+MeterVersion.Name+(restored?" 可以照常使用。":" 不受影响。"));AutomationProperties.SetAutomationId(reason,"update-reason");
         var page=updates.Release?.ReleasePageUrl.AbsoluteUri??ReleasesPage;

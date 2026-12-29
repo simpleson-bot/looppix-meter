@@ -162,12 +162,20 @@ void Score(Window w,string tag){
  // The site card.
  var summary=Id("purity-summary")!;Expect(r.Sites.Count==6&&r.Sites.All(x=>Says(x.Name))&&summary.Text==PurityText.SiteSummary(r)&&Says(current?"6 个 AI 网站":"6 个 AI 网站 · 上次"),"site card");
  foreach(var site in r.Sites)Expect(names.Contains((current?"":"上次，")+PurityText.SiteSpoken(site)),"site sentence "+site.Name);
- var silent=r.Sites.Count(x=>x.Status=="无响应");Expect((summary.Text=="出口一致")==(silent==0&&r.ExitCount==1)&&(silent==0||summary.Text!.Contains("无响应")),"summary is honest: "+summary.Text);
+ var silent=r.Sites.Count(x=>x.Status==PuritySiteStatus.Silent);Expect((summary.Text=="出口一致")==(silent==0&&r.ExitCount==1)&&(silent==0||summary.Text!.Contains("无响应")),"summary is honest: "+summary.Text);
  if(!current){
   Expect(number is null&&grade is null&&steps is null,"old result has no large grade, score or steps");
   Expect(!texts.Any(t=>MeterWindow.GradeSteps.Any(g=>Ink(t)==Grade(g))),"old values carry no verdict colours");return;
  }
- Expect(Ink(summary)==Grade(summary.Text=="出口一致"?PurityGrade.APlus:r.ExitCount==0?PurityGrade.F:PurityGrade.B),"summary colour");
+ Expect(Ink(summary)==Grade(r.AllSitesConsistent?PurityGrade.APlus:r.ExitCount==0?PurityGrade.F:PurityGrade.B),"summary colour");
+ foreach(var site in r.Sites){
+  var siteRow=spoken.FirstOrDefault(s=>Name(s)==PurityText.SiteSpoken(site));
+  if(siteRow is not null){
+   var sitePlace=siteRow.GetVisualDescendants().OfType<TextBlock>().Last();
+   var expectedColor=site.Status switch{PuritySiteStatus.UnsupportedRegion=>Grade(PurityGrade.F),PuritySiteStatus.DifferentExit or PuritySiteStatus.Silent=>Grade(PurityGrade.B),_=>Color.Parse(Ui.Ink(dark))};
+   Expect(Ink(sitePlace)==expectedColor,"site colour "+site.Name+" "+site.Status);
+  }
+ }
  foreach(var (bad,text,g) in new[]{(r.Supported==false,Id("purity-region")?.Text??PurityText.Region(r),PurityGrade.F),(r.VpnOrProxy==true,PurityText.VpnProxy(r),PurityGrade.C),(r.Tor==true||r.Compromised==true,PurityText.TorAbuse(r),PurityGrade.F),(r.Datacenter&&r.ExitCount==1,PurityText.Line(r),PurityGrade.C),(r.Attacked,"最近有",PurityGrade.B),(r.Warp==true,"已开启",PurityGrade.B)})
   if(bad)Expect(texts.Any(t=>t.Text==text&&Ink(t)==Grade(g)),"problem marked by words and colour: "+text);
  // Every reason that counts is on screen, a cap only when it is the score.
@@ -271,7 +279,7 @@ void Heights(string tag){
  double Now(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();return w.Bounds.Height;}
  void Same(double a,double b,string what){checks++;if(Math.Abs(a-b)>.5)errors.Add($"{tag}: {what} {a:F1} / {b:F1}");}
  var codex=Now();w.SelectTool(QuotaToolId.Antigravity);Same(codex,Now(),"panel jumps between tools");w.SelectTool(QuotaToolId.Codex);Same(codex,Now(),"panel jumps back");
- w.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetName(b)=="任务").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));Same(codex,Now(),"panel jumps between projects and tasks");
+ w.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetAutomationId(b)=="by-task").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));Same(codex,Now(),"panel jumps between projects and tasks");
  w.Close();prefs.SelectedTool=old;Dispatcher.UIThread.RunJobs();
 }
 // Three tools side by side: whole names, one panel height for every tool, with and without a forecast.
@@ -376,8 +384,8 @@ void Appearance(string theme,string size){
   Expect(Math.Abs(low.X-box.X)<=1,$"left label starts {low.X-box.X:F1} from the slider");
   Expect(Math.Abs(high.Right-box.Right)<=1&&high.X>low.X+box.Width/2,$"right label spans {high.X-box.X:F0} to {high.Right-box.X:F0} of {box.Width:F0}, not at the right end");
   Expect(!texts.Any(t=>t.IsEffectivelyVisible&&t.Text?.Length>0&&Box(t).Intersect(box) is {Width:>1,Height:>1}),"slider focus frame stays clear of text");
-  Border Group(string title)=>w.GetVisualDescendants().OfType<Border>().First(b=>AutomationProperties.GetAutomationId(b)=="group-"+title);var frame=Box(Group("外观"));
-  foreach(var title in new[]{"常用","额度提醒","Codex","Claude","Antigravity","网络纯净度","软件更新"}){var section=Box(Group(title));Expect(Math.Abs(frame.X-section.X)<=.5&&Math.Abs(frame.Right-section.Right)<=.5,$"box {frame.Width:F0} wide, {title} {section.Width:F0}");}
+  Border Group(string id)=>w.GetVisualDescendants().OfType<Border>().First(b=>AutomationProperties.GetAutomationId(b)=="group-"+id);var frame=Box(Group("appearance"));
+  foreach(var id in new[]{"general","alerts","Codex","Claude","Antigravity","purity","updates"}){var section=Box(Group(id));Expect(Math.Abs(frame.X-section.X)<=.5&&Math.Abs(frame.Right-section.Right)<=.5,$"box {frame.Width:F0} wide, {id} {section.Width:F0}");}
   w.Close();Dispatcher.UIThread.RunJobs();
  }
  (prefs.Background,prefs.Transparency)=(oldBackground,oldValue);
@@ -750,7 +758,10 @@ void SettingsPage(){
  void Key1(Window w,Control c,Key key,PhysicalKey physical){c.Focus(NavigationMethod.Tab);w.KeyPress(key,RawInputModifiers.None,physical,null);w.KeyRelease(key,RawInputModifiers.None,physical,null);Jobs();}
  app.PrepareVisualCheck();var s=new SettingsWindow(app);s.Show();Jobs();
  var titles=s.GetVisualDescendants().OfType<Border>().Select(b=>AutomationProperties.GetAutomationId(b)).Where(x=>x?.StartsWith("group-")==true).ToArray();
- Check(titles.SequenceEqual(["group-常用","group-外观","group-额度提醒","group-Claude","group-Antigravity","group-Codex","group-网络纯净度","group-软件更新"]),"settings groups "+string.Join(",",titles));
+ Check(titles.SequenceEqual(["group-general","group-appearance","group-alerts","group-Claude","group-Antigravity","group-Codex","group-purity","group-updates"]),"settings groups "+string.Join(",",titles));
+ // Fixed English automation ids on panel footer and color editor controls.
+ {var pw=new MeterWindow(app);pw.Refresh();pw.Show();Jobs();Check(AutomationProperties.GetName(By<Button>(pw,"about-open"))=="关于","about button has fixed English id");pw.Close();Jobs();}
+ {var ce=s.CreateColorEditor("测试颜色","#199A61",_=>{});ce.Show();Jobs();Check(By<TextBox>(ce,"color-hex").Text=="#199A61"&&AutomationProperties.GetName(By<Button>(ce,"color-apply"))=="应用"&&By<Button>(ce,"color-preset-0") is not null,"color editor controls have fixed English ids");ce.Close();Jobs();}
  Check(!s.IsOpen("Codex")&&!s.IsOpen("Antigravity")&&!By<Button>(s,"codex-pick").IsEffectivelyVisible&&!By<Button>(s,"records-pick").IsEffectivelyVisible&&!By<Button>(s,"agy-pick").IsEffectivelyVisible,"advanced choices start folded");
  var more=By<Button>(s,"more-Codex");Check(AutomationProperties.GetName(more)=="Codex 高级选项，已收起","folded state is spoken");
  Key1(s,more,Key.Enter,PhysicalKey.Enter);Check(s.IsOpen("Codex")&&new[]{"codex-pick","codex-auto","records-pick","records-auto"}.All(id=>By<Button>(s,id).IsEffectivelyVisible)&&AutomationProperties.GetName(more)=="Codex 高级选项，已展开"&&more.IsFocused,"advanced opens by keyboard and keeps focus");
@@ -830,9 +841,16 @@ void Updates(){
  Press(s,"update-retry");Check(u.State==UpdateState.Current,"a failed check only checks again");
  Demo.Update(u,"failed");u.Simulate(UpdateState.Failed,"更新请求超时，请重试。",u.Release);Jobs();Press(s,"update-retry");Check(u.State==UpdateState.Available,"a failed check never installs, even with a known version");
  Demo.Update(u,"restored");Jobs();Check(Said(s,"update-title")=="没有更新成功"&&Said(s,"update-reason")!.Contains("已保留原版本")&&Has(s,"update-retry","update-web"),"rolled-back installation is reported");
+ // Rollback display follows structured IsRollbackFailure, never the wording of Message; ASCII trailing period is also trimmed.
+ u.Simulate(UpdateState.Failed,"Rollback notice.",previousFailure:true,rollbackFailure:true);Jobs();
+ Check(Said(s,"update-title")=="没有更新成功"&&Said(s,"update-reason")!.EndsWith("可以照常使用。"),"rollback view uses structured flag regardless of message wording");
+ u.Simulate(UpdateState.Failed,"上次安装失败但这是一次检查失败。",previousFailure:true,rollbackFailure:false);Jobs();
+ Check(Said(s,"update-title")=="没能检查更新"&&Said(s,"update-reason")!.EndsWith("不受影响。"),"non-rollback failure never matches message prefix");
+ u.Simulate(UpdateState.Current,"Up to date.",checkedAt:(DateTimeOffset)DateTime.Today.AddHours(10).AddMinutes(20));Jobs();
+ Check(Said(s,"update-status")=="Up to date · 上次检查：今天 10:20","status trims ASCII period as well as Chinese period");
  u.Simulate(UpdateState.Available,"可更新到 1.0.0",Scenes.Release(app),previousFailure:true);Jobs();Check(Said(s,"update-restored")?.Contains("已还原")==true&&Has(s,"update-install"),"rollback stays visible after the next check");
  // A long description scrolls inside its own box.
- Demo.Update(u,"long-notes");Jobs();var notes=s.GetVisualDescendants().OfType<ScrollViewer>().First(v=>AutomationProperties.GetName(v)=="更新说明");
+ Demo.Update(u,"long-notes");Jobs();var notes=s.GetVisualDescendants().OfType<ScrollViewer>().First(v=>AutomationProperties.GetAutomationId(v)=="update-notes-scroll");
  Check(notes.Bounds.Height<=170.5&&notes.Extent.Height>notes.Viewport.Height&&Has(s,"update-install"),"long notes stay in their box, and new notes for the same build appear");
  // A rebuild (theme or colour change) keeps the folded state.
  Demo.Update(u,"available");Jobs();Press(s,"update-later");s.RefreshColors();Jobs();Check(Has(s,"update-show")&&Lacks(s,"update-install"),"folded state survives a rebuild");
@@ -841,7 +859,7 @@ void Updates(){
  p.SkippedUpdateBuild=0;s.Close();
  // The tray entry opens settings at the group.
  Demo.Update(u,"available");app.ShowUpdate();Jobs();Jobs();s=app.Settings!;
- var group=s.GetVisualDescendants().OfType<Border>().First(b=>AutomationProperties.GetAutomationId(b)=="group-软件更新");var box=new Rect(group.Bounds.Size).TransformToAABB(group.TransformToVisual(s)!.Value);
+ var group=s.GetVisualDescendants().OfType<Border>().First(b=>AutomationProperties.GetAutomationId(b)=="group-updates");var box=new Rect(group.Bounds.Size).TransformToAABB(group.TransformToVisual(s)!.Value);
  Check(box.Y>=0&&box.Bottom<=s.Bounds.Height+.5,$"tray entry shows the whole group, {box.Y:F0} to {box.Bottom:F0}");
  Press(s,"update-later");app.ShowUpdate();Jobs();Check(ReferenceEquals(s,app.Settings)&&Has(s,"update-install"),"tray entry unfolds the open window");s.Close();Jobs();
  app.PrepareVisualCheck();
@@ -948,6 +966,17 @@ void Comparing(){
  void NoAddress(string when){var all=Part().SelectMany(x=>new[]{(x as TextBlock)?.Text,ToolTip.GetTip(x) as string,Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(x).GetName(),(x as TextBox)?.Text}).OfType<string>().ToArray();
   Check(all.Length>5&&!all.Any(t=>t.Contains("203.")||t.Contains("•")||t.Contains('*')),"no address in the comparison, "+when);}
  Check(Texts().Contains("未知线路")&&Texts().Contains("地区未知")&&Texts().Contains("换节点后再检测一次，就会加到这里")&&!Texts().Contains("最干净"),"one unknown exit: "+string.Join('|',Texts()));NoAddress("unknown exit");
+ // Unknown exit opens an empty rename box; literally typing "未知线路" saves it as a custom name and reopens filled.
+ var unknownId=c.PurityComparisons.Single().Id;
+ Pencil(unknownId);Check(Box()!.Text=="","unknown exit rename box starts empty");
+ w.KeyTextInput("未知线路");Hit(Key.Enter,PhysicalKey.Enter);
+ Check(c.PurityComparisons.Single() is {HasCustomName:true,CustomName:"未知线路"},"typing unknown-line label saves as custom name");
+ Pencil(unknownId);Check(Box()!.Text=="未知线路","custom name equal to fallback wording reopens filled");Hit(Key.Escape,PhysicalKey.Escape);
+ // Provider-only exit without a country keeps HasAutoName=true and prefills provider while showing "地区未知".
+ Scenes.Run(app,PurityState.Ready,Demo.Purity(PurityGrade.A) with{Ip="203.0.113.98",CountryCode=null,Region=null,City=null,Provider="仅运营商节点"});Jobs();
+ var providerOnly=c.PurityComparisons.Single(x=>x.Provider=="仅运营商节点");
+ Check(providerOnly is {HasAutoName:true,RegionText:null}&&Texts().Contains("仅运营商节点")&&Texts().Contains("地区未知"),"provider-only exit shows provider name and unknown region");
+ Pencil(providerOnly.Id);Check(Box()!.Text=="仅运营商节点","provider-only rename box prefills auto name");Hit(Key.Escape,PhysicalKey.Escape);
  c.ClearPurityComparisons();Jobs();Check(Part().Length==0,"nothing to compare, nothing shown");
  Demo.Compare(c,5);Jobs();var items=c.PurityComparisons;NoAddress("five exits");
  foreach(var text in new[]{"日本 1","美国家宽","新加坡 · 示例机房","备用线路 2","日本 · 东京","6/6 通","4/6 通","约 145 毫秒","不支持地区","最干净","A+","只留最近 5 条，不写入电脑，退出软件就清空"})Check(Texts().Contains(text),"comparison shows "+text);
@@ -1392,7 +1421,7 @@ static class Scenes {
   ("purity-high",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.F));return Panel(app,true);}),
   ("purity-high-address",()=>{Check(app,PurityState.Ready,Demo.Purity(PurityGrade.F));return Address(Panel(app,true));}),
   ..Demo.PurityScenes.Where(x=>x!="needs-key").Select(scene=>("purity-"+scene,(Func<Window>)(()=>{Fresh(app);var (state,result)=Demo.PurityScene(scene);Check(app,state,result);return Panel(app,true);}))),
-  ("purity-long-names",()=>{var r=Demo.PurityScene("mixed").Result! with{CountryCode="AE",Provider="Example International Telecommunications and Hosting Services Company Limited"};Check(app,PurityState.Ready,r with{Sites=r.Sites.Select(x=>x.SameExit is null?x:x with{LatencyMs=4999,CountryCode="AE",Status=x.SameExit==true?"一致":"出口不同"}).ToArray()});return Panel(app,true);}),
+  ("purity-long-names",()=>{var r=Demo.PurityScene("mixed").Result! with{CountryCode="AE",Provider="Example International Telecommunications and Hosting Services Company Limited"};Check(app,PurityState.Ready,r with{Sites=r.Sites.Select(x=>x.SameExit is null?x:x with{LatencyMs=4999,CountryCode="AE",Status=x.SameExit==true?PuritySiteStatus.SameExit:PuritySiteStatus.DifferentExit}).ToArray()});return Panel(app,true);}),
   ("purity-city-long-wide",()=>{Check(app,PurityState.Ready,Demo.PurityScene("city-long").Result! with{CountryCode="AE",City=new string('W',PlaceNames.MaxLength),Vpn=true});return Panel(app,true);}),
   ("purity-city-long-words",()=>{Check(app,PurityState.Ready,Demo.PurityScene("city-long").Result! with{CountryCode="CF",City="El Pueblo de Nuestra Señora la Reina de los Ángeles del Río de Porciúncula"});return Panel(app,true);}),
   ("purity-previous-city",()=>{Fresh(app);Check(app,PurityState.Ready,Demo.PurityScene("city-long").Result);Check(app,PurityState.Failed,null);return Panel(app,true);}),
@@ -1636,7 +1665,7 @@ static class OwnerPreview {
   foreach(var theme in new[]{"dark","light"})foreach(var (file,scene,size,group) in new[]{
    ("1-Claude页带用完时间","claude-estimate","standard",""),("2-Claude多组每周额度","claude-groups","standard",""),("3-Claude已暂停","claude-paused","standard",""),("4-Claude未登录","claude-login","standard",""),("5-Claude找不到","claude-missing","standard",""),
    ("6-三标签最大字号","claude-estimate","extraLarge",""),("7-Codex页带用完时间","codex-estimate","standard",""),("8-Antigravity页带用完时间","antigravity-estimate","standard",""),
-   ("9-设置-额度提醒-默认","settings-claude","standard","额度提醒"),("10-设置-额度提醒-打开","settings-claude-chosen","standard","额度提醒"),("11-设置-Claude-收起","settings-claude","standard","Claude"),("19-设置-Claude-展开","settings-claude-open","standard","Claude"),("20-设置-Claude-没有自动找到","settings-claude-none","standard","Claude"),("12-设置-Claude-展开已选路径","settings-claude-chosen","standard","Claude"),
+   ("9-设置-额度提醒-默认","settings-claude","standard","alerts"),("10-设置-额度提醒-打开","settings-claude-chosen","standard","alerts"),("11-设置-Claude-收起","settings-claude","standard","Claude"),("19-设置-Claude-展开","settings-claude-open","standard","Claude"),("20-设置-Claude-没有自动找到","settings-claude-none","standard","Claude"),("12-设置-Claude-展开已选路径","settings-claude-chosen","standard","Claude"),
    ("13-设置-Claude-所选程序找不到自动展开","settings-claude-missing","standard","Claude"),("14-Claude暂时读不到","claude-unavailable","standard",""),("15-Claude已过期","claude-stale","standard",""),("16-Claude不完整","claude-incomplete","standard",""),("17-最大字号-已暂停","claude-paused","extraLarge",""),("18-最大字号-设置-Claude-已选路径","settings-claude-chosen","extraLarge","Claude")}){
    var p=app.Controller.Prefs;p.Theme=theme;p.FontSize=size;p.Background="solid";app.ApplyTheme();Dispatcher.UIThread.RunJobs();
    var window=Scenes.All(app).First(x=>x.Name==(group==""?scene:scene.Replace("settings-","settings-full-"))).Open();window.SetRenderScaling(2);window.Show();Dispatcher.UIThread.RunJobs();

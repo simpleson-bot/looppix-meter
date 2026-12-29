@@ -423,7 +423,7 @@ static class Demo {
             case "failed":u.Simulate(UpdateState.Failed,"连接更新服务器失败，请检查网络。",r,size/5,install:true,checkedAt:at);break;
             case "check-failed":u.Simulate(UpdateState.Failed,"更新请求超时，请重试。");break;
             case "interrupted":u.Simulate(UpdateState.Cancelled,"网络中断或电脑休眠，已停止更新。",r,size/5,install:true,interrupted:true,checkedAt:at);break;
-            case "restored":u.Simulate(UpdateState.Failed,"上次安装失败，已保留原版本。请检查磁盘空间和文件占用。",previousFailure:true);break;
+            case "restored":u.Simulate(UpdateState.Failed,"上次安装失败，已保留原版本。请检查磁盘空间和文件占用。",previousFailure:true,rollbackFailure:true);break;
             case "cancelled":u.Simulate(UpdateState.Cancelled,"已取消。",r,install:true,checkedAt:at);break;
         }
     }
@@ -498,8 +498,8 @@ static class Demo {
     }
     // Sites listed in other left through a second exit, those in silent never answered.
     static PurityResult WithSites(PurityResult r,int[]? other=null,int[]? silent=null,string? seen=null)=>PurityEvaluator.CheckPlace(r with {Sites=PurityClient.Targets.Select((t,i)=>
-        silent?.Contains(i)==true?new PuritySite(t.Name,null,null,"无响应"):
-        new PuritySite(t.Name,65+i*10,seen??r.CountryCode,r.Supported==false?"不支持地区":other?.Contains(i)==true?"出口不同":"一致",other?.Contains(i)!=true)).ToArray()},r.CountryCode);
+        silent?.Contains(i)==true?new PuritySite(t.Name,null,null,PuritySiteStatus.Silent):
+        new PuritySite(t.Name,65+i*10,seen??r.CountryCode,r.Supported==false?PuritySiteStatus.UnsupportedRegion:other?.Contains(i)==true?PuritySiteStatus.DifferentExit:PuritySiteStatus.SameExit,other?.Contains(i)!=true)).ToArray()},r.CountryCode);
     // Addresses from the ranges reserved for documentation, names as a user might give them.
     internal static void Compare(MeterController c,int count){
         var clean=Purity(PurityGrade.APlus);PurityResult Slow(PurityResult r,long ms)=>r with{Sites=r.Sites.Select(s=>s.SameExit is null?s:s with{LatencyMs=ms}).ToArray()};

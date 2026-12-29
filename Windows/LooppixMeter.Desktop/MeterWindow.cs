@@ -76,7 +76,7 @@ sealed partial class MeterWindow:Window {
         var right=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8,Children={shield,refresh}};if(!TabsVisible)right.Children.Insert(0,Ui.Text(app,"CODEX",9.5,true,color:Ui.Secondary(app.Dark)));
         brand.VerticalAlignment=VerticalAlignment.Center;right.VerticalAlignment=VerticalAlignment.Center;var header=Ui.Row(brand,right);header.Height=48;header.Margin=new Thickness(22,0);root.Children.Add(header);if(TabsVisible)root.Children.Add(Tabs());
         root.Children.Add(Body());
-        var settings=SettingsButton();settings.Margin=Out(left:5);var about=Ui.Button(app,"关于",app.ShowAbout,10.5);about.Margin=Out(right:5);var footer=Ui.Row(settings,about);footer.Height=38;footer.Margin=new Thickness(22,0);root.Children.Add(footer);
+        var settings=SettingsButton();settings.Margin=Out(left:5);var about=Ui.Button(app,"关于",app.ShowAbout,10.5);AutomationProperties.SetAutomationId(about,"about-open");about.Margin=Out(right:5);var footer=Ui.Row(settings,about);footer.Height=38;footer.Margin=new Thickness(22,0);root.Children.Add(footer);
         UpdateReadButtons();Present(root,background);
     }
     // Buttons that are only a word: their padding goes beyond the edge, so that the word lines up with the cards.
@@ -107,17 +107,18 @@ sealed partial class MeterWindow:Window {
         }else{
             var none=codex&&M.NothingFound;var looking=codex&&M.StillLooking;
             var empty=new StackPanel{MinHeight=144,Spacing=8,Children={Ui.Text(app,none?"没有找到可用的工具":looking?"正在查找可用的工具":status.StatusTitle,22,true),new TextBlock{Text=none?MeterController.NothingFoundText:looking?"正在查找 Claude Code、Antigravity 和 Codex。":status.StatusDetail,TextWrapping=TextWrapping.Wrap,FontSize=12*p.FontScale,Foreground=Ui.Brush(secondary)}}};
-            void Link(string text,string url)=>empty.Children.Add(Ui.Button(app,text,()=>Ui.OpenUrl(url)));
+            void Action(string text,string id,Action run){var b=Ui.Button(app,text,run);AutomationProperties.SetAutomationId(b,id);empty.Children.Add(b);}
+            void Link(string text,string id,string url)=>Action(text,id,()=>Ui.OpenUrl(url));
             const string claudeGuide="https://code.claude.com/docs/zh-CN/setup",agyGuide="https://antigravity.google/docs/install/";
             if(!codex&&state==MeterState.Login)empty.Children.Add(ReadButton(status.Busy?"正在重新读取…":"我已登录，重新读取","signed-in"));
             if(looking){}
             else if(none){
-                empty.Children.Add(Ui.Button(app,"打开设置",()=>app.ShowSettings(fromPanel:true,group:"Claude")));
-                Link("Claude Code 安装说明 ↗",claudeGuide);Link("Antigravity 安装说明 ↗",agyGuide);empty.Children.Add(Ui.Button(app,"Codex 安装说明 ↗",()=>_ =M.OpenCodex()));
+                Action("打开设置","empty-settings",()=>app.ShowSettings(fromPanel:true,group:"Claude"));
+                Link("Claude Code 安装说明 ↗","guide-claude",claudeGuide);Link("Antigravity 安装说明 ↗","guide-antigravity",agyGuide);Action("Codex 安装说明 ↗","guide-codex",()=>_ =M.OpenCodex());
             }else if(claude){
-                if(state==MeterState.Missing)empty.Children.Add(Ui.Button(app,"打开设置",()=>app.ShowSettings(fromPanel:true,group:"Claude")));
-                if(state is MeterState.Missing or MeterState.Login)Link("安装与登录说明 ↗",claudeGuide);
-            }else if(!codex){if(state is MeterState.Login or MeterState.UpdateRequired)Link("安装与登录说明 ↗",agyGuide);}else if(state is MeterState.Missing or MeterState.Login){if(state==MeterState.Missing)empty.Children.Add(Ui.Button(app,"打开设置",()=>app.ShowSettings(fromPanel:true,group:"Codex")));empty.Children.Add(Ui.Button(app,"打开 Codex／安装指引 ↗",()=>_ =M.OpenCodex()));}foreach(var b in empty.Children.OfType<Button>())b.Margin=Out(left:5);parts.Add(empty);
+                if(state==MeterState.Missing)Action("打开设置","empty-settings",()=>app.ShowSettings(fromPanel:true,group:"Claude"));
+                if(state is MeterState.Missing or MeterState.Login)Link("安装与登录说明 ↗","guide-claude",claudeGuide);
+            }else if(!codex){if(state is MeterState.Login or MeterState.UpdateRequired)Link("安装与登录说明 ↗","guide-antigravity",agyGuide);}else if(state is MeterState.Missing or MeterState.Login){if(state==MeterState.Missing)Action("打开设置","empty-settings",()=>app.ShowSettings(fromPanel:true,group:"Codex"));Action("打开 Codex／安装指引 ↗","guide-codex",()=>_ =M.OpenCodex());}foreach(var b in empty.Children.OfType<Button>())b.Margin=Out(left:5);parts.Add(empty);
         }
         if(claude){if(snapshot is not null&&snapshot.Windows.Count>0)parts.Add(ClaudeCard(snapshot,state.IsQuota()||state==MeterState.Incomplete));}
         else if(!codex){if(snapshot is not null&&snapshot.Windows.Count>0)parts.AddRange(Groups(snapshot,state.IsQuota()||state==MeterState.Incomplete));}
@@ -194,7 +195,7 @@ sealed partial class MeterWindow:Window {
     static string ResetText(ResetCredits? credits)=>"这里只能查看，不会使用\n"+ResetDates(credits);
     static string ResetDates(ResetCredits? credits){if(credits is null)return "当前账号暂未提供重置机会信息。";var text=credits.Count is {} n?$"可用 {n} 次\n":"可用次数未提供\n";if(credits.Expirations.Count==0)return text+"到期时间未提供。";return text+string.Join("\n",credits.Expirations.Take(8).Select((d,i)=>$"第{i+1}次 · "+(d?.ToLocalTime().ToString("M月d日 HH:mm")??"到期时间未提供")+(d is not null?(d<=DateTimeOffset.Now?" 已到期，请刷新核对":" 到期"):"")));}
     // Spare is the room the other list (projects or tasks) would need, so that switch does not move the panel either.
-    (Control Section,double Spare) Distribution(){var recent=UsageSummary.Filter(M.Usage.Tasks,7,DateTimeOffset.Now).Where(x=>x.Tokens.Total>0).ToList();long total=recent.Sum(x=>x.Tokens.Total);List<UsagePart> Parts(bool byTask)=>UsageSummary.Compact(byTask?recent.OrderByDescending(x=>x.Tokens.Total).ThenBy(x=>x.Id,StringComparer.Ordinal).Select(x=>new UsagePart(x.Id,x.Title,x.Tokens.Total,x.Instruction?.Text??"这条旧记录没有可靠关联的指令。")).ToList():UsageSummary.Projects(recent)).ToList();var parts=Parts(tasks);int Rows(int count)=>Math.Max(1,(count+1)/2);var rows=Rows(parts.Count);var spare=(Math.Max(rows,Rows(Parts(!tasks).Count))-rows)*18;
+    (Control Section,double Spare) Distribution(){var recent=UsageSummary.Filter(M.Usage.Tasks,7,DateTimeOffset.Now).Where(x=>x.Tokens.Total>0).ToList();long total=recent.Sum(x=>x.Tokens.Total);List<UsagePart> Parts(bool byTask)=>UsageSummary.Compact(byTask?recent.OrderByDescending(x=>x.Tokens.Total).ThenBy(x=>x.Id,StringComparer.Ordinal).Select(x=>new UsagePart(x.Id,x.Title,x.Tokens.Total,x.Instruction?.DisplayText??"这条旧记录没有可靠关联的指令。")).ToList():UsageSummary.Projects(recent)).ToList();var parts=Parts(tasks);int Rows(int count)=>Math.Max(1,(count+1)/2);var rows=Rows(parts.Count);var spare=(Math.Max(rows,Rows(Parts(!tasks).Count))-rows)*18;
         var switches=Ui.Segments(app,24,10.5,8,("by-project","项目",!tasks,()=>{tasks=false;Refresh();}),("by-task","任务",tasks,()=>{tasks=true;Refresh();}));
         var section=new StackPanel{Margin=new Thickness(0,6,0,0),Children={Ui.Row(ToAnalysis(QuotaToolId.Codex),switches)}};
         section.Children.Add(Shares(parts,total,rows,M.IndexedAt is null?"正在整理本机任务记录…":M.Usage.Files==0?"暂未找到可读取的任务记录":"近 7 天没有已结束的任务",

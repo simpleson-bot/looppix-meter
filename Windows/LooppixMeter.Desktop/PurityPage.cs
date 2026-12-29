@@ -164,10 +164,10 @@ sealed partial class MeterWindow {
         string Tone(PurityGrade grade)=>previous?secondary:GradeColor(grade,app.Dark);
         var summary=PurityText.SiteSummary(r);
         var title=Ui.Text(app,previous?"6 个 AI 网站 · 上次":"6 个 AI 网站",11,true);
-        var total=Ui.Wrapped(app,summary,11,Tone(summary=="出口一致"?PurityGrade.APlus:r.ExitCount==0?PurityGrade.F:PurityGrade.B));total.FontWeight=FontWeight.SemiBold;total.TextAlignment=TextAlignment.Right;AutomationProperties.SetAutomationId(total,"purity-summary");
+        var total=Ui.Wrapped(app,summary,11,Tone(r.AllSitesConsistent?PurityGrade.APlus:r.ExitCount==0?PurityGrade.F:PurityGrade.B));total.FontWeight=FontWeight.SemiBold;total.TextAlignment=TextAlignment.Right;AutomationProperties.SetAutomationId(total,"purity-summary");
         rows.Children.Add(new Spoken(title.Text+"，"+summary,Pair(title,total)));
         foreach(var site in r.Sites){
-            var color=site.Status switch{"不支持地区"=>Tone(PurityGrade.F),"出口不同" or "无响应"=>Tone(PurityGrade.B),_=>previous?secondary:Ui.Ink(app.Dark)};
+            var color=site.Status switch{PuritySiteStatus.UnsupportedRegion=>Tone(PurityGrade.F),PuritySiteStatus.DifferentExit or PuritySiteStatus.Silent=>Tone(PurityGrade.B),_=>previous?secondary:Ui.Ink(app.Dark)};
             var row=SiteRow(site.Name,site.LatencyMs is {} ms?ms+" ms":"—",PurityText.SiteValue(site),color).Row;row.Words=(previous?"上次，":"")+PurityText.SiteSpoken(site);rows.Children.Add(row);
         }
         return rows;

@@ -22,6 +22,8 @@ public sealed class UpdateService:IAsyncDisposable {
     public long DownloadedBytes {get;private set;}
     public DateTimeOffset? LastChecked {get;private set;}
     public bool PreviousInstallFailed {get;private set;}
+    /// <summary>True only while the current failure view is the startup rollback, not a later check/install error.</summary>
+    public bool IsRollbackFailure {get;private set;}
     /// <summary>What a retry has to repeat: the installation, or only the check.</summary>
     public bool LastWasInstall {get;private set;}
     /// <summary>Cancelled by a lost network or sleep, not by the user.</summary>
@@ -47,7 +49,7 @@ public sealed class UpdateService:IAsyncDisposable {
     public void Start(bool available,bool previousFailure){
         online=available;
         PreviousInstallFailed=previousFailure;
-        if(previousFailure)Set(UpdateState.Failed,"上次安装失败，已保留原版本。请检查磁盘空间和文件占用。");
+        if(previousFailure)Set(UpdateState.Failed,"上次安装失败，已保留原版本。请检查磁盘空间和文件占用。",rollbackFailure:true);
         if(client.Enabled)_=Schedule();
     }
     async Task Schedule(){
@@ -72,11 +74,12 @@ public sealed class UpdateService:IAsyncDisposable {
         }catch(IOException){}catch(UnauthorizedAccessException){}
     }
     // Previews only: shows a state without network, files or an installer. A service with real keys refuses it.
-    internal void Simulate(UpdateState? state,string message="",UpdateRelease? release=null,long bytes=0,bool install=false,bool interrupted=false,bool previousFailure=false,DateTimeOffset? checkedAt=null,string? restriction=null){
+    internal void Simulate(UpdateState? state,string message="",UpdateRelease? release=null,long bytes=0,bool install=false,bool interrupted=false,bool previousFailure=false,DateTimeOffset? checkedAt=null,string? restriction=null,bool? rollbackFailure=null){
         if(client.Enabled)throw new InvalidOperationException();
         InstallRestriction=restriction;
         demo=state is not null;Release=release;DownloadedBytes=bytes;LastWasInstall=install;Interrupted=interrupted;PreviousInstallFailed=previousFailure;LastChecked=checkedAt;
-        Set(state??UpdateState.Disabled,message);
+        var isRollback=rollbackFailure??(previousFailure&&state==UpdateState.Failed&&!install&&!interrupted);
+        Set(state??UpdateState.Disabled,message,isRollback);
     }
     Task SimulateRun(bool install){
         LastWasInstall=install;Interrupted=false;
@@ -112,7 +115,7 @@ public sealed class UpdateService:IAsyncDisposable {
         if(!auto){LastWasInstall=install!=null;Interrupted=false;}
         if(!online||sleeping){if(!auto)Set(UpdateState.Failed,"网络不可用，请稍后重试。");return;}
         automatic=auto;
-        var previous=(State,Message);
+        var previous=(State,Message,IsRollbackFailure);
         using var cts=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         active=cts;
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
@@ -150,7 +153,7 @@ public sealed class UpdateService:IAsyncDisposable {
                 Set(UpdateState.Installing,"正在退出并安装更新…");
             }
         }catch(Exception ex){
-            if(auto){(State,Message)=previous;if(cts.IsCancellationRequested)due=DateTimeOffset.UtcNow;}
+            if(auto){(State,Message,IsRollbackFailure)=previous;if(cts.IsCancellationRequested)due=DateTimeOffset.UtcNow;}
             else if(cts.IsCancellationRequested){Interrupted=!online||sleeping;Set(UpdateState.Cancelled,Interrupted?"网络中断或电脑休眠，已停止更新。":"已取消。");}
             else Set(UpdateState.Failed,ex switch {
                 UpdateError=>ex.Message,
@@ -172,7 +175,7 @@ public sealed class UpdateService:IAsyncDisposable {
         if(State==UpdateState.Installing)ExitRequested?.Invoke();
     }
     static void Remove(string path){try{File.Delete(path);}catch(IOException){}catch(UnauthorizedAccessException){}}
-    void Set(UpdateState state,string message){State=state;Message=message;Changed?.Invoke();}
+    void Set(UpdateState state,string message,bool rollbackFailure=false){State=state;Message=message;IsRollbackFailure=rollbackFailure;Changed?.Invoke();}
     public async ValueTask DisposeAsync(){
         if(disposed)return;
         disposed=true;lifetime.Cancel();

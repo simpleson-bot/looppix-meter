@@ -85,7 +85,22 @@ static class UpdateChecks {
         var emptyKeys=new Dictionary<string,string>{["primary"]="",["backup"]=""};
         await using(var disabled=new UpdateService(prefs,()=>{},Launch,new UpdateClient(new FakeHandler(Server),emptyKeys),dir)){
             disabled.Start(true,false);await disabled.CheckAsync(true);await disabled.CheckAsync();await disabled.InstallAsync();
-            check(calls==0&&disabled.State==UpdateState.Disabled,"no key means no network");
+            check(calls==0&&disabled.State==UpdateState.Disabled&&!disabled.IsRollbackFailure,"no key means no network");
+        }
+        // Structured rollback state: set on startup rollback, preserved across failed automatic checks, cleared on manual attempts.
+        {
+            var rollbackOffline=true;
+            var rollbackHandler=new FakeHandler((_,_)=>rollbackOffline?throw new HttpRequestException():Task.FromResult(Ok(manifest)));
+            await using var rolledBack=new UpdateService(new Preferences(),()=>{},Launch,new UpdateClient(rollbackHandler,keys),dir);
+            rolledBack.Start(true,previousFailure:true);
+            check(rolledBack.State==UpdateState.Failed&&rolledBack.PreviousInstallFailed&&rolledBack.IsRollbackFailure,"startup rollback sets structured rollback flag");
+            await rolledBack.CheckAsync(true);
+            check(rolledBack.State==UpdateState.Failed&&rolledBack.PreviousInstallFailed&&rolledBack.IsRollbackFailure,"failed automatic check preserves rollback flag");
+            await rolledBack.CheckAsync();
+            check(rolledBack.State==UpdateState.Failed&&rolledBack.PreviousInstallFailed&&!rolledBack.IsRollbackFailure,"manual check failure clears rollback flag while keeping previous failure");
+            rollbackOffline=false;
+            await rolledBack.CheckAsync();
+            check(rolledBack.State==UpdateState.Available&&rolledBack.PreviousInstallFailed&&!rolledBack.IsRollbackFailure,"later available check keeps previous failure without rollback failure");
         }
         int requests=0;
         var missing=new FakeHandler((_,_)=>{

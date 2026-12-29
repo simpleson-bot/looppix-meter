@@ -19,7 +19,7 @@ static class PurityScoreChecks {
             if(parsed is null)continue;
             var silent=(int)item.Get("silentSites").Num()!;
             var r=parsed with{ExitCount=(int)item.Get("exitCount").Num()!,Warp=item.GetProperty("warp").ValueKind switch{JsonValueKind.True=>true,JsonValueKind.False=>false,_=>null},
-                Sites=Enumerable.Range(0,6).Select(i=>i<silent?new PuritySite("站"+i,null,null,"无响应"):new PuritySite("站"+i,50,"JP","一致",true)).ToArray()};
+                Sites=Enumerable.Range(0,6).Select(i=>i<silent?new PuritySite("站"+i,null,null,PuritySiteStatus.Silent):new PuritySite("站"+i,50,"JP",PuritySiteStatus.SameExit,true)).ToArray()};
             var points=want.GetProperty("deductions").EnumerateArray().Select(x=>x.GetInt32()).ToArray();
             check(r.Score==(int?)want.Get("score").Num()&&PurityText.GradeTitle(r.Grade)==(want.Get("grade").Str()??"无法判断"),$"score {name}: {r.Score}");
             check(r.Datacenter==want.GetProperty("datacenter").GetBoolean(),"data centre "+name);
@@ -34,7 +34,7 @@ static class PurityScoreChecks {
             check(r.Datacenter==PurityText.Line(r).Contains("机房")||r.ExitCount==0,"line names the data centre "+PurityText.Line(r));
         }
         var home=new PurityResult(Ip,DateTimeOffset.UnixEpoch,NetworkType:"Residential",Proxy:false,Vpn:false,Tor:false,Hosting:false,Compromised:false);
-        PuritySite[] gap=[new("甲",9,"JP","一致",true),new("乙",null,null,"无响应")];
+        PuritySite[] gap=[new("甲",9,"JP",PuritySiteStatus.SameExit,true),new("乙",null,null,PuritySiteStatus.Silent)];
         foreach(var (r,text,spoken) in new[]{
             (home with{NetworkType="Business"},"没法确认是家庭宽带（最高 88），这不代表线路有问题","没法确认是家庭宽带，最高 88 分，这不代表线路有问题"),
             (home with{Sites=gap},"有 1 个网站没响应，结果可能不完整（最高 89）","有 1 个网站没响应，结果可能不完整，最高 89 分"),

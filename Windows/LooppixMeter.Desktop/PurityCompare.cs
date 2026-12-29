@@ -24,8 +24,8 @@ sealed partial class MeterWindow {
     void CatchUp()=>Dispatcher.UIThread.Post(()=>{if(!waiting||Renaming||clicking)return;Refresh();if(IsVisible)PositionAtTray();});
     // Also for hiding and leaving the page: what was typed counts, as when clicking elsewhere.
     void LeaveRenaming(){clicking=false;if(Renaming)EndRename(true);else if(waiting)CatchUp();}
-    // An unknown place without a provider is named by its masked address in the core; that is an address too.
-    internal static string ShownName(PurityComparisonItem item)=>item.CustomName??(item.DefaultName==item.MaskedIp?"未知线路":item.DefaultName);
+    // An unknown place without a provider has no auto name in the core; never show even a masked address here.
+    internal static string ShownName(PurityComparisonItem item)=>item.CustomName??(item.HasAutoName?item.DefaultName:"未知线路");
     internal void BeginRename(PurityComparisonItem item){
         if(Renaming)EndRename(true);
         renaming=item.Id;Rebuild();if(nameBox is not {} box)return;
@@ -35,7 +35,10 @@ sealed partial class MeterWindow {
         if(renaming is not {} id||nameBox is not {} box)return;
         var typed=box.Text??"";var ring=box.IsFocused;renaming=null;nameBox=null;waiting=true;
         // Unchanged text stays the automatic name instead of becoming the user's own.
-        if(save&&M.PurityComparisons.FirstOrDefault(x=>x.Id==id) is {} item&&typed!=ShownName(item))M.RenamePurityComparison(id,typed);
+        if(save&&M.PurityComparisons.FirstOrDefault(x=>x.Id==id) is {} item){
+            var unchangedAuto=!item.HasCustomName&&(item.HasAutoName?typed==ShownName(item):typed=="");
+            if(!unchangedAuto)M.RenamePurityComparison(id,typed);
+        }
         // Finished by key: the keyboard goes back to the pencil. Otherwise it is wherever the user went.
         if(ring){focusKey="compare-rename-"+id;focusVisible=true;}
         CatchUp();
@@ -95,7 +98,7 @@ sealed partial class MeterWindow {
         // Line one: name, mark and result. The height is fixed, so that typing a name moves nothing.
         Control heading;
         if(editing){
-            nameBox=new TextBox{Text=name=="未知线路"&&!item.HasCustomName?"":name,PlaceholderText="给它起个名字",MaxLength=64,FontSize=12*font,Height=26,MinHeight=0,Padding=new Thickness(7,0),VerticalContentAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,8,0),ContextFlyout=null,SelectionForegroundBrush=Brushes.White};
+            nameBox=new TextBox{Text=!item.HasCustomName&&!item.HasAutoName?"":name,PlaceholderText="给它起个名字",MaxLength=64,FontSize=12*font,Height=26,MinHeight=0,Padding=new Thickness(7,0),VerticalContentAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,8,0),ContextFlyout=null,SelectionForegroundBrush=Brushes.White};
             AutomationProperties.SetName(nameBox,"名字，最多 16 个字");AutomationProperties.SetAutomationId(nameBox,"compare-name");
             nameBox.AddHandler(KeyDownEvent,(_,e)=>{if(e.Key is not (Key.Enter or Key.Escape))return;e.Handled=true;EndRename(e.Key==Key.Enter);},RoutingStrategies.Tunnel);
             nameBox.LostFocus+=(box,_)=>{if(ReferenceEquals(box,nameBox))EndRename(true);};
@@ -120,7 +123,7 @@ sealed partial class MeterWindow {
         // Line two: place, sites and delay, which wrap between the parts when the text is large.
         var facts=new WrapPanel{ItemSpacing=9,LineSpacing=1};
         void Fact(TextBlock t,string? tip=null){t.Background=Brushes.Transparent;t.MaxWidth=Width-44-24-ToolsWidth;if(tip is not null)ToolTip.SetTip(t,tip);facts.Children.Add(t);}
-        var place=item.Region=="未知"?"地区未知":item.Region;Fact(Ui.Text(app,place,10.5,color:secondary),place);
+        var place=item.RegionText??"地区未知";Fact(Ui.Text(app,place,10.5,color:secondary),place);
         if(item.Supported==false)Fact(Ui.Text(app,"不支持地区",10.5,true,GradeColor(PurityGrade.F,app.Dark)));
         var sites=$"{item.AnsweredSites}/{item.TotalSites} 通";Fact(Ui.Text(app,sites,10.5,color:secondary),$"{item.TotalSites} 个网站里有 {item.AnsweredSites} 个连得通");
         if(item.MedianLatencyMs is {} ms)Fact(Ui.Text(app,$"约 {ms} 毫秒",10.5,color:secondary),"只测了一次，会有波动");

@@ -73,9 +73,9 @@ sealed partial class SettingsWindow:Window {
         var notice=keyError??(state==PurityKeyState.Unreadable?"密钥读不出来，请清除后重填":null);
         if(keyNotice is not null){keyNotice.Text=notice??"";keyNotice.IsVisible=notice is not null;}
     }
-    Control Section(string title,params Control[] children){
+    Control Section(string id,string title,params Control[] children){
         var heading=Ui.Text(app,title,12,true,Ui.Secondary(app.Dark));heading.Margin=new Thickness(2,0,0,0);AutomationProperties.SetHeadingLevel(heading,2);
-        var card=Ui.Card(app,Stack(8,children),12);card.ClipToBounds=false;AutomationProperties.SetAutomationId(card,"group-"+title);return Stack(6,heading,card);
+        var card=Ui.Card(app,Stack(8,children),12);card.ClipToBounds=false;AutomationProperties.SetAutomationId(card,"group-"+id);return Stack(6,heading,card);
     }
     Control CodexSection(){
         codexStatus=Note(CodexStatus);
@@ -84,7 +84,7 @@ sealed partial class SettingsWindow:Window {
         var records=Ui.Outlined(app,"选择目录…","records-pick",async()=>{var items=await StorageProvider.OpenFolderPickerAsync(new(){Title="选择本机 Codex 记录目录（通常为用户目录下 .codex）",AllowMultiple=false});if(items.Count>0){P.RecordsPath=items[0].TryGetLocalPath();app.Controller.ChangeRecordsHome();}},"手动选择任务记录目录");
         var standard=Ui.Outlined(app,"恢复默认目录","records-auto",()=>{P.RecordsPath=null;app.Controller.ChangeRecordsHome();},"改回默认的任务记录目录");
         codexMore=More("Codex",Note("Codex 程序"),Pair(pick,auto),Note("任务记录目录（用于统计 Token）"),Pair(records,standard));
-        return Section("Codex",codexStatus,Pair(Ui.Outlined(app,"安装与登录指引 ↗","codex-guide",()=>Ui.OpenUrl("https://learn.chatgpt.com/docs/app/windows")),codexMore.Toggle),codexMore.Content);
+        return Section("Codex","Codex",codexStatus,Pair(Ui.Outlined(app,"安装与登录指引 ↗","codex-guide",()=>Ui.OpenUrl("https://learn.chatgpt.com/docs/app/windows")),codexMore.Toggle),codexMore.Content);
     }
     static Button Wide(Button b){b.HorizontalAlignment=HorizontalAlignment.Stretch;return b;}
     Control AntigravitySection(){
@@ -93,7 +93,7 @@ sealed partial class SettingsWindow:Window {
         var pick=Ui.Outlined(app,"选择 agy.exe…","agy-pick",async()=>{var items=await StorageProvider.OpenFilePickerAsync(new(){Title="选择 Antigravity 命令行程序（agy.exe）",AllowMultiple=false,FileTypeFilter=[new FilePickerFileType("Antigravity 命令行程序"){Patterns=["agy.exe"]}]});if(items.Count>0&&items[0].TryGetLocalPath() is {} path)app.Controller.SetAntigravityPath(path);},"手动选择 Antigravity 命令行程序");
         var auto=Ui.Outlined(app,"恢复自动查找","agy-auto",()=>app.Controller.SetAntigravityPath(null),"让软件自己查找 Antigravity");
         AutomationProperties.SetAutomationId(on,"agy-on");agyMore=More("Antigravity",Note("Antigravity 命令行程序"),Pair(pick,auto));
-        return Section("Antigravity",on,agyStatus,agyMore.Toggle,agyMore.Content);
+        return Section("Antigravity","Antigravity",on,agyStatus,agyMore.Toggle,agyMore.Content);
     }
     Control PuritySection(){
         keyInput=new TextBox{PasswordChar='●',MaxLength=128,FontSize=12*P.FontScale};AutomationProperties.SetName(keyInput,"proxycheck 密钥");AutomationProperties.SetAutomationId(keyInput,"key-input");
@@ -104,7 +104,7 @@ sealed partial class SettingsWindow:Window {
         save.MinWidth=keyClear.MinWidth=76;
         var status=Ui.Row(Ui.Text(app,"proxycheck 密钥（可不填）",11),keyStatus);
         ShowKeyStatus();
-        return Section("网络纯净度",
+        return Section("purity","网络纯净度",
             Ui.Wrapped(app,"不填也能检测，但 proxycheck.io 可能拒绝 VPN 或代理地址，这时会显示“无法判断”。密钥加密后只存在这台电脑，检测时才发给它。",11,Ui.Secondary(app.Dark)),
             status,keyNotice,keyInput,new StackPanel{Orientation=Orientation.Horizontal,Spacing=8,Children={save,keyClear}},
             Wide(Ui.Outlined(app,"去 proxycheck.io 免费注册 ↗","key-guide",()=>Ui.OpenUrl("https://proxycheck.io/"))));
@@ -122,8 +122,8 @@ sealed partial class SettingsWindow:Window {
         var show=new CheckBox{Content="托盘显示百分比",IsChecked=P.ShowPercentage,FontSize=12*P.FontScale};show.IsCheckedChanged+=(_,_)=>{P.ShowPercentage=show.IsChecked==true;Save();};ToolTip.SetTip(show,"在托盘图标上一直显示剩余百分比");
         var login=new CheckBox{Content="登录时启动",IsChecked=Startup.Enabled,FontSize=12*P.FontScale,IsEnabled=OperatingSystem.IsWindows()&&!Program.Preview};login.IsCheckedChanged+=(_,_)=>{try{Startup.Set(login.IsChecked==true);}catch{Ui.Dialog(app,"设置提示",Ui.Text(app,"启动项未能保存，请检查系统权限。",12)).Show();login.IsChecked=Startup.Enabled;}};ToolTip.SetTip(login,"登录 Windows 后自动启动");
         AutomationProperties.SetAutomationId(show,"tray-percent");AutomationProperties.SetAutomationId(login,"login-start");
-        body.Children.Add(UpdateHint());body.Children.Add(Section("常用",new StackPanel{Margin=new Thickness(0,-4),Children={show,login}}));
-        body.Children.Add(Section("外观",Appearance()));
+        body.Children.Add(UpdateHint());body.Children.Add(Section("general","常用",new StackPanel{Margin=new Thickness(0,-4),Children={show,login}}));
+        body.Children.Add(Section("appearance","外观",Appearance()));
         body.Children.Add(AlertSection());body.Children.Add(ClaudeSection());body.Children.Add(AntigravitySection());body.Children.Add(CodexSection());body.Children.Add(PuritySection());body.Children.Add(UpdateSection());
         body.Children.Add(Wide(Ui.Outlined(app,"退出 Looppix Meter","app-exit",app.Exit)));
         body.Children.Add(Ui.Wrapped(app,MeterVersion.Name+" Windows 测试版 · 非 OpenAI、Anthropic、Google 官方产品",10,Ui.Secondary(app.Dark)));
@@ -167,7 +167,7 @@ sealed partial class SettingsWindow:Window {
     Control Setting(string label,Control control)=>Ui.Row(Ui.Text(app,label,11),control);
     ComboBox Combo(string id,string name,string[] labels,int selected,Action<int> change){var c=new ComboBox{ItemsSource=labels,SelectedIndex=Math.Max(0,selected),MinWidth=150,MinHeight=28,Padding=new Thickness(10,3,0,3),FontSize=11*P.FontScale};AutomationProperties.SetName(c,name);AutomationProperties.SetAutomationId(c,id);c.SelectionChanged+=(_,_)=>{if(c.SelectedIndex>=0)change(c.SelectedIndex);};return c;}
     void ColorEditor(string title,string initial,Action<string> apply){_=CreateColorEditor(title,initial,apply).ShowDialog(this);}
-    internal Window CreateColorEditor(string title,string initial,Action<string> apply){var input=new TextBox{Text=initial,PlaceholderText="#199A61",MaxLength=7};var picker=new ColorView{Color=Color.Parse(initial),IsAlphaEnabled=false};picker.ColorChanged+=(_,_)=>input.Text=$"#{picker.Color.R:X2}{picker.Color.G:X2}{picker.Color.B:X2}";input.TextChanged+=(_,_)=>{if(Palette.Valid(input.Text))picker.Color=Color.Parse(input.Text!);};var error=Ui.Text(app,"拖动选择颜色，或输入十六进制颜色",11,color:Ui.Secondary(app.Dark));Window? w=null;var save=Ui.Button(app,"应用",()=>{var hex=input.Text?.Trim();if(!Palette.Valid(hex)){error.Text="格式应为 #199A61";return;}apply(hex!.ToUpperInvariant());w?.Close();});var preset=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8};foreach(var hex in new[]{"#199A61","#3478F6","#2B8A60","#54B985","#8DD5AA","#CDEBD7"}){var b=Ui.Button(app," ",()=>input.Text=hex);b.Width=28;b.Background=Ui.Brush(hex);ToolTip.SetTip(b,hex);AutomationProperties.SetName(b,hex);preset.Children.Add(b);}w=new Window{Title=title,Width=400,SizeToContent=SizeToContent.Height,CanResize=false,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=Ui.Brush(Ui.Surface(app.Dark)),Content=new StackPanel{Margin=new Thickness(20),Spacing=14,Children={Ui.Text(app,title,16,true),picker,preset,input,error,save}}};w.ActualThemeVariantChanged+=(_,_)=>{w.Background=Ui.Brush(Ui.Surface(app.Dark));error.Foreground=Ui.Brush(Ui.Secondary(app.Dark));if(w.Content is StackPanel content&&content.Children.FirstOrDefault() is TextBlock header)header.Foreground=Ui.Brush(Ui.Ink(app.Dark));};w.KeyDown+=(_,e)=>{if(e.Key==Key.Escape)w.Close();};Ui.Fit(w);return w;}
+    internal Window CreateColorEditor(string title,string initial,Action<string> apply){var input=new TextBox{Text=initial,PlaceholderText="#199A61",MaxLength=7};AutomationProperties.SetAutomationId(input,"color-hex");var picker=new ColorView{Color=Color.Parse(initial),IsAlphaEnabled=false};picker.ColorChanged+=(_,_)=>input.Text=$"#{picker.Color.R:X2}{picker.Color.G:X2}{picker.Color.B:X2}";input.TextChanged+=(_,_)=>{if(Palette.Valid(input.Text))picker.Color=Color.Parse(input.Text!);};var error=Ui.Text(app,"拖动选择颜色，或输入十六进制颜色",11,color:Ui.Secondary(app.Dark));Window? w=null;var save=Ui.Button(app,"应用",()=>{var hex=input.Text?.Trim();if(!Palette.Valid(hex)){error.Text="格式应为 #199A61";return;}apply(hex!.ToUpperInvariant());w?.Close();});AutomationProperties.SetAutomationId(save,"color-apply");var preset=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8};var swatches=new[]{"#199A61","#3478F6","#2B8A60","#54B985","#8DD5AA","#CDEBD7"};for(var i=0;i<swatches.Length;i++){var hex=swatches[i];var b=Ui.Button(app," ",()=>input.Text=hex);b.Width=28;b.Background=Ui.Brush(hex);ToolTip.SetTip(b,hex);AutomationProperties.SetName(b,hex);AutomationProperties.SetAutomationId(b,"color-preset-"+i);preset.Children.Add(b);}w=new Window{Title=title,Width=400,SizeToContent=SizeToContent.Height,CanResize=false,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=Ui.Brush(Ui.Surface(app.Dark)),Content=new StackPanel{Margin=new Thickness(20),Spacing=14,Children={Ui.Text(app,title,16,true),picker,preset,input,error,save}}};w.ActualThemeVariantChanged+=(_,_)=>{w.Background=Ui.Brush(Ui.Surface(app.Dark));error.Foreground=Ui.Brush(Ui.Secondary(app.Dark));if(w.Content is StackPanel content&&content.Children.FirstOrDefault() is TextBlock header)header.Foreground=Ui.Brush(Ui.Ink(app.Dark));};w.KeyDown+=(_,e)=>{if(e.Key==Key.Escape)w.Close();};Ui.Fit(w);return w;}
 }
 static class Startup {
     const string Key=@"Software\Microsoft\Windows\CurrentVersion\Run";

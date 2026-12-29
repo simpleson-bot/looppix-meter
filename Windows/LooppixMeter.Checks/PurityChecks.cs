@@ -27,7 +27,10 @@ static class PurityChecks {
             var r=clean with{CountryCode=code};
             check(r is {Score:46,Supported:false}&&r.Country.Any(c=>c is >='\u4e00' and <='\u9fff'),"unsupported "+code);
         }
-        check(clean is {Supported:null,Country:"未知",Warp:null,Score:96},"missing country and warp have no penalty");
+        check(clean is {Supported:null,CountryName:null,Country:"未知",Warp:null,Score:96},"missing country and warp have no penalty");
+        check(PurityText.CountryName(null) is null&&PurityText.CountryName("") is null&&PurityText.CountryName("ZZ") is null&&PurityText.ChineseCountry("ZZ")=="未知","missing or invalid country code returns null name");
+        var invalidCountry=clean with{CountryCode="ZZ",City="Tokyo",Region="Tokyo"};
+        check(invalidCountry.CountryName is null&&PurityText.Place(invalidCountry) is null&&PurityText.Region(invalidCountry)=="没查到","invalid country code suppresses place and region");
         var worst=clean with{Vpn=true,Proxy=true,Tor=true,Hosting=true,Compromised=true,Warp=true,CountryCode="CN",ExitCount=4};
         check(worst is {Score:10,Grade:PurityGrade.F}&&worst.Deductions.Select(d=>d.Points).SequenceEqual([50,32,30,24,24,8]),"sorted, no double VPN penalty and floor");
         check(PurityEvaluator.Limit(101)==99&&PurityEvaluator.Limit(99)==99&&PurityEvaluator.Limit(10)==10&&PurityEvaluator.Limit(9)==10,"limits");
@@ -35,13 +38,13 @@ static class PurityChecks {
             check(PurityText.GradeTitle(PurityEvaluator.Grade(n))==label,"grade "+n);
         check(PurityText.Flag(true)=="是"&&PurityText.Flag(false)=="否"&&PurityText.Flag(null)=="未知"&&
             (clean with{Vpn=null}).VpnOrProxy is null&&(clean with{Proxy=null,Vpn=true}).VpnOrProxy==true&&clean.VpnOrProxy==false,"three-state flags");
-        foreach(var (sample,label) in new[]{
-            (clean with{NetworkType=null},"没查到"),(clean with{NetworkType="Residential",Hosting=true},"家庭宽带"),(clean with{NetworkType="Wireless"},"家庭宽带"),
-            (clean with{NetworkType="Business"},"商业宽带"),(clean with{NetworkType="Business",Hosting=null},"没查到"),
-            (clean with{NetworkType="Business",Hosting=true},"机房线路"),(clean with{NetworkType="Hosting"},"机房线路"),
-            (clean with{NetworkType=null,Hosting=true},"机房线路"),(clean with{NetworkType="Other"},"其他线路"),
-            (clean with{ExitCount=2,NetworkType="Residential"},"多个出口轮换")
-        })check(sample.LineType==label,"line "+label);
+        foreach(var (sample,kind,label) in new[]{
+            (clean with{NetworkType=null},PurityLineKind.Unknown,"没查到"),(clean with{NetworkType="Residential",Hosting=true},PurityLineKind.Residential,"家庭宽带"),(clean with{NetworkType="Wireless"},PurityLineKind.Residential,"家庭宽带"),
+            (clean with{NetworkType="Business"},PurityLineKind.Business,"商业宽带"),(clean with{NetworkType="Business",Hosting=null},PurityLineKind.Unknown,"没查到"),
+            (clean with{NetworkType="Business",Hosting=true},PurityLineKind.Datacenter,"机房线路"),(clean with{NetworkType="Hosting"},PurityLineKind.Datacenter,"机房线路"),
+            (clean with{NetworkType=null,Hosting=true},PurityLineKind.Datacenter,"机房线路"),(clean with{NetworkType="Other"},PurityLineKind.Other,"其他线路"),
+            (clean with{ExitCount=2,NetworkType="Residential"},PurityLineKind.RotatingExits,"多个出口轮换")
+        })check(sample.LineKind==kind&&sample.LineType==label&&PurityText.LineType(kind)==label,"line "+kind+" "+label);
         Texts(check,clean);
         foreach(var bad in new[]{"::","::1","::ffff:8.8.8.8","2001:db8::1","2001:2::1","2002::1","3fff::1","3ffe::1","fc00::1","fd00::1","fe80::1","ff02::1","100::1","64:ff9b::1","[2606:4700::1]",V6+"%2",V6+"/64",V6+"::1"})
             check(!IpAddressValidator.TryParsePublic(bad,out _),"invalid or special IPv6 "+bad);
@@ -71,19 +74,19 @@ static class PurityChecks {
             (clean with{ExitCount=2},"有 2 个不同出口（−22）"),(clean with{ExitCount=4,Proxy=true},"识别为代理（−32），有 4 个不同出口（−30）"),
             (clean with{ExitCount=0},"出口无响应，请检查网络或节点"),(clean with{Vpn=null,Hosting=null},"出口一致，但没查到是不是 VPN 或机房，所以不打分。"),
             (clean with{Tor=null,Compromised=null,ExitCount=2},"有 2 个不同出口，也没查到这些标记：Tor、滥用记录，所以不打分。"),
-            (clean with{Vpn=null,Sites=[new("甲",null,null,"无响应")]},"有 1 个网站没响应，也没查到这些标记：VPN，所以不打分。"),
-            (clean with{Vpn=null,Hosting=null,ExitCount=2,Sites=[new("甲",null,null,"无响应")]},"有 2 个不同出口，有 1 个网站没响应，也没查到是不是 VPN 或机房，所以不打分。")
+            (clean with{Vpn=null,Sites=[new("甲",null,null,PuritySiteStatus.Silent)]},"有 1 个网站没响应，也没查到这些标记：VPN，所以不打分。"),
+            (clean with{Vpn=null,Hosting=null,ExitCount=2,Sites=[new("甲",null,null,PuritySiteStatus.Silent)]},"有 2 个不同出口，有 1 个网站没响应，也没查到是不是 VPN 或机房，所以不打分。")
         })check(PurityText.ResultDetail(sample)==text,"reason "+text);
         check(PurityText.ResultSpoken(clean with{Vpn=true,Hosting=true})=="识别为 VPN，扣 32 分；机房线路，扣 24 分","reason read out");
         // Missing answers come first and never replace the reasons. They cap the score at 89 and say so only when that counts.
-        PuritySite[] gaps=[new("甲",9,"JP","一致",true),new("乙",null,null,"无响应"),new("丙",null,null,"无响应")];
+        PuritySite[] gaps=[new("甲",9,"JP",PuritySiteStatus.SameExit,true),new("乙",null,null,PuritySiteStatus.Silent),new("丙",null,null,PuritySiteStatus.Silent)];
         var partial=clean with{Sites=gaps};var both=partial with{Vpn=true,Hosting=true};
         check(partial is {Score:89,Grade:PurityGrade.A,Deductions.Count:0}&&PurityText.ResultDetail(partial)=="有 2 个网站没响应，结果可能不完整（最高 89）"&&PurityText.ResultSpoken(partial)=="有 2 个网站没响应，结果可能不完整，最高 89 分","partial without deductions");
         check(both is {Score:40,Grade:PurityGrade.D}&&PurityText.ResultDetail(both)=="有 2 个网站没响应，结果可能不完整。识别为 VPN（−32），机房线路（−24）"&&
             PurityText.ResultSpoken(both)=="有 2 个网站没响应，结果可能不完整。识别为 VPN，扣 32 分；机房线路，扣 24 分","partial with deductions");
         PurityStep waiting=new("站"),silent=new("站",PurityStepState.Silent),answered=new("站",PurityStepState.Answered,9,"HK");
         check(PurityText.StepSpoken(waiting)=="站，等待中。"&&PurityText.StepSpoken(silent)=="站，无响应。"&&PurityText.StepSpoken(answered)=="站，延迟 9 毫秒，地区中国香港。"&&
-            PurityText.StepValue(answered with{CountryCode=null})=="没查到","running rows state delay and region only");
+            PurityText.StepValue(answered with{CountryCode=null})=="没查到"&&PurityText.StepValue(answered with{CountryCode="ZZ"})=="没查到","running rows state delay and region only");
         foreach(var (steps,text) in new (PurityStep[]?,string)[]{(null,"正在检测"),([waiting,answered],"正在检测"),([silent,silent],"正在检测"),([silent,answered],"正在查询线路标记")})
             check(PurityText.CheckingTitle(steps)==text,"checking headline "+text);
         foreach(var (vpn,proxy,text) in new (bool?,bool?,string)[]{(false,false,"未发现"),(true,false,"识别为 VPN"),(false,true,"识别为代理"),(true,true,"识别为 VPN 和代理"),(null,false,"没查到"),(null,null,"没查到"),(true,null,"识别为 VPN")})
@@ -94,16 +97,22 @@ static class PurityChecks {
         check(PurityText.Line(clean with{NetworkType="Residential",Hosting=true})=="家庭宽带 · 识别为机房线路"&&PurityText.Line(clean with{NetworkType="Hosting",Hosting=true})=="机房线路","hosting mark next to another line type");
         // S same exit, D different exit, U unsupported on the same exit, X unsupported on another, - silent.
         PuritySite Site(char c)=>c switch {
-            'S'=>new("站",10,"JP","一致",true),'D'=>new("站",10,"JP","出口不同",false),'U'=>new("站",10,"HK","不支持地区",true),
-            'X'=>new("站",10,"HK","不支持地区",false),_=>new("站",null,null,"无响应")
+            'S'=>new("站",10,"JP",PuritySiteStatus.SameExit,true),'D'=>new("站",10,"JP",PuritySiteStatus.DifferentExit,false),'U'=>new("站",10,"HK",PuritySiteStatus.UnsupportedRegion,true),
+            'X'=>new("站",10,"HK",PuritySiteStatus.UnsupportedRegion,false),_=>new("站",null,null,PuritySiteStatus.Silent)
         };
-        foreach(var (sites,exits,text) in new[]{("SSSSSS",1,"出口一致"),("UUUUUU",1,"出口一致"),("SSSSSD",2,"5 个一致"),("UUUUUX",2,"5 个一致"),("SSSUXD",3,"4 个一致"),
-            ("SSSSS-",1,"5 个一致，1 个无响应"),("SSSD--",2,"3 个一致，2 个无响应"),("S-----",1,"1 个有响应，5 个无响应"),("SD----",2,"2 个不同出口，4 个无响应"),("SDDDDD",6,"6 个不同出口"),("------",0,"无响应")})
-            check(PurityText.SiteSummary(clean with{ExitCount=exits,Sites=sites.Select(Site).ToArray()})==text,"site summary "+sites);
+        foreach(var (sites,exits,text,consistent) in new[]{("SSSSSS",1,"出口一致",true),("UUUUUU",1,"出口一致",true),("SSSSSD",2,"5 个一致",false),("UUUUUX",2,"5 个一致",false),("SSSUXD",3,"4 个一致",false),
+            ("SSSSS-",1,"5 个一致，1 个无响应",false),("SSSD--",2,"3 个一致，2 个无响应",false),("S-----",1,"1 个有响应，5 个无响应",false),("SD----",2,"2 个不同出口，4 个无响应",false),("SDDDDD",6,"6 个不同出口",false),("------",0,"无响应",false)}) {
+            var sample=clean with{ExitCount=exits,Sites=sites.Select(Site).ToArray()};
+            check(PurityText.SiteSummary(sample)==text&&sample.AllSitesConsistent==consistent,"site summary "+sites);
+        }
+        check(!clean.AllSitesConsistent&&PurityText.SiteSummary(clean)=="无响应","empty sites are never consistent");
         foreach(var (kind,value,spoken) in new[]{('S',"日本","站，延迟 10 毫秒，地区日本，出口一致。"),('D',"出口不同","站，延迟 10 毫秒，地区日本，出口不同。"),
             ('X',"不支持地区","站，延迟 10 毫秒，地区中国香港，不支持，出口不同。"),('-',"无响应","站，无响应。")})
             check(PurityText.SiteValue(Site(kind))==value&&PurityText.SiteSpoken(Site(kind))==spoken,"site row "+kind);
-        check(PurityText.SiteValue(new("站",9,null,"一致",true))=="没查到","site without a region");
+        var noCountrySite=new PuritySite("站",9,null,PuritySiteStatus.SameExit,true);
+        check(PurityText.SiteValue(noCountrySite)=="没查到"&&PurityText.SiteSpoken(noCountrySite)=="站，延迟 9 毫秒，地区没查到，出口一致。","site without a region");
+        check(PurityText.SiteStatus(PuritySiteStatus.SameExit)=="一致"&&PurityText.SiteStatus(PuritySiteStatus.DifferentExit)=="出口不同"&&
+            PurityText.SiteStatus(PuritySiteStatus.UnsupportedRegion)=="不支持地区"&&PurityText.SiteStatus(PuritySiteStatus.Silent)=="无响应","site status enum labels");
     }
 
     static async Task TotalTimeout(Action<bool,string> check) {
@@ -143,7 +152,7 @@ static class PurityChecks {
         check(calls==6&&service.Busy,"six parallel requests, duplicate check blocked");
         release.SetResult();await run;
         check(calls==7&&service.Result is {Score:96,Grade:PurityGrade.APlus,MaskedIp:"93.184.*.*",Country:"日本",Supported:true,Warp:false,
-            LineType:"家庭宽带"} r&&r.Sites.Select(t=>t.Name).SequenceEqual(Names)&&r.Sites.All(t=>t is {Status:"一致",LatencyMs:>=0,Country:"日本"}),"manual check with six same exits");
+            LineKind:PurityLineKind.Residential,LineType:"家庭宽带"} r&&r.Sites.Select(t=>t.Name).SequenceEqual(Names)&&r.Sites.All(t=>t is {Status:PuritySiteStatus.SameExit,LatencyMs:>=0,Country:"日本"}),"manual check with six same exits");
         now=now.AddSeconds(14);await service.CheckAsync();check(calls==7,"under 15 seconds");
         now=now.AddSeconds(1);await service.CheckAsync();check(calls==14,"15 seconds");
         service.Network(false);now=now.AddMinutes(1);await service.CheckAsync();
@@ -165,7 +174,7 @@ static class PurityChecks {
         }));
         var (_,result)=await mixed.CheckAsync("fake+&");
         check(result is {Ip:V6,MaskedIp:"2606:4700:*",ExitCount:2,Score:74,CountryCode:"US",Country:"美国",Warp:false}&&
-            result.Sites.Select(t=>t.Status).SequenceEqual(["一致","出口不同","不支持地区","出口不同","无响应","无响应"]),"IPv6/IPv4 tie uses first in list, not fastest, 2xx and lookup country priority");
+            result.Sites.Select(t=>t.Status).SequenceEqual([PuritySiteStatus.SameExit,PuritySiteStatus.DifferentExit,PuritySiteStatus.UnsupportedRegion,PuritySiteStatus.DifferentExit,PuritySiteStatus.Silent,PuritySiteStatus.Silent]),"IPv6/IPv4 tie uses first in list, not fastest, 2xx and lookup country priority");
         check(result!.Sites.Select(t=>t.SameExit).SequenceEqual(new bool?[]{true,false,true,false,null,null})&&PurityText.SiteSummary(result)=="2 个一致，2 个无响应","unsupported region still counts as the same exit");
         foreach(var (warp,enabled) in new (string,bool?)[]{("oFf",false),("on",true),("plus",true),("",null)}) {
             using var client=new PurityClient(new FakeHandler((req,_)=>{
@@ -197,7 +206,7 @@ static class PurityChecks {
         }));
         var (state,empty)=await none.CheckAsync(null);
         check(queries==0&&state==PurityState.Ready&&empty is {Score:20,Grade:PurityGrade.F,Ip:null,ExitCount:0,Sites.Count:6}&&
-            empty.Sites.All(t=>t.Status=="无响应")&&PurityText.ResultDetail(empty)=="出口无响应，请检查网络或节点","all failed never query proxycheck");
+            empty.Sites.All(t=>t.Status==PuritySiteStatus.Silent)&&PurityText.ResultDetail(empty)=="出口无响应，请检查网络或节点","all failed never query proxycheck");
         using var slow=new PurityClient(new FakeHandler(async (req,ct)=>{
             if(req.RequestUri!.Host=="proxycheck.io")return Reply(Lookup());
             if(req.RequestUri.Host==Hosts[0])await Task.Delay(Timeout.Infinite,ct);
@@ -205,8 +214,8 @@ static class PurityChecks {
         }));
         var timer=System.Diagnostics.Stopwatch.StartNew();
         var (_,partial)=await slow.CheckAsync(null);
-        check(timer.Elapsed.TotalSeconds is >=4.8 and <8&&partial is {Score:89}&&partial.Sites[0].Status=="无响应"&&
-            partial.Sites.Skip(1).All(s=>s.Status=="一致"),"five-second site timeout, 64 KiB accepted, partial success");
+        check(timer.Elapsed.TotalSeconds is >=4.8 and <8&&partial is {Score:89}&&partial.Sites[0].Status==PuritySiteStatus.Silent&&
+            partial.Sites.Skip(1).All(s=>s.Status==PuritySiteStatus.SameExit),"five-second site timeout, 64 KiB accepted, partial success");
     }
 
     static void PlaceTexts(Action<bool,string> check) {
