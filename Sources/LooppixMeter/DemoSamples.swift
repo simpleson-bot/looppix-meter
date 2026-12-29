@@ -32,8 +32,8 @@ extension ClaudeUsageState {
     // More than two weeks, so that the weekly report has something to compare with.
     static func sample(now: Date = Date(), days: Int = 16, skipped: Int = 0) -> ClaudeUsageState {
         let projects: [(String, Int64)] = [
-            ("/Projects/Looppix Meter", 41), ("/Projects/内部工具", 26), ("/Projects/品牌官网", 17),
-            ("/Projects/名字特别长的客户项目-2026-整站重构与内容迁移", 9), ("/Projects/文档整理", 7)
+            ("/Projects/Looppix Meter", 41), (I18n.t("mac.demo.tools"), 26), (I18n.t("mac.demo.site"), 17),
+            (I18n.t("mac.demo.long"), 9), (I18n.t("mac.demo.docs"), 7)
         ]
         let weights: [Int64] = [60, 100, 45, 80, 30, 70, 55]
         let calendar = Calendar.current, today = calendar.startOfDay(for: now)
@@ -53,7 +53,7 @@ extension ClaudeUsageState {
 extension PurityResult {
     static func sample(_ grade: PurityGrade, now: Date = Date()) -> PurityResult {
         var sample = PurityResult(ip: "203.0.113.24", checkedAt: now, proxyCountryCode: "JP",
-                                  region: "Tokyo", city: "Tokyo", provider: "示例宽带", networkType: "Residential",
+                                  region: "Tokyo", city: "Tokyo", provider: I18n.t("demo.isp.broadband"), networkType: "Residential",
                                   proxy: false, vpn: false, tor: false, hosting: false, compromised: false, warp: false)
         switch grade {
         case .aPlus: break
@@ -69,7 +69,7 @@ extension PurityResult {
     // One clean line in the given country, unless a flag says otherwise.
     static func sample(country: String, region: String?, city: String?, network: String = "Residential", vpn: Bool = false, hosting: Bool = false) -> PurityResult {
         PurityResult(ip: "203.0.113.24", checkedAt: Date(), proxyCountryCode: country, region: region, city: city,
-                     provider: hosting ? "示例主机商" : "示例宽带", networkType: network,
+                     provider: hosting ? I18n.t("demo.isp.host") : I18n.t("demo.isp.broadband"), networkType: network,
                      proxy: false, vpn: vpn, tor: false, hosting: hosting, compromised: false, warp: false)
     }
     // Sites listed in silent never answered; seen replaces the country they report. Follows the rules of a real check.
@@ -78,8 +78,8 @@ extension PurityResult {
         let status: PuritySiteStatus = PurityEvaluator.supported(code) == false ? .unsupported : .same
         var filled = self
         filled.sites = PurityClient.targets.enumerated().map { index, target in
-            if silent.contains(index) { return PuritySite(name: target.name, latencyMs: nil, countryCode: nil, status: .silent) }
-            return PuritySite(name: target.name, latencyMs: 65 + index * 10, countryCode: code, status: status, sameExit: true)
+            if silent.contains(index) { return PuritySite(name: target.name, latencyMs: nil, countryCode: nil, status: .silent, targetIndex: index) }
+            return PuritySite(name: target.name, latencyMs: 65 + index * 10, countryCode: code, status: status, sameExit: true, targetIndex: index)
         }
         return PurityEvaluator.checkPlace(filled)
     }
@@ -122,9 +122,9 @@ enum PurityScene: String, CaseIterable {
     static var halfway: [PurityStep] {
         PurityClient.targets.enumerated().map { index, target in
             switch index {
-            case 0, 4: return PurityStep(name: target.name, state: .answered, latencyMs: 65 + index * 10, countryCode: "JP")
-            case 3: return PurityStep(name: target.name, state: .silent)
-            default: return PurityStep(name: target.name)
+            case 0, 4: return PurityStep(name: target.name, state: .answered, latencyMs: 65 + index * 10, countryCode: "JP", targetIndex: index)
+            case 3: return PurityStep(name: target.name, state: .silent, targetIndex: index)
+            default: return PurityStep(name: target.name, targetIndex: index)
             }
         }
     }
@@ -140,9 +140,9 @@ enum UpdateScene: String, CaseIterable {
         switch self {
         case .available: model.updates.simulate(.available)
         case .long:
-            let lines = (1...24).map { "\($0). 模拟的更新说明，用来看文字很长时能不能自己滚动。" }
+            let lines = (1...24).map { I18n.f("mac.demo.notes", ["n": $0]) }
             // Must stay plain text: neither bold nor a link.
-            model.previewUpdateNotes = "**不是粗体** [不是链接](https://example.com)\n" + lines.joined(separator: "\n")
+            model.previewUpdateNotes = I18n.t("mac.demo.literal") + lines.joined(separator: "\n")
             model.updates.simulate(.available)
         case .later:
             model.updates.simulate(.available)
@@ -213,7 +213,7 @@ enum PanelScene: String, CaseIterable {
         model.applyPreview(.green)
         model.claudeUsage = records
         // Only with a path of its own does a program that is gone keep its page.
-        if self == .missing { model.claudePath = "/Applications/示例/claude" }
+        if self == .missing { model.claudePath = I18n.t("mac.demo.binary") }
         switch self {
         case .codex: model.selectTool(.codex)
         case .codexPartial: model.usageDistribution.partial = true; model.selectTool(.codex)
@@ -229,7 +229,7 @@ enum PanelScene: String, CaseIterable {
     // Something from last month, nothing in the last seven days.
     private static func quiet(_ now: Date) -> ClaudeUsageState {
         let day = Calendar.current.date(byAdding: .day, value: -20, to: Calendar.current.startOfDay(for: now)) ?? now
-        let row = ClaudeProjectDay(day: day, project: "/Projects/文档整理", tokens: ClaudeTokens(uncached: 1_000, output: 500), messages: 3)
+        let row = ClaudeProjectDay(day: day, project: I18n.t("mac.demo.docs"), tokens: ClaudeTokens(uncached: 1_000, output: 500), messages: 3)
         return ClaudeUsageState(result: ClaudeUsageResult(rows: [row], files: 1), indexedAt: now)
     }
     @MainActor private static func empty(searching: Bool) -> MeterModel {
@@ -250,7 +250,7 @@ enum CompareScene: String, CaseIterable {
         let lines = CompareScene.lines()
         let shown = self == .one ? Array(lines.prefix(1)) : lines
         for line in shown { model.comparison.record(line) }
-        if self != .one, let second = model.comparison.items.dropFirst().first { model.comparison.rename(second.id, name: "公司备用线路") }
+        if self != .one, let second = model.comparison.items.dropFirst().first { model.comparison.rename(second.id, name: I18n.t("mac.demo.route")) }
         model.comparisonItems = model.comparison.items
         model.comparisonOpen = self == .open || self == .rename
         if self == .rename, let first = model.comparisonItems.first { model.beginRename(first) }
@@ -260,7 +260,7 @@ enum CompareScene: String, CaseIterable {
     static func lines(now: Date = Date()) -> [PurityResult] {
         func line(_ last: Int, _ country: String, _ region: String?, _ city: String?, vpn: Bool = false, hosting: Bool = false) -> PurityResult {
             PurityResult(ip: "203.0.113.\(last)", checkedAt: now, proxyCountryCode: country, region: region, city: city,
-                         provider: hosting ? "示例主机商" : "示例宽带", networkType: hosting ? "Hosting" : "Residential",
+                         provider: hosting ? I18n.t("demo.isp.host") : I18n.t("demo.isp.broadband"), networkType: hosting ? "Hosting" : "Residential",
                          proxy: false, vpn: vpn, tor: false, hosting: hosting, compromised: false, warp: false)
         }
         return [

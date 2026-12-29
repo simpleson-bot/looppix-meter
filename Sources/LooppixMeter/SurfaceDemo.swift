@@ -27,14 +27,14 @@ final class SurfaceReferenceView: NSView {
         preview.frostTransparency = FrostTransparency.defaultValue
         let host = ClearMeterHost(rootView: FrostControls(model: preview))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "磨砂透明度 · 控件实测（模拟数据）"
+        window.title = I18n.t("mac.demo.frost")
         window.appearance = NSAppearance(named: theme == "light" ? .aqua : .darkAqua)
         window.contentView = host; window.isReleasedWhenClosed = false
         window.center(); window.makeKeyAndOrderFront(nil)
         return window
     }
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 522), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-    window.title = "Looppix Meter · 背景对照（模拟数据／窗口内材质检查）"
+    window.title = I18n.t("mac.demo.surface")
     window.appearance = NSAppearance(named: theme == "light" ? .aqua : .darkAqua)
     let reference = SurfaceReferenceView(frame: window.contentView!.bounds)
     window.contentView = reference

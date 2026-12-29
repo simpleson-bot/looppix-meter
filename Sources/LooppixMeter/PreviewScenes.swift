@@ -13,7 +13,7 @@ import MeterCore
     }
     // Without a size the view gets its natural one.
     func save<Content: View>(_ content: Content, theme: String, name: String, size: CGSize? = nil) {
-        let view = content.environment(\.colorScheme, theme == "dark" ? .dark : .light).environment(\.controlActiveState, .key)
+        let view = content.environment(\.locale, I18n.current.locale).environment(\.colorScheme, theme == "dark" ? .dark : .light).environment(\.controlActiveState, .key)
         let host = NSHostingView(rootView: view)
         host.frame = CGRect(origin: .zero, size: size ?? host.fittingSize)
         metrics[theme + "-" + name] = ["width": Double(host.frame.width), "height": Double(host.frame.height)]
@@ -141,8 +141,8 @@ enum SettingsScene: String, CaseIterable {
         }
         switch self {
         case .advanced:
-            model.claudePath = "/Users/示例/一个很长的文件夹名/tools/claude-code/bin/claude"
-            model.claudeFolder = "/Users/示例/claude-config"
+            model.claudePath = I18n.t("mac.demo.path")
+            model.claudeFolder = I18n.t("mac.demo.config")
             model.applyPreviewSettings(folderUsable: false)
             model.openAdvanced = Set(QuotaToolId.allCases)
         case .denied: model.applyPreviewSettings(notificationsDenied: true)
@@ -167,7 +167,7 @@ enum AnalysisScene: String, CaseIterable {
         analysis.tool = self == .codexKept ? .codex : .claude
         switch self {
         case .project: analysis.selectedProject = "/Projects/Looppix Meter"
-        case .kept, .codexKept: analysis.selectedProject = "/Projects/旧项目"
+        case .kept, .codexKept: analysis.selectedProject = I18n.t("mac.demo.old")
         default: break
         }
         return (analysis, model)

@@ -46,6 +46,7 @@ struct MeterPanel: View {
         }
         .frame(width: model.panelWidth)
         .background(MeterBackdrop(style: model.backgroundStyle, transparency: model.frostTransparency))
+        .environment(\.locale, I18n.current.locale)
         .preferredColorScheme(model.appearance == "dark" ? .dark : model.appearance == "light" ? .light : nil)
     }
     private var quotaPage: some View {
@@ -95,13 +96,13 @@ struct MeterPanel: View {
                 Spacer()
                 if model.stillLooking { ProgressView().controlSize(.small) }
             }
-            Text(model.stillLooking ? "正在查找可用的工具" : "没有找到可用的工具").font(.system(size: model.scaled(20), weight: .medium))
-            explain(model.stillLooking ? "正在查找 Claude Code、Antigravity 和 Codex。" : MeterModel.nothingFoundText)
+            Text(model.stillLooking ? I18n.t("panel.empty.lookingTitle") : I18n.t("panel.empty.noneTitle")).font(.system(size: model.scaled(20), weight: .medium))
+            explain(model.stillLooking ? I18n.t("panel.empty.lookingBody") : MeterModel.nothingFoundText)
             if model.nothingFound {
-                link("打开设置") { model.showSettings() }
-                link("Claude Code 安装说明 ↗") { model.openGuide(.claude) }
-                link("Antigravity 安装说明 ↗") { model.openGuide(.antigravity) }
-                link("Codex 安装说明 ↗") { model.openGuide(.codex) }
+                link(I18n.t("panel.empty.openSettings")) { model.showSettings() }
+                link(I18n.t("panel.empty.guideClaude")) { model.openGuide(.claude) }
+                link(I18n.t("panel.empty.guideAgy")) { model.openGuide(.antigravity) }
+                link(I18n.t("panel.empty.guideCodex")) { model.openGuide(.codex) }
             }
         }.frame(minHeight: 144, alignment: .top).padding(.bottom, 6)
     }
@@ -116,7 +117,7 @@ struct MeterPanel: View {
     private func codexSections(stretch: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if state.isQuota, let quota = model.snapshot?.tightest {
-                hero(quota, state: state, caption: "当前关注 · \(quota.label) · \(quota.periodText)")
+                hero(quota, state: state, caption: I18n.f("panel.focus.codex", ["label": quota.label, "period": quota.periodText]))
             } else { emptyHero(state, tool: .codex, detail: state.detail(for: .codex), busy: model.isRefreshing) }
             if let snapshot = model.snapshot, !snapshot.windows.isEmpty {
                 if stretch { Spacer(minLength: 0) }
@@ -151,12 +152,12 @@ struct MeterPanel: View {
                     Text(group.title).font(.system(size: model.scaled(10.5), weight: .medium)).foregroundStyle(MeterInk.secondary(scheme))
                     Spacer()
                     if index == 0 {
-                        Text(live ? "剩余" : "上次读取 · 仅供参考").font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme))
+                        Text(live ? I18n.t("panel.limits.remainingCol") : I18n.t("panel.limits.previous")).font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme))
                     }
                 }.frame(height: 18).padding(.bottom, 6)
                 VStack(spacing: 8) {
                     ForEach(group.windows) { quota in
-                        quotaRow(quota, tool: .antigravity, title: quota.periodText, live: live, reset: quota.resetsAt == nil ? "尚未开始计时" : resetText(quota))
+                        quotaRow(quota, tool: .antigravity, title: quota.periodText, live: live, reset: quota.resetsAt == nil ? I18n.t("quota.reset.notStarted") : resetText(quota))
                     }
                 }.padding(10).background(card).clipShape(RoundedRectangle(cornerRadius: 12))
                  .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(MeterInk.separator(scheme).opacity(0.6), lineWidth: 0.5))
@@ -182,7 +183,7 @@ struct MeterPanel: View {
     private func toolTab(_ tool: QuotaToolStatus) -> some View {
         let selected = tool.id == model.visibleTool
         var status = tool.statusTitle
-        if tool.state.isQuota, let quota = tool.snapshot?.tightest { status += "，最低剩余 " + quota.percentageText + "%" }
+        if tool.state.isQuota, let quota = tool.snapshot?.tightest { status += I18n.t("mac.minimum") + quota.percentageText + "%" }
         return Button { model.selectTool(tool.id) } label: {
             HStack(spacing: 7) {
                 Circle().fill(tool.state.isQuota ? tint(tool.state) : Color.secondary).frame(width: 6, height: 6).accessibilityHidden(true)
@@ -191,8 +192,8 @@ struct MeterPanel: View {
             }.frame(maxWidth: .infinity).frame(height: 26)
              .background(selected ? Color.primary.opacity(0.1) : Color.clear)
              .clipShape(RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(tool.name + "：" + status)
-         .accessibilityLabel(tool.name + "，" + status).accessibilityValue(selected ? "已选中" : "未选中")
+        }.buttonStyle(.plain).help(tool.name + I18n.t("mac.colon") + status)
+         .accessibilityLabel(tool.name + I18n.t("purity.detail.deductionSep") + status).accessibilityValue(selected ? I18n.t("mac.selected") : I18n.t("mac.unselected"))
     }
     private var usageDistributionCard: some View {
         DistributionCard(model: model, tool: .codex, distribution: model.usageDistribution)
@@ -208,15 +209,15 @@ struct MeterPanel: View {
             HStack(spacing: 6) {
                 if !model.toolTabsVisible {
                     Text(verbatim: model.nothingFound || model.stillLooking ? "" : model.visibleTool.displayName.uppercased()).font(.system(size: model.scaled(9.5), weight: .semibold)).tracking(1)
-                        .foregroundStyle(MeterInk.secondary(scheme)).fixedSize()
+                        .foregroundStyle(MeterInk.secondary(scheme)).lineLimit(1).minimumScaleFactor(0.72)
                 }
                 Button { model.openPurityPage() } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "shield").font(.system(size: model.scaled(10.5), weight: .medium)).accessibilityHidden(true)
-                        Text("网络").font(.system(size: model.scaled(11)))
+                        Text(I18n.t("panel.network")).font(.system(size: model.scaled(11)))
                     }.fixedSize().padding(.horizontal, 7).frame(height: 22)
                      .background(Color.primary.opacity(0.055)).clipShape(Capsule()).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("网络纯净度").accessibilityLabel("网络纯净度")
+                }.buttonStyle(.plain).help(I18n.t("panel.network.help")).accessibilityLabel(I18n.t("panel.network.help"))
                 RefreshButton(model: model, tool: model.visibleTool)
             }
         }.padding(.horizontal, 22).frame(height: MeterLayout.headerHeight)
@@ -230,13 +231,13 @@ struct MeterPanel: View {
                 }.foregroundStyle(tint(state)).padding(.horizontal, 7).frame(height: 20)
                  .background { MeterInk.surface(scheme).overlay(tint(state).opacity(0.09)) }.clipShape(Capsule())
                 Spacer()
-                if model.isPreview { Text("设计预览").font(.system(size: model.scaled(9))).foregroundStyle(MeterInk.muted(scheme)) }
+                if model.isPreview { Text(I18n.t("mac.design")).font(.system(size: model.scaled(9))).foregroundStyle(MeterInk.muted(scheme)) }
             }.frame(height: 18)
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text(quota.percentageText).font(.system(size: MeterLayout.amountSize(for: model.textSize), weight: .light, design: .rounded)).tracking(-1.5).monospacedDigit()
                 Text("%").font(.system(size: model.scaled(25), weight: .light)).foregroundStyle(MeterInk.secondary(scheme))
                 Spacer()
-                Text("剩余").font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme)).padding(.bottom, 4)
+                Text(I18n.t("panel.left")).font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme)).padding(.bottom, 4)
             }.frame(height: 78).padding(.top, 2)
             Text(caption)
                 .font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme)).lineLimit(1).frame(height: 20, alignment: .leading).padding(.top, 1)
@@ -261,7 +262,7 @@ struct MeterPanel: View {
             HStack {
                 Image(systemName: stateSymbol(state)).font(.system(size: model.scaled(25), weight: .light)).foregroundStyle(MeterInk.secondary(scheme)).accessibilityHidden(true)
                 Spacer()
-                if model.isPreview { Text("设计预览").font(.system(size: model.scaled(9))).foregroundStyle(MeterInk.muted(scheme)) }
+                if model.isPreview { Text(I18n.t("mac.design")).font(.system(size: model.scaled(9))).foregroundStyle(MeterInk.muted(scheme)) }
                 if busy { ProgressView().controlSize(.small) }
             }
             Text(state.title(for: tool)).font(.system(size: model.scaled(22), weight: .medium)).fixedSize(horizontal: false, vertical: true)
@@ -272,18 +273,18 @@ struct MeterPanel: View {
     @ViewBuilder private func nextSteps(_ state: MeterState, tool: QuotaToolId) -> some View {
         switch (state, tool) {
         case (.login, .codex):
-            link("打开 Codex 登录 ↗") { model.openCodex() }
+            link(I18n.t("mac.loginCodex")) { model.openCodex() }
         case (.missing, .codex):
-            link("打开设置") { model.showSettings(at: .codex) }
-            link("安装或打开 Codex ↗") { model.openCodex() }
+            link(I18n.t("panel.empty.openSettings")) { model.showSettings(at: .codex) }
+            link(I18n.t("mac.installCodex")) { model.openCodex() }
         case (.login, _):
             LoginRetryButton(model: model, tool: tool)
-            link("安装与登录说明 ↗") { model.openGuide(tool) }
+            link(I18n.t("panel.empty.installAndSignIn")) { model.openGuide(tool) }
         case (.missing, _):
-            link("打开设置") { model.showSettings(at: tool == .claude ? .claude : .antigravity) }
-            link("安装与登录说明 ↗") { model.openGuide(tool) }
+            link(I18n.t("panel.empty.openSettings")) { model.showSettings(at: tool == .claude ? .claude : .antigravity) }
+            link(I18n.t("panel.empty.installAndSignIn")) { model.openGuide(tool) }
         case (.updateRequired, _):
-            link("安装与登录说明 ↗") { model.openGuide(tool) }
+            link(I18n.t("panel.empty.installAndSignIn")) { model.openGuide(tool) }
         default:
             EmptyView()
         }
@@ -291,9 +292,9 @@ struct MeterPanel: View {
     private func quotaList(_ snapshot: UsageSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(state.isQuota ? "额度明细" : "上次读取 · 仅供参考").font(.system(size: model.scaled(10), weight: .medium)).foregroundStyle(MeterInk.secondary(scheme))
+                Text(state.isQuota ? I18n.t("panel.limits.heading") : I18n.t("panel.limits.previous")).font(.system(size: model.scaled(10), weight: .medium)).foregroundStyle(MeterInk.secondary(scheme))
                 Spacer()
-                Text("剩余").font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.muted(scheme))
+                Text(I18n.t("panel.limits.remainingCol")).font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.muted(scheme))
             }.frame(height: 18).padding(.bottom, 6)
             ScrollView {
                 VStack(spacing: 12) {
@@ -338,33 +339,33 @@ struct MeterPanel: View {
     private func forecastText(_ forecast: QuotaForecast) -> some View {
         ViewThatFits(in: .horizontal) {
             Text(forecast.full).lineLimit(1).fixedSize()
-            Text(forecast.brief).lineLimit(1).fixedSize()
+            Text(forecast.brief).lineLimit(1).minimumScaleFactor(0.78)
         }.foregroundStyle(tint(.yellow)).help(forecast.help).accessibilityLabel(forecast.full)
     }
     private func resetCredits(_ snapshot: UsageSnapshot) -> some View {
         Button { model.resetDetailsVisible.toggle() } label: {
             HStack(spacing: 7) {
-                Text("重置机会").font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme))
+                Text(I18n.t("panel.resets.title")).font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme))
                 Spacer()
                 if let count = snapshot.resetCredits?.availableCount {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         Text("\(count)").font(.system(size: model.scaled(26), weight: .semibold, design: .rounded)).monospacedDigit()
-                        Text("次").font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme))
+                        Text(I18n.t("panel.resets.unit")).font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme))
                     }
                 } else {
-                    Text("暂未提供").font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme))
+                    Text(I18n.t("mac.unavailable")).font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme))
                 }
                 Text("›").font(.system(size: model.scaled(13))).foregroundStyle(MeterInk.secondary(scheme))
             }.frame(height: MeterLayout.resetHeight).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(state.isQuota ? Color.primary : Color.secondary)
-        .help("这里只能查看，不会使用\n" + resetExpiryText(snapshot))
-        .accessibilityLabel("重置机会，" + (snapshot.resetCredits?.availableCount.map { "\($0) 次" } ?? "次数未知") + "，查看到期时间")
+        .help(I18n.t("mac.resets.help") + resetExpiryText(snapshot))
+        .accessibilityLabel(I18n.t("mac.resets.name") + (snapshot.resetCredits?.availableCount.map { I18n.f("mac.resets.count", ["n": $0]) } ?? I18n.t("mac.resets.unknown")) + I18n.t("mac.resets.more"))
         .popover(isPresented: $model.resetDetailsVisible) {
             VStack(alignment: .leading, spacing: 9) {
-                Text("重置机会").font(.system(size: model.scaled(12), weight: .semibold))
-                Text("这里只能查看，不会使用").font(.system(size: model.scaled(11)))
+                Text(I18n.t("panel.resets.title")).font(.system(size: model.scaled(12), weight: .semibold))
+                Text(I18n.t("mac.resets.readOnly")).font(.system(size: model.scaled(11)))
                 Text(resetExpiryText(model.snapshot ?? snapshot))
                     .font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme))
                     .fixedSize(horizontal: false, vertical: true)
@@ -372,107 +373,93 @@ struct MeterPanel: View {
         }
     }
     private func resetExpiryText(_ snapshot: UsageSnapshot) -> String {
-        let prefix = state.isQuota ? "" : "上次读取 · "
-        if snapshot.resetCredits?.availableCount == 0 { return prefix + "当前没有可用重置" }
-        guard let credits = snapshot.resetCredits else { return prefix + "账号暂未提供重置机会信息" }
-        guard !credits.knownExpirations.isEmpty else { return prefix + "到期时间未提供" }
-        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "zh_CN"); formatter.dateFormat = "M月d日 HH:mm"
+        let prefix = state.isQuota ? "" : I18n.t("mac.lastRead")
+        if snapshot.resetCredits?.availableCount == 0 { return prefix + I18n.t("mac.resets.none") }
+        guard let credits = snapshot.resetCredits else { return prefix + I18n.t("mac.resets.notGiven") }
+        guard !credits.knownExpirations.isEmpty else { return prefix + I18n.t("panel.resets.itemNoDate") }
         var lines = credits.knownExpirations.prefix(8).enumerated().map { index, date -> String in
-            guard let date else { return "第\(index + 1)次 · 到期时间未提供" }
-            return "第\(index + 1)次 · " + formatter.string(from: date) + (date <= Date() ? " 已到期，请刷新核对" : " 到期")
+            guard let date else { return I18n.f("mac.resets.missing", ["n": index + 1]) }
+            return I18n.f("mac.resets.item", ["n": index + 1]) + I18n.dateTime(date) + (date <= Date() ? I18n.t("panel.resets.itemExpired") : I18n.t("panel.resets.itemExpires"))
         }
-        if let count = credits.availableCount, count > credits.knownExpirations.count { lines.append("其余机会的到期时间未提供") }
-        if credits.knownExpirations.count > 8 { lines.append("仅显示前 8 项到期详情") }
+        if let count = credits.availableCount, count > credits.knownExpirations.count { lines.append(I18n.t("mac.resets.remaining")) }
+        if credits.knownExpirations.count > 8 { lines.append(I18n.t("mac.resets.limit")) }
         return prefix + lines.joined(separator: "\n")
     }
     private var footer: some View {
         HStack(spacing: 0) {
             Menu {
-                Menu("外观设置") {
-                    Picker("文字大小", selection: $model.textSizeRaw) {
+                Menu(I18n.t("mac.appearance")) {
+                    Picker(I18n.t("settings.appearance.fontSize"), selection: $model.textSizeRaw) {
                         ForEach(MeterTextSize.allCases, id: \.rawValue) { size in
                             Text(size.title).tag(size.rawValue)
                         }
                     }
-                    Menu("额度充足时的颜色") {
-                        Picker("预设颜色", selection: $model.accentHex) {
-                            Text("Looppix 绿").tag("#199A61")
-                            Text("海蓝").tag("#3478F6")
-                            Text("青色").tag("#00A6B0")
-                            Text("紫色").tag("#9B69E8")
+                    Menu(I18n.t("settings.appearance.accent")) {
+                        Picker(I18n.t("mac.colors"), selection: $model.accentHex) {
+                            Text(I18n.t("mac.green")).tag("#199A61")
+                            Text(I18n.t("mac.blue")).tag("#3478F6")
+                            Text(I18n.t("mac.teal")).tag("#00A6B0")
+                            Text(I18n.t("mac.purple")).tag("#9B69E8")
                         }.pickerStyle(.inline)
-                        Button("自定义颜色…") { model.chooseAccent() }
+                        Button(I18n.t("mac.custom")) { model.chooseAccent() }
                     }
-                    Menu("Token 分布配色") {
-                        Picker("配色方案", selection: $model.usagePaletteRaw) {
+                    Menu(I18n.t("settings.appearance.palette")) {
+                        Picker(I18n.t("mac.palette"), selection: $model.usagePaletteRaw) {
                             ForEach(UsageColorScheme.allCases, id: \.rawValue) { palette in
                                 Text(palette.title).tag(palette.rawValue)
                             }
                         }.pickerStyle(.inline)
                         Divider()
                         ForEach(0..<4, id: \.self) { index in
-                            Button("自定义第\(index + 1)项颜色…") { model.chooseUsageColor(index: index) }
+                            Button(I18n.f("mac.customItem", ["n": index + 1])) { model.chooseUsageColor(index: index) }
                         }
                         Divider()
-                        Button("恢复默认绿色") { model.resetUsageColors() }
+                        Button(I18n.t("mac.resetGreen")) { model.resetUsageColors() }
                     }
-                    Button("背景与透明度…") {
+                    Button(I18n.t("mac.frost.menu")) {
                         model.resetDetailsVisible = false
                         DispatchQueue.main.async { model.frostControlsVisible = true }
-                    }.help("统一设置背景材质与透明程度")
-                    Picker("深浅模式", selection: $model.appearance) {
-                        Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("深色").tag("dark")
+                    }.help(I18n.t("mac.frost.menuHelp"))
+                    Picker(I18n.t("settings.appearance.theme"), selection: $model.appearance) {
+                        Text(I18n.t("settings.appearance.languageSystem")).tag("system"); Text(I18n.t("settings.appearance.theme.light")).tag("light"); Text(I18n.t("settings.appearance.theme.dark")).tag("dark")
                     }
                 }
-                Toggle("菜单栏显示百分比", isOn: $model.showPercentage)
-                Toggle("登录时启动", isOn: Binding(get: { model.launchAtLogin }, set: { model.toggleLogin($0) }))
+                Toggle(I18n.t("mac.tray.percent"), isOn: $model.showPercentage)
+                Toggle(I18n.t("settings.general.loginStart"), isOn: Binding(get: { model.launchAtLogin }, set: { model.toggleLogin($0) }))
                 Divider()
-                Button("用量分析…") { model.onShowAnalysis?() }
-                Button("分享周报…") { model.onShowWeekly?() }
-                Button("设置…") { model.showSettings() }
+                Button(I18n.t("tray.menu.analysis")) { model.onShowAnalysis?() }
+                Button(I18n.t("tray.menu.weekly")) { model.onShowWeekly?() }
+                Button(I18n.t("tray.menu.settings")) { model.showSettings() }
                 if let version = model.updateNotice {
-                    Button { model.showUpdate() } label: { Text(verbatim: "有新版本 " + version + "…") }
+                    Button { model.showUpdate() } label: { Text(verbatim: I18n.t("mac.newVersion") + version + "…") }
                 }
-            } label: { Label("设置", systemImage: "slider.horizontal.3").font(.system(size: model.scaled(10.5))) }
+            } label: { Label(I18n.t("panel.settings.name"), systemImage: "slider.horizontal.3").font(.system(size: model.scaled(10.5))) }
               .menuStyle(.borderlessButton).fixedSize().frame(minHeight: 28).modifier(MeterHover()).modifier(UpdateNoticeDot(model: model))
             Spacer()
-            Button("关于") { showAbout() }.buttonStyle(MeterActionStyle()).modifier(MeterHover()).font(.system(size: model.scaled(10.5))).foregroundStyle(MeterInk.secondary(scheme))
+            Button(I18n.t("panel.about")) { showAbout() }.buttonStyle(MeterActionStyle()).modifier(MeterHover()).font(.system(size: model.scaled(10.5))).foregroundStyle(MeterInk.secondary(scheme))
             Text("·").foregroundStyle(MeterInk.muted(scheme)).padding(.horizontal, 10)
-            Button("退出") { NSApplication.shared.terminate(nil) }.buttonStyle(MeterActionStyle()).modifier(MeterHover()).font(.system(size: model.scaled(10.5))).foregroundStyle(MeterInk.secondary(scheme))
+            Button(I18n.t("tray.menu.quit")) { NSApplication.shared.terminate(nil) }.buttonStyle(MeterActionStyle()).modifier(MeterHover()).font(.system(size: model.scaled(10.5))).foregroundStyle(MeterInk.secondary(scheme))
                 .keyboardShortcut("q", modifiers: .command)
         }.padding(.horizontal, 22).frame(height: 38)
          .background(Color.primary.opacity(0.025))
          .overlay(alignment: .top) { Rectangle().fill(MeterInk.separator(scheme)).frame(height: 0.5) }
-         .alert("设置提示", isPresented: Binding(get: { model.settingError != nil }, set: { if !$0 { model.settingError = nil } })) {
-             Button("知道了") { model.settingError = nil }
+         .alert(I18n.t("settings.general.startupErrorTitle"), isPresented: Binding(get: { model.settingError != nil }, set: { if !$0 { model.settingError = nil } })) {
+             Button(I18n.t("common.ok")) { model.settingError = nil }
          } message: { Text(model.settingError ?? "") }
     }
     func resetText(_ quota: QuotaWindow) -> String {
-        guard let date = quota.resetsAt else { return "重置时间未提供" }
-        if date <= Date() { return "重置时间已到 · 等待服务器更新" }
-        let f = DateFormatter(); f.locale = Locale(identifier: "zh_CN"); f.dateFormat = Calendar.current.isDateInToday(date) ? "今天 HH:mm" : "M月d日 HH:mm"
-        return "\(f.string(from: date)) 重置"
+        guard let date = quota.resetsAt else { return I18n.t("quota.reset.unknown") }
+        if date <= Date() { return I18n.t("quota.reset.passed") }
+        return I18n.reset(date, now: Date())
     }
     private func showAbout() {
         let alert = NSAlert(); alert.messageText = "Looppix Meter"
         alert.window.appearance = model.preferredAppearance
         alert.informativeText = AboutText.text
-        alert.addButton(withTitle: "知道了"); alert.runModal()
+        alert.addButton(withTitle: I18n.t("common.ok")); alert.runModal()
     }
 }
 
 enum AboutText {
-    static let text = MeterVersion.name + """
-     测试版 · LOOPPIX STUDIO
-
-    读取 Claude、Antigravity 和 Codex 的剩余额度，平时每五分钟更新一次。Claude 和 Antigravity 可在设置里关闭。
-    Claude 额度通过本机 Claude Code 的 /usage 命令读取。
-    Token 分布只统计本机 Claude Code 和 Codex 的记录（含缓存），不等于会员额度扣减。
-    网络纯净度只在你点“检测”时联网，先访问 6 个 AI 相关网站，再把出口地址发给 proxycheck.io 查询，结果不保存。
-    启动后和每天各访问一次 GitHub 检查新版本，可在设置里关闭。
-    不上传对话，不读取登录凭据，不使用重置机会。
-
-    非 OpenAI、Anthropic、Google 官方产品。
-    此测试版尚未完成 Developer ID 公证。
-    """
+    static var text: String { I18n.f("mac.aboutBody", ["version": MeterVersion.name]) }
 }

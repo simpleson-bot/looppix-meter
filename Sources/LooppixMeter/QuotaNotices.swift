@@ -11,29 +11,28 @@ struct QuotaNotice: Equatable, Sendable {
         guard let first = alerts.first else { return nil }
         if alerts.count > 1 {
             let titles = alerts.map { title($0) }
-            return QuotaNotice(title: "有 \(alerts.count) 条额度提醒", body: titles.joined(separator: "\n"))
+            return QuotaNotice(title: I18n.plural("notice.multiTitle", alerts.count, ["n": alerts.count]), body: titles.joined(separator: "\n"))
         }
-        if first.kind == .recovered { return QuotaNotice(title: title(first), body: "现在可以继续用了。") }
-        return QuotaNotice(title: title(first), body: warning(first, now: now) + reset(first.window, now: now, calendar: calendar))
+        if first.kind == .recovered { return QuotaNotice(title: title(first), body: I18n.t("notice.recoveredBody")) }
+        return QuotaNotice(title: title(first), body: I18n.f("notice.bodyWithReset", ["body": warning(first, now: now), "reset": reset(first.window, now: now, calendar: calendar)]).trimmingCharacters(in: .whitespaces))
     }
     private static func warning(_ alert: QuotaAlert, now: Date) -> String {
-        if alert.kind == .critical { return "快用完了。" }
+        if alert.kind == .critical { return I18n.t("notice.criticalBody") }
         if let estimate = alert.estimate, estimate.runsOutAt > now {
-            return "照现在的速度，" + estimate.runsOutText(now: now) + "。"
+            return I18n.f("notice.paceBody", ["runsOut": estimate.runsOutText(now: now)])
         }
-        return "请留意剩余额度。"
+        return I18n.t("notice.watchBody")
     }
     private static func reset(_ window: QuotaWindow, now: Date, calendar: Calendar) -> String {
         guard let date = window.resetsAt else { return "" }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.timeZone = calendar.timeZone
-        formatter.dateFormat = calendar.isDate(date, inSameDayAs: now) ? "今天 HH:mm" : "M月d日 HH:mm"
-        return formatter.string(from: date) + " 重置。"
+        return I18n.reset(date, now: now, calendar: calendar, sentence: true)
     }
     private static func title(_ alert: QuotaAlert) -> String {
-        let ending = alert.kind == .recovered ? "已恢复" : "剩 " + short(alert.window.remaining) + "%"
-        return alert.tool.displayName + " " + group(alert) + alert.window.periodText + ending
+        if alert.kind == .recovered {
+            return I18n.f("notice.recoveredTitle", ["tool": alert.tool.displayName, "group": group(alert), "period": alert.window.periodText])
+        }
+        return I18n.f("notice.lowTitle", ["tool": alert.tool.displayName, "group": group(alert), "period": alert.window.periodText,
+                                          "percent": short(alert.window.remaining)])
     }
     private static func group(_ alert: QuotaAlert) -> String {
         let window = alert.window

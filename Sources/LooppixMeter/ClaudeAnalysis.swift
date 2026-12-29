@@ -4,7 +4,7 @@ import MeterCore
 // The list on the left of the analysis window, the same for both tools.
 enum ProjectChoice {
     static let all = "all"
-    static let nothing = "这段时间没有用量"
+    static var nothing: String { I18n.t("analysis.nothingThen") }
     static func tag(_ project: String) -> String { "p:" + project }
 
     // "shown" is the spelling used in the list, which for Claude may differ from the chosen one in case or a last slash.
@@ -37,7 +37,7 @@ struct ProjectRow: View {
             }
             Text(detail).lineLimit(1).foregroundStyle(MeterInk.secondary(scheme))
             if let tokens, tokens > 0 {
-                Text(UsageAnalysisModel.amount(tokens) + " Token").monospacedDigit().foregroundStyle(MeterInk.secondary(scheme)).lineLimit(1)
+                Text(I18n.f("analysis.tokensCount", ["tokens": UsageAnalysisModel.amount(tokens)])).monospacedDigit().foregroundStyle(MeterInk.secondary(scheme)).lineLimit(1)
             }
         }.font(.system(size: meter.scaled(10.5))).padding(.vertical, 8).accessibilityElement(children: .combine)
     }
@@ -52,7 +52,7 @@ struct ClaudeAnalysis {
         let share: Double
         let amount: String
         let cached: String
-        var spoken: String { [title, percentage, amount, cached].joined(separator: "，") }
+        var spoken: String { [title, percentage, amount, cached].joined(separator: I18n.t("purity.detail.deductionSep")) }
     }
     struct Project: Identifiable {
         let id: String
@@ -74,16 +74,22 @@ struct ClaudeAnalysis {
 
     static func same(_ a: String, _ b: String) -> Bool { ClaudeUsageSummary.sameProject(a, b) }
     static func replies(_ rows: [ClaudeProjectDay]) -> String {
-        rows.reduce(0) { $0 + $1.messages }.formatted(.number.grouping(.automatic)) + " 条回复"
+        let count = rows.reduce(0) { $0 + $1.messages }
+        return I18n.plural("analysis.replies", count, ["n": count.formatted(.number.grouping(.automatic))])
     }
     static func label(_ day: Date, now: Date, calendar: Calendar = .current) -> String {
         let parts = calendar.dateComponents([.year, .month, .day, .weekday], from: day)
-        let weekdays = ["日", "一", "二", "三", "四", "五", "六"]
+        let weekdays = [I18n.t("weekday.short.0"), I18n.t("weekday.short.1"), I18n.t("weekday.short.2"),
+                        I18n.t("weekday.short.3"), I18n.t("weekday.short.4"), I18n.t("weekday.short.5"), I18n.t("weekday.short.6")]
         var text = ""
-        if calendar.isDate(day, inSameDayAs: now) { text = "今天 · " }
-        else if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(day, inSameDayAs: yesterday) { text = "昨天 · " }
-        if parts.year != calendar.component(.year, from: now) { text += "\(parts.year ?? 0)年" }
-        return text + "\(parts.month ?? 0)月\(parts.day ?? 0)日 周" + weekdays[((parts.weekday ?? 1) - 1) % 7]
+        if calendar.isDate(day, inSameDayAs: now) { text = I18n.t("time.todayPrefix") }
+        else if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(day, inSameDayAs: yesterday) { text = I18n.t("time.yesterdayPrefix") }
+        let weekday = weekdays[((parts.weekday ?? 1) - 1) % 7]
+        let month = I18n.month(parts.month ?? 0)
+        if parts.year != calendar.component(.year, from: now) {
+            return I18n.f("time.dayHeadingDiffYear", ["prefix": text, "year": parts.year ?? 0, "month": month, "day": parts.day ?? 0, "weekday": weekday])
+        }
+        return I18n.f("time.dayHeadingSameYear", ["prefix": text, "month": month, "day": parts.day ?? 0, "weekday": weekday])
     }
 
     @MainActor init(usage: ClaudeUsageState, enabled: Bool, gap reason: String?, days range: Int, project: String?, now: Date = Date()) {
@@ -99,11 +105,11 @@ struct ClaudeAnalysis {
         total = everything
         idleProject = found == nil ? project : nil
         shownProject = found?.id ?? project
-        title = project.map { found?.name ?? TaskUsageSummary.projectName($0) } ?? "全部项目"
-        let amount = UsageAnalysisModel.amount(sum.total) + " Token · " + ClaudeAnalysis.replies(chosen)
+        title = project.map { found?.name ?? TaskUsageSummary.projectName($0) } ?? I18n.t("analysis.allProjects")
+        let amount = I18n.f("analysis.tokensCount", ["tokens": UsageAnalysisModel.amount(sum.total)]) + " · " + ClaudeAnalysis.replies(chosen)
         summary = amount + " · " + ClaudeAnalysis.cached(sum)
         projects = parts.map { part in
-            Project(id: part.id, name: part.name, replies: UsageAnalysisModel.amount(Int64(part.messages)) + " 条回复",
+            Project(id: part.id, name: part.name, replies: I18n.plural("analysis.replies", part.messages, ["n": UsageAnalysisModel.amount(Int64(part.messages))]),
                     tokens: part.total, percentage: UsageAnalysisModel.percentage(part.total, of: everything))
         }
         let grouped = Dictionary(grouping: chosen, by: \.day)
@@ -116,13 +122,13 @@ struct ClaudeAnalysis {
                 title: ClaudeAnalysis.label(day, now: now),
                 percentage: UsageAnalysisModel.percentage(tokens.total, of: sum.total),
                 share: TaskUsageSummary.share(tokens.total, of: sum.total),
-                amount: UsageAnalysisModel.amount(tokens.total) + " Token · " + ClaudeAnalysis.replies(rows),
+                amount: I18n.f("analysis.tokensCount", ["tokens": UsageAnalysisModel.amount(tokens.total)]) + " · " + ClaudeAnalysis.replies(rows),
                 cached: ClaudeAnalysis.cached(tokens)
             ))
         }
         days = list
     }
-    private static func cached(_ tokens: ClaudeTokens) -> String { "含缓存 " + String(format: "%.0f%%", tokens.cachedShare) }
+    private static func cached(_ tokens: ClaudeTokens) -> String { I18n.t("mac.cached") + String(format: "%.0f%%", tokens.cachedShare) }
 }
 
 // Projects on the left as for Codex; on the right the days, newest first, because Claude Code writes down no tasks.
@@ -148,9 +154,9 @@ struct ClaudeAnalysisContent: View {
     }
     private func projects(_ page: ClaudeAnalysis) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("项目占比").font(.system(size: meter.scaled(11), weight: .medium)).foregroundStyle(ink).padding(.horizontal, 16).padding(.vertical, 15)
+            Text(I18n.t("analysis.projectsHeading")).font(.system(size: meter.scaled(11), weight: .medium)).foregroundStyle(ink).padding(.horizontal, 16).padding(.vertical, 15)
             List(selection: ProjectChoice.binding(analysis, shown: page.shownProject)) {
-                ProjectRow(meter: meter, name: "全部项目", detail: "按 Claude Code 工作目录", tokens: page.total).tag(ProjectChoice.all)
+                ProjectRow(meter: meter, name: I18n.t("analysis.allProjects"), detail: I18n.t("analysis.claudeByCwd"), tokens: page.total).tag(ProjectChoice.all)
                 if let idle = page.idleProject {
                     ProjectRow(meter: meter, name: TaskUsageSummary.projectName(idle), detail: ProjectChoice.nothing, tokens: nil)
                         .tag(ProjectChoice.tag(idle)).help(TaskUsageSummary.shortPath(idle))
@@ -165,13 +171,13 @@ struct ClaudeAnalysisContent: View {
     private func right(_ page: ClaudeAnalysis) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(page.title).font(.system(size: meter.scaled(17), weight: .semibold)).lineLimit(1).help(analysis.selectedProject.map { TaskUsageSummary.shortPath($0) } ?? "全部项目")
+                Text(page.title).font(.system(size: meter.scaled(17), weight: .semibold)).lineLimit(1).help(analysis.selectedProject.map { TaskUsageSummary.shortPath($0) } ?? I18n.t("analysis.allProjects"))
                 if page.gap == nil { Text(page.summary).font(.system(size: meter.scaled(11))).foregroundStyle(ink).lineLimit(1) }
             }.padding(.horizontal, 20).frame(height: 76)
             if let gap = page.gap {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(gap).fontWeight(.medium)
-                    if !meter.claude.enabled { Button("打开设置") { meter.showSettings(at: .claude) } }
+                    if !meter.claude.enabled { Button(I18n.t("panel.empty.openSettings")) { meter.showSettings(at: .claude) } }
                 }.padding(.horizontal, 20)
             } else {
                 dayList(page)
@@ -181,13 +187,13 @@ struct ClaudeAnalysisContent: View {
     private func dayList(_ page: ClaudeAnalysis) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("按日期从近到远")
+                Text(I18n.t("analysis.sortByDate"))
                 Spacer()
-                Text(analysis.selectedProject == nil ? "占全部项目 Token" : "占当前项目 Token")
+                Text(analysis.selectedProject == nil ? I18n.t("analysis.shareOfAll") : I18n.t("analysis.shareOfProject"))
             }.font(.system(size: meter.scaled(10))).foregroundStyle(ink).padding(.horizontal, 20).padding(.bottom, 8)
             List(page.days) { day in
                 dayRow(day).listRowSeparator(.hidden)
-            }.listStyle(.plain).accessibilityLabel("每天的用量")
+            }.listStyle(.plain).accessibilityLabel(I18n.t("analysis.claudeDaysListName"))
         }
     }
     private func dayRow(_ day: ClaudeAnalysis.Day) -> some View {
@@ -213,12 +219,12 @@ struct ClaudeAnalysisContent: View {
     private func footer(_ usage: ClaudeUsageState) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                if let date = usage.indexedAt { Text("更新于 " + date.formatted(.dateTime.hour().minute().second())) }
+                if let date = usage.indexedAt { Text(I18n.t("mac.updated") + I18n.clock(date, seconds: true)) }
                 Spacer()
-                Text("网页版和其他电脑不算")
+                Text(I18n.t("analysis.footer.claudeExcludes"))
             }
-            Text("本机 Claude Code 记录，不等于会员额度。总量＝输入＋缓存写入＋缓存读取＋输出。").fixedSize(horizontal: false, vertical: true)
-            if usage.incomplete { Text("部分记录读不到，只统计了已知用量。").fixedSize(horizontal: false, vertical: true) }
+            Text(I18n.t("analysis.footer.claudeNote")).fixedSize(horizontal: false, vertical: true)
+            if usage.incomplete { Text(I18n.t("analysis.footer.claudePartial")).fixedSize(horizontal: false, vertical: true) }
         }.font(.system(size: meter.scaled(10.5))).foregroundStyle(ink).padding(.horizontal, 22).padding(.vertical, 12)
     }
 }

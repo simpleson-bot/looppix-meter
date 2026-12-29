@@ -7,7 +7,7 @@ extension MeterPanel {
         let status = model.claude.status
         return VStack(alignment: .leading, spacing: 0) {
             if status.state.isQuota, let quota = status.snapshot?.tightest {
-                hero(quota, state: status.state, caption: "当前关注 · Claude · " + ClaudeGroups.title(quota))
+                hero(quota, state: status.state, caption: I18n.t("mac.focus") + ClaudeGroups.title(quota))
             } else {
                 emptyHero(status.state, tool: .claude, detail: status.statusDetail, busy: status.busy)
             }
@@ -25,9 +25,9 @@ extension MeterPanel {
         let roomy = windows.count <= 3
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("额度明细").font(.system(size: model.scaled(10), weight: .medium)).foregroundStyle(MeterInk.secondary(scheme))
+                Text(I18n.t("panel.limits.heading")).font(.system(size: model.scaled(10), weight: .medium)).foregroundStyle(MeterInk.secondary(scheme))
                 Spacer()
-                Text(live ? "剩余" : "上次读取 · 仅供参考").font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme))
+                Text(live ? I18n.t("panel.limits.remainingCol") : I18n.t("panel.limits.previous")).font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme))
             }.frame(height: 18).padding(.bottom, 6)
             VStack(spacing: roomy ? 12 : 8) {
                 ForEach(windows) { quota in

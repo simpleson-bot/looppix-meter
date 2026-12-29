@@ -7,7 +7,7 @@ extension MeterModel {
     func openGuide(_ tool: QuotaToolId) {
         let address: String
         switch tool {
-        case .claude: address = "https://code.claude.com/docs/zh-CN/setup"
+        case .claude: address = I18n.current.claudeSetup
         case .antigravity: address = "https://antigravity.google/docs/install/"
         case .codex: address = "https://developers.openai.com/codex/app/"
         }
@@ -39,7 +39,7 @@ struct RefreshButton: View {
             Image(systemName: "arrow.clockwise").font(.system(size: model.scaled(12), weight: .medium))
                 .frame(width: 28, height: 28).contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(busy || wait > 0).opacity(busy || wait > 0 ? 0.4 : 1).help(help)
-         .accessibilityLabel("刷新 " + tool.displayName + " 额度").accessibilityHint(help)
+         .accessibilityLabel(I18n.f("panel.refresh.name", ["tool": tool.displayName])).accessibilityHint(help)
          .keyboardShortcut("r", modifiers: .command)
     }
 }
@@ -56,7 +56,7 @@ struct LoginRetryButton: View {
         let busy = model.isBusy(tool)
         let wait = busy ? 0 : model.refreshWait(tool)
         return Button { model.refreshTool(tool) } label: {
-            Text(busy ? "正在重新读取…" : "我已登录，重新读取").font(.system(size: model.scaled(12), weight: .semibold))
+            Text(busy ? I18n.t("panel.empty.rereading") : I18n.t("panel.empty.signedIn")).font(.system(size: model.scaled(12), weight: .semibold))
         }.controlSize(.regular).disabled(busy || wait > 0).help(RefreshText.help(tool, busy: busy, wait: wait))
     }
 }
@@ -70,7 +70,7 @@ struct PanelStatusLine: View {
     private var state: MeterState { model.toolState(tool) }
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            if model.quotaPartlyRead(tool) { Text("有一部分额度没读到").fixedSize(horizontal: false, vertical: true) }
+            if model.quotaPartlyRead(tool) { Text(I18n.t("panel.footer.claudePartialLimits")).fixedSize(horizontal: false, vertical: true) }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     Text(model.statusNote(tool)).lineLimit(1).fixedSize()
@@ -88,7 +88,7 @@ struct PanelStatusLine: View {
         HStack(spacing: 4) {
             Circle().fill(dot).frame(width: 4, height: 4).accessibilityHidden(true)
             Text(model.updateText(tool)).lineLimit(1).fixedSize()
-        }.help("额度每 5 分钟刷新；展开时超过 1 分钟会重新读取。")
+        }.help(I18n.t("mac.refresh.note"))
     }
     private var dot: Color {
         state.isQuota ? Color(nsColor: model.interfaceColor(state, dark: scheme == .dark)) : Color.secondary
@@ -112,22 +112,22 @@ extension MeterModel {
     }
     func statusNote(_ tool: QuotaToolId) -> String {
         switch tool {
-        case .codex: return usageDistribution.partial ? "部分记录读不到，只统计了已知用量" : "用量 · 近 7 天"
-        case .antigravity: return "只读额度，不统计 Token"
-        case .claude: return claudeUsage.incomplete ? "部分记录读不到，只统计了已知用量" : "本机 Claude Code 记录，不等于会员额度"
+        case .codex: return usageDistribution.partial ? I18n.t("panel.footer.partialUsage") : I18n.t("panel.footer.codexNote")
+        case .antigravity: return I18n.t("panel.footer.agyNote")
+        case .claude: return claudeUsage.incomplete ? I18n.t("panel.footer.partialUsage") : I18n.t("panel.footer.claudeNote")
         }
     }
     func quotaPartlyRead(_ tool: QuotaToolId) -> Bool {
         tool == .claude && claude.state.isQuota && claude.snapshot?.incomplete == true
     }
     func updateText(_ tool: QuotaToolId) -> String {
-        guard let date = toolSnapshot(tool)?.fetchedAt else { return "尚未获取额度" }
+        guard let date = toolSnapshot(tool)?.fetchedAt else { return I18n.t("panel.footer.noQuota") }
         let state = toolState(tool)
         let live = state.isQuota || state == .incomplete
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_GB")
         formatter.dateFormat = "HH:mm"
-        return (live ? "更新于 " : "上次更新 ") + formatter.string(from: date)
+        return (live ? I18n.t("mac.updated") : I18n.t("mac.previous")) + formatter.string(from: date)
     }
 }
 
@@ -163,14 +163,14 @@ struct DistributionCard: View {
         HStack {
             Button { model.onShowUsagePart?(tool, grouping, nil) } label: {
                 HStack(spacing: 4) {
-                    Text("Token 分布").font(.system(size: model.scaled(11), weight: .medium))
+                    Text(I18n.t("mac.tokens")).font(.system(size: model.scaled(11), weight: .medium))
                     Image(systemName: "chevron.right").font(.system(size: 7, weight: .semibold)).accessibilityHidden(true)
                 }
             }.buttonStyle(.plain).modifier(MeterHover()).help(distribution.help)
-             .accessibilityLabel("Token 分布，打开用量分析")
+             .accessibilityLabel(I18n.t("panel.tokens.headingSpoken"))
             Spacer(minLength: 4)
             if tool == .codex { switcher } else {
-                Text("近 7 天").font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme))
+                Text(I18n.t("panel.tokens.last7Days")).font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme))
             }
         }.frame(height: 20)
     }
@@ -179,11 +179,11 @@ struct DistributionCard: View {
             ForEach(UsageGrouping.allCases, id: \.rawValue) { choice in
                 Button { model.usageGrouping = choice } label: {
                     Text(choice.title).font(.system(size: model.scaled(10), weight: grouping == choice ? .semibold : .regular))
-                        .frame(width: 35, height: 20)
+                        .padding(.horizontal, 8).fixedSize().frame(minWidth: 35, minHeight: 20)
                         .background(grouping == choice ? Color.primary.opacity(0.1) : Color.clear)
                         .clipShape(RoundedRectangle(cornerRadius: 5))
-                }.buttonStyle(.plain).accessibilityLabel("按" + choice.title + "查看用量分布")
-                 .accessibilityValue(grouping == choice ? "已选中" : "未选中")
+                }.buttonStyle(.plain).accessibilityLabel(I18n.f("mac.distribution", ["choice": choice.title]))
+                 .accessibilityValue(grouping == choice ? I18n.t("mac.selected") : I18n.t("mac.unselected"))
             }
         }.background(Color.primary.opacity(0.035)).clipShape(RoundedRectangle(cornerRadius: 5))
     }
@@ -201,7 +201,7 @@ struct DistributionCard: View {
     private var empty: some View {
         HStack(spacing: 6) {
             Text(distribution.message).font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme)).lineLimit(2)
-            Button("查看用量分析 ›") { model.onShowUsagePart?(tool, grouping, nil) }
+            Button(I18n.t("mac.analysis.link")) { model.onShowUsagePart?(tool, grouping, nil) }
                 .font(.system(size: model.scaled(10.5))).buttonStyle(.plain).fixedSize()
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
@@ -211,7 +211,7 @@ struct DistributionCard: View {
     private func row(_ part: UsageDistribution.Part, index: Int) -> some View {
         let percentage = UsageAnalysisModel.percentage(part.tokens, of: distribution.total)
         let name = TaskUsageSummary.shortPaths(in: part.title)
-        let details = [name, part.help, UsageAnalysisModel.amount(part.tokens) + " Token", distribution.help]
+        let details = [name, part.help, I18n.f("analysis.tokensCount", ["tokens": UsageAnalysisModel.amount(part.tokens)]), distribution.help]
         return Button { model.onShowUsagePart?(tool, grouping, part) } label: {
             HStack(spacing: 4) {
                 RoundedRectangle(cornerRadius: 1.5).fill(ink(index)).frame(width: 6, height: 6)
@@ -220,10 +220,10 @@ struct DistributionCard: View {
                     .lineLimit(grouping == .tasks ? 2 : 1).allowsTightening(true)
                     .minimumScaleFactor(min(1, 9.5 / model.scaled(10.5)))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Text(percentage).font(.system(size: model.scaled(12), weight: .semibold)).monospacedDigit().fixedSize().foregroundStyle(ink(index, text: true))
+                Text(percentage).padding(.leading, 4).font(.system(size: model.scaled(12), weight: .semibold)).monospacedDigit().fixedSize().foregroundStyle(ink(index, text: true))
             }.frame(height: rowHeight).contentShape(Rectangle())
         }.buttonStyle(.plain).modifier(MeterHover())
          .help(details.joined(separator: "\n"))
-         .accessibilityLabel(name + "，" + percentage)
+         .accessibilityLabel(name + I18n.t("purity.detail.deductionSep") + percentage)
     }
 }

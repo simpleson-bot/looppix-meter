@@ -6,7 +6,8 @@ import MeterCore
 // Holds only what the user is typing. The saved key is never read back into the field.
 @MainActor final class PurityKeyForm: ObservableObject {
     @Published var input = ""
-    @Published private(set) var notice: String?
+    @Published private var message: (() -> String)?
+    var notice: String? { message?() }
     @Published private(set) var noticeIsError = false
     @Published private(set) var working = false
     private let model: MeterModel
@@ -14,35 +15,35 @@ import MeterCore
 
     func reset() {
         input = ""
-        if !working { notice = nil; noticeIsError = false }
+        if !working { message = nil; noticeIsError = false }
     }
     func save() async {
         guard !working, !model.isPreview else { return }
         let key = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { show("请先填写密钥。", error: true); return }
-        working = true; notice = nil
+        guard !key.isEmpty else { show({ I18n.t("mac.key.enter") }, error: true); return }
+        working = true; message = nil
         do {
             try await model.savePurityKey(key)
             input = ""
-            show("密钥已保存到这台 Mac 的钥匙串。", error: false)
+            show({ I18n.t("mac.key.saved") }, error: false)
         } catch {
-            show(PurityText.keyFailure(error, clearing: false), error: true)
+            show({ PurityText.keyFailure(error, clearing: false) }, error: true)
         }
         working = false
     }
     func clear() async {
         guard !working, !model.isPreview else { return }
-        working = true; notice = nil
+        working = true; message = nil
         do {
             try await model.clearPurityKey()
             input = ""
-            show("密钥已清除。", error: false)
+            show({ I18n.t("mac.key.cleared") }, error: false)
         } catch {
-            show(PurityText.keyFailure(error, clearing: true), error: true)
+            show({ PurityText.keyFailure(error, clearing: true) }, error: true)
         }
         working = false
     }
-    private func show(_ text: String, error: Bool) { notice = text; noticeIsError = error }
+    private func show(_ text: @escaping () -> String, error: Bool) { message = text; noticeIsError = error }
 }
 
 // Window frames in screen coordinates, which may be negative on a display to the left.
@@ -66,38 +67,38 @@ extension MeterModel {
     var claudeStatusText: String {
         let status = claude.status
         if !status.enabled && claudeEnabledPreference == nil {
-            if claudeSearching { return "当前状态：正在查找 Claude Code" }
-            return "当前状态：没有找到 Claude Code。已安装的话，请在“高级”里选择 claude。"
+            if claudeSearching { return I18n.t("settings.claude.statusSearching") }
+            return I18n.t("mac.status.noClaude")
         }
         if status.state == .missing {
-            return "当前状态：没有找到 Claude Code。" + (claudePath == nil ? "已安装的话，请在“高级”里选择 claude。" : "请在“高级”里重新选择。")
+            return I18n.t("mac.status.claude") + (claudePath == nil ? I18n.t("mac.status.pickClaude") : I18n.t("mac.status.pickAgain"))
         }
         let explained: [MeterState] = [.paused, .login, .unavailable]
-        return "当前状态：" + status.statusTitle + (explained.contains(status.state) ? "。" + status.statusDetail : "")
+        return I18n.t("mac.status.prefix") + status.statusTitle + (explained.contains(status.state) ? I18n.t("mac.stop") + status.statusDetail : "")
     }
     var antigravityStatusText: String {
         let status = antigravity.status
-        if antigravityUnfound && antigravitySearching { return "当前状态：正在查找 Antigravity" }
+        if antigravityUnfound && antigravitySearching { return I18n.t("settings.agy.statusSearching") }
         if antigravityUnfound || status.state == .missing {
-            return "当前状态：没有找到 Antigravity。" + (antigravityPath == nil ? "已安装的话，请在“高级”里选择 agy。" : "请在“高级”里重新选择。")
+            return I18n.t("mac.status.agy") + (antigravityPath == nil ? I18n.t("mac.status.pickAgy") : I18n.t("mac.status.pickAgain"))
         }
         let explained: [MeterState] = [.login, .unavailable, .updateRequired]
-        return "当前状态：" + status.statusTitle + (explained.contains(status.state) ? "。" + status.statusDetail : "")
+        return I18n.t("mac.status.prefix") + status.statusTitle + (explained.contains(status.state) ? I18n.t("mac.stop") + status.statusDetail : "")
     }
     var codexStatusText: String {
         let shown = displayedState
-        if shown == .missing { return "当前状态：没有找到 Codex。已安装的话，请在“高级”里选择 Codex。" }
-        return "当前状态：" + shown.title(for: .codex)
+        if shown == .missing { return I18n.t("mac.status.codex") }
+        return I18n.t("mac.status.prefix") + shown.title(for: .codex)
     }
     // The saved program is gone. Only then is there something to say below its path.
     var claudeProgramProblem: String? {
         if let claudePathError { return claudePathError }
         guard claudePath != nil, claude.state == .missing else { return nil }
-        return "所选程序打不开，可能已移走。请重新选择，或恢复自动查找。"
+        return I18n.t("settings.claude.missingProgram")
     }
     var claudeFolderProblem: String? {
         if let claudeFolderError { return claudeFolderError }
-        return claudeFolderUsable ? nil : "所选文件夹打不开，可能已移走。请重新选择，或恢复默认位置。"
+        return claudeFolderUsable ? nil : I18n.t("settings.claude.missingFolder")
     }
     // What the choices under "高级" may help with. Switched off by the user, nothing is wrong.
     func hasTrouble(_ tool: QuotaToolId) -> Bool {
@@ -143,7 +144,7 @@ struct ToolSettingsView: View {
     var body: some View {
         VStack(spacing: 0) {
             // Outside the scrolling part, so the way back is always in view.
-            MeterBackHeader(model: model, title: "设置", help: "返回面板（Esc）", spoken: "返回面板") {
+            MeterBackHeader(model: model, title: I18n.t("panel.settings.name"), help: I18n.t("settings.back.help"), spoken: I18n.t("mac.backPanel")) {
                 model.onLeaveToolSettings?()
             }
             if fullLength { groups } else { scrollingGroups }
@@ -153,30 +154,31 @@ struct ToolSettingsView: View {
         // Runs up behind the transparent title bar, so that the window looks like one piece.
         .background { MeterInk.surface(scheme).ignoresSafeArea() }
         .onExitCommand { model.onLeaveToolSettings?() }
+        .environment(\.locale, I18n.current.locale)
         .preferredColorScheme(model.appearance == "dark" ? .dark : model.appearance == "light" ? .light : nil)
     }
     private var groups: some View {
         VStack(alignment: .leading, spacing: 18) {
             if let version = model.updateNotice { updateHint(version) }
-            SettingsCard(model: model, title: "常用") { GeneralSettings(model: model) }
-            SettingsCard(model: model, title: "外观") { AppearanceSettings(model: model) }
-            SettingsCard(model: model, title: "额度提醒") { AlertSettings(model: model) }.id(SettingsGroup.alerts)
+            SettingsCard(model: model, title: I18n.t("settings.group.general")) { GeneralSettings(model: model) }
+            SettingsCard(model: model, title: I18n.t("settings.group.appearance")) { AppearanceSettings(model: model) }
+            SettingsCard(model: model, title: I18n.t("settings.group.alerts")) { AlertSettings(model: model) }.id(SettingsGroup.alerts)
             SettingsCard(model: model, title: "Claude") { ClaudeSettings(model: model) }.id(SettingsGroup.claude)
             SettingsCard(model: model, title: "Antigravity") { AntigravitySettings(model: model) }.id(SettingsGroup.antigravity)
             SettingsCard(model: model, title: "Codex") { CodexSettings(model: model) }.id(SettingsGroup.codex)
-            SettingsCard(model: model, title: "网络纯净度") { PurityKeySettings(model: model, form: form) }.id(SettingsGroup.key)
-            SettingsCard(model: model, title: "软件更新") { UpdateSection(model: model) }.id(SettingsGroup.update)
+            SettingsCard(model: model, title: I18n.t("panel.network.help")) { PurityKeySettings(model: model, form: form) }.id(SettingsGroup.key)
+            SettingsCard(model: model, title: I18n.t("settings.group.updates")) { UpdateSection(model: model) }.id(SettingsGroup.update)
             VStack(alignment: .leading, spacing: 8) {
-                Button("退出 Looppix Meter") { NSApplication.shared.terminate(nil) }.font(.system(size: model.scaled(12)))
-                SettingsNote(model: model, text: MeterVersion.name + " 测试版 · 非 OpenAI、Anthropic、Google 官方产品")
+                Button(I18n.t("settings.quit")) { NSApplication.shared.terminate(nil) }.font(.system(size: model.scaled(12)))
+                SettingsNote(model: model, text: MeterVersion.name + I18n.t("mac.about"))
             }
         }.padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 20).frame(maxWidth: .infinity, alignment: .leading)
     }
     private func updateHint(_ version: String) -> some View {
         HStack {
-            Text(verbatim: "有新版本 " + version).font(.system(size: model.scaled(12), weight: .semibold))
+            Text(verbatim: I18n.t("mac.newVersion") + version).font(.system(size: model.scaled(12), weight: .semibold))
             Spacer(minLength: 8)
-            Button("去看看") { model.expandUpdate(); model.settingsReveal = .update }.font(.system(size: model.scaled(11)))
+            Button(I18n.t("update.hintGo")) { model.expandUpdate(); model.settingsReveal = .update }.font(.system(size: model.scaled(11)))
         }.padding(12).background(PurityPage.green.opacity(0.14)).clipShape(RoundedRectangle(cornerRadius: 12))
     }
     private var scrollingGroups: some View {
@@ -252,8 +254,8 @@ struct AdvancedSettings<Content: View>: View {
         DisclosureGroup(isExpanded: expanded) {
             VStack(alignment: .leading, spacing: 8) { content }.padding(.top, 8).frame(maxWidth: .infinity, alignment: .leading)
         } label: {
-            Text("高级").font(.system(size: model.scaled(12)))
-        }.accessibilityLabel(tool.displayName + " 高级选项")
+            Text(I18n.t("settings.advanced")).font(.system(size: model.scaled(12)))
+        }.accessibilityLabel(tool.displayName + I18n.t("mac.advanced"))
     }
 }
 
@@ -272,7 +274,7 @@ struct SettingsPlace: View {
                 Text(label).font(.system(size: model.scaled(11), weight: .medium))
                 Text(verbatim: shown).font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme))
                     .lineLimit(3).fixedSize(horizontal: false, vertical: true).help(shown)
-            }.accessibilityElement(children: .ignore).accessibilityLabel(label + "，" + shown)
+            }.accessibilityElement(children: .ignore).accessibilityLabel(label + I18n.t("purity.detail.deductionSep") + shown)
             if let problem { SettingsProblem(model: model, text: problem) }
         }
     }
@@ -281,8 +283,8 @@ struct SettingsPlace: View {
 struct GeneralSettings: View {
     @ObservedObject var model: MeterModel
     var body: some View {
-        Toggle("菜单栏显示百分比", isOn: $model.showPercentage).font(.system(size: model.scaled(12)))
-        Toggle("登录时启动", isOn: Binding(get: { model.launchAtLogin }, set: { model.toggleLogin($0, inSettings: true) }))
+        Toggle(I18n.t("mac.tray.percent"), isOn: $model.showPercentage).font(.system(size: model.scaled(12)))
+        Toggle(I18n.t("settings.general.loginStart"), isOn: Binding(get: { model.launchAtLogin }, set: { model.toggleLogin($0, inSettings: true) }))
             .font(.system(size: model.scaled(12)))
         if let error = model.loginError { SettingsProblem(model: model, text: error) }
     }
@@ -291,28 +293,36 @@ struct GeneralSettings: View {
 struct AppearanceSettings: View {
     @ObservedObject var model: MeterModel
     @Environment(\.colorScheme) private var scheme
-    private static let presets = [("绿", "#199A61"), ("蓝", "#3478F6"), ("青", "#00A6B0"), ("紫", "#9B69E8")]
+    private static var presets: [(String, String)] { [(I18n.t("settings.appearance.accent.green"), "#199A61"), (I18n.t("settings.appearance.accent.blue"), "#3478F6"), (I18n.t("settings.appearance.accent.teal"), "#00A6B0"), (I18n.t("settings.appearance.accent.purple"), "#9B69E8")] }
     var body: some View {
         Group {
-            row("文字大小") {
-                Picker("文字大小", selection: $model.textSizeRaw) {
+            row(I18n.t("settings.appearance.language")) {
+                Picker(I18n.t("settings.appearance.language"), selection: $model.language) {
+                    Text(I18n.t("settings.appearance.languageSystem")).tag("system")
+                    Text(verbatim: "简体中文").tag("zh-Hans")
+                    Text(verbatim: "繁體中文").tag("zh-Hant")
+                    Text(verbatim: "English").tag("en")
+                }.accessibilityIdentifier("appearance.language")
+            }
+            row(I18n.t("settings.appearance.fontSize")) {
+                Picker(I18n.t("settings.appearance.fontSize"), selection: $model.textSizeRaw) {
                     ForEach(MeterTextSize.allCases, id: \.rawValue) { size in Text(size.title).tag(size.rawValue) }
                 }
             }
-            row("深浅模式") {
-                Picker("深浅模式", selection: $model.appearance) {
-                    Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("深色").tag("dark")
+            row(I18n.t("settings.appearance.theme")) {
+                Picker(I18n.t("settings.appearance.theme"), selection: $model.appearance) {
+                    Text(I18n.t("settings.appearance.theme.system")).tag("system"); Text(I18n.t("settings.appearance.theme.light")).tag("light"); Text(I18n.t("settings.appearance.theme.dark")).tag("dark")
                 }
             }
-            row("额度充足时的颜色") { accents }
-            row("Token 分布配色") {
-                Picker("Token 分布配色", selection: $model.usagePaletteRaw) {
+            row(I18n.t("settings.appearance.accent")) { accents }
+            row(I18n.t("settings.appearance.palette")) {
+                Picker(I18n.t("settings.appearance.palette"), selection: $model.usagePaletteRaw) {
                     ForEach(UsageColorScheme.allCases, id: \.rawValue) { palette in Text(palette.title).tag(palette.rawValue) }
                 }
             }
             if model.usagePalette == .custom { customColors }
-            row("背景效果") {
-                Picker("背景效果", selection: $model.backgroundRaw) {
+            row(I18n.t("settings.appearance.background")) {
+                Picker(I18n.t("settings.appearance.background"), selection: $model.backgroundRaw) {
                     ForEach(MeterBackgroundStyle.allCases, id: \.rawValue) { style in Text(style.title).tag(style.rawValue) }
                 }
             }
@@ -334,27 +344,27 @@ struct AppearanceSettings: View {
                         .overlay(Circle().strokeBorder(Color.primary.opacity(model.accentHex == hex ? 0.7 : 0), lineWidth: 1.5))
                 }.buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(model.accentHex == hex ? .isSelected : [])
             }
-            Button("自选…") { model.chooseAccent() }.help("自己选一种颜色")
+            Button(I18n.t("settings.appearance.accent.pick")) { model.chooseAccent() }.help(I18n.t("settings.appearance.accent.pickTip"))
         }
     }
     private var customColors: some View {
         HStack(spacing: 6) {
-            Text("逐项调色")
+            Text(I18n.t("settings.appearance.tokenColors"))
             ForEach(0..<4, id: \.self) { index in
-                Button("\(index + 1)") { model.chooseUsageColor(index: index) }.accessibilityLabel("调整第 \(index + 1) 项颜色")
+                Button("\(index + 1)") { model.chooseUsageColor(index: index) }.accessibilityLabel(I18n.f("mac.color.edit", ["n": index + 1]))
             }
             Spacer(minLength: 4)
-            Button("恢复绿色") { model.resetUsageColors() }
+            Button(I18n.t("settings.appearance.paletteReset")) { model.resetUsageColors() }
         }
     }
     private var transparency: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("背景透明度")
-                Slider(value: $model.frostTransparency, in: 0...100).accessibilityLabel("背景透明度")
+                Text(I18n.t("settings.appearance.transparency"))
+                Slider(value: $model.frostTransparency, in: 0...100).accessibilityLabel(I18n.t("settings.appearance.transparency"))
                 Text("\(Int(model.frostTransparency.rounded()))%").monospacedDigit().frame(width: 44 * model.textSize.scale, alignment: .trailing)
             }
-            SettingsNote(model: model, text: "越高越通透；只改变背景，不影响文字和图表颜色。")
+            SettingsNote(model: model, text: I18n.t("settings.appearance.transparencyTip"))
         }
     }
 }
@@ -363,15 +373,15 @@ struct AlertSettings: View {
     @ObservedObject var model: MeterModel
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Toggle("额度快用完时提醒我", isOn: Binding(get: { model.lowQuotaAlerts }, set: { model.setQuotaAlerts(low: $0, recovery: model.recoveryAlerts) }))
+            Toggle(I18n.t("settings.alerts.low"), isOn: Binding(get: { model.lowQuotaAlerts }, set: { model.setQuotaAlerts(low: $0, recovery: model.recoveryAlerts) }))
                 .font(.system(size: model.scaled(12)))
-            SettingsNote(model: model, text: "剩 20% 和 5% 时各提醒一次。").padding(.leading, 20)
+            SettingsNote(model: model, text: I18n.t("settings.alerts.lowHint")).padding(.leading, 20)
         }
-        Toggle("用完后恢复时也提醒我", isOn: Binding(get: { model.recoveryAlerts }, set: { model.setQuotaAlerts(low: model.lowQuotaAlerts, recovery: $0) }))
+        Toggle(I18n.t("settings.alerts.recovery"), isOn: Binding(get: { model.recoveryAlerts }, set: { model.setQuotaAlerts(low: model.lowQuotaAlerts, recovery: $0) }))
             .font(.system(size: model.scaled(12))).disabled(!model.lowQuotaAlerts)
         if model.notificationsDenied && model.lowQuotaAlerts {
-            SettingsProblem(model: model, text: "系统没有允许 Looppix Meter 发通知，提醒发不出来。")
-            Button("打开系统通知设置") { model.openURL(MeterModel.notificationSettings) }.font(.system(size: model.scaled(11)))
+            SettingsProblem(model: model, text: I18n.t("mac.alerts.blocked"))
+            Button(I18n.t("mac.alerts.settings")) { model.openURL(MeterModel.notificationSettings) }.font(.system(size: model.scaled(11)))
         }
     }
 }
@@ -380,21 +390,21 @@ struct ClaudeSettings: View {
     @ObservedObject var model: MeterModel
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Toggle("读取 Claude 额度", isOn: Binding(get: { model.claude.enabled }, set: { model.setClaudeEnabled($0) }))
+            Toggle(I18n.t("settings.claude.enable"), isOn: Binding(get: { model.claude.enabled }, set: { model.setClaudeEnabled($0) }))
                 .font(.system(size: model.scaled(12)))
-            SettingsNote(model: model, text: "通过 Claude Code 读取，不读登录信息。若报告对话轮次或费用，会暂停自动读取。关闭后也不再统计本机 Claude Code 的 Token。").padding(.leading, 20)
+            SettingsNote(model: model, text: I18n.t("settings.claude.hint")).padding(.leading, 20)
         }
         SettingsNote(model: model, text: model.claudeStatusText)
         AdvancedSettings(model: model, tool: .claude) {
-            SettingsPlace(model: model, label: "Claude Code 程序", path: model.claudePath, automatic: "自动查找", problem: model.claudeProgramProblem)
+            SettingsPlace(model: model, label: I18n.t("settings.claude.program"), path: model.claudePath, automatic: I18n.t("settings.claude.autoLabel"), problem: model.claudeProgramProblem)
             HStack(spacing: 8) {
-                Button("选择 claude…") { model.chooseClaudeExecutable() }.help("手动选择 Claude Code 程序")
-                Button("恢复自动查找") { model.setClaudePath(nil) }.help("让软件自己查找 Claude Code")
+                Button(I18n.t("mac.chooseClaude")) { model.chooseClaudeExecutable() }.help(I18n.t("settings.claude.pickTip"))
+                Button(I18n.t("settings.claude.auto")) { model.setClaudePath(nil) }.help(I18n.t("settings.claude.autoTip"))
             }.font(.system(size: model.scaled(11)))
-            SettingsPlace(model: model, label: "Claude Code 配置文件夹（.claude）", path: model.claudeFolder, automatic: "默认位置", problem: model.claudeFolderProblem)
+            SettingsPlace(model: model, label: I18n.t("settings.claude.folder"), path: model.claudeFolder, automatic: I18n.t("settings.claude.defaultLabel"), problem: model.claudeFolderProblem)
             HStack(spacing: 8) {
-                Button("选择文件夹…") { model.chooseClaudeFolder() }.help("Claude Code 换过配置文件夹位置时才需要选")
-                Button("恢复默认位置") { model.setClaudeFolder(nil) }.help("改回 Claude Code 默认的配置文件夹")
+                Button(I18n.t("settings.claude.folderPick")) { model.chooseClaudeFolder() }.help(I18n.t("settings.claude.folderPickTip"))
+                Button(I18n.t("settings.claude.folderAuto")) { model.setClaudeFolder(nil) }.help(I18n.t("settings.claude.folderAutoTip"))
             }.font(.system(size: model.scaled(11)))
         }
     }
@@ -403,14 +413,14 @@ struct ClaudeSettings: View {
 struct AntigravitySettings: View {
     @ObservedObject var model: MeterModel
     var body: some View {
-        Toggle("读取 Antigravity 额度", isOn: Binding(get: { model.antigravity.enabled }, set: { model.setAntigravityEnabled($0) }))
+        Toggle(I18n.t("settings.agy.enable"), isOn: Binding(get: { model.antigravity.enabled }, set: { model.setAntigravityEnabled($0) }))
             .font(.system(size: model.scaled(12)))
         SettingsNote(model: model, text: model.antigravityStatusText)
         AdvancedSettings(model: model, tool: .antigravity) {
-            SettingsPlace(model: model, label: "Antigravity 命令行程序（agy）", path: model.antigravityPath, automatic: "自动查找", problem: model.antigravityPathError)
+            SettingsPlace(model: model, label: I18n.t("mac.agy"), path: model.antigravityPath, automatic: I18n.t("settings.claude.autoLabel"), problem: model.antigravityPathError)
             HStack(spacing: 8) {
-                Button("选择 agy…") { model.chooseAntigravityExecutable() }.help("手动选择 Antigravity 命令行程序")
-                Button("恢复自动查找") { model.setAntigravityPath(nil) }.help("让软件自己查找 Antigravity")
+                Button(I18n.t("mac.chooseAgy")) { model.chooseAntigravityExecutable() }.help(I18n.t("settings.agy.pickTip"))
+                Button(I18n.t("settings.claude.auto")) { model.setAntigravityPath(nil) }.help(I18n.t("settings.agy.autoTip"))
             }.font(.system(size: model.scaled(11)))
         }
     }
@@ -420,12 +430,12 @@ struct CodexSettings: View {
     @ObservedObject var model: MeterModel
     var body: some View {
         SettingsNote(model: model, text: model.codexStatusText)
-        Button("安装与登录指引 ↗") { model.openGuide(.codex) }.buttonStyle(.link).font(.system(size: model.scaled(11)))
+        Button(I18n.t("settings.codex.guide")) { model.openGuide(.codex) }.buttonStyle(.link).font(.system(size: model.scaled(11)))
         AdvancedSettings(model: model, tool: .codex) {
-            SettingsPlace(model: model, label: "Codex 程序", path: model.savedCodexPath, automatic: "自动查找", problem: model.codexPathError)
+            SettingsPlace(model: model, label: I18n.t("settings.codex.program"), path: model.savedCodexPath, automatic: I18n.t("settings.claude.autoLabel"), problem: model.codexPathError)
             HStack(spacing: 8) {
-                Button("选择 Codex 应用或命令…") { model.chooseExecutable() }.help("手动选择 Codex 程序")
-                Button("恢复自动查找") { model.setCodexPath(nil) }.help("让软件自己查找 Codex 程序")
+                Button(I18n.t("mac.chooseCodex")) { model.chooseExecutable() }.help(I18n.t("settings.codex.pickTip"))
+                Button(I18n.t("settings.claude.auto")) { model.setCodexPath(nil) }.help(I18n.t("settings.codex.autoTip"))
             }.font(.system(size: model.scaled(11)))
         }
     }
@@ -435,29 +445,29 @@ struct PurityKeySettings: View {
     @ObservedObject var model: MeterModel
     @ObservedObject var form: PurityKeyForm
     var body: some View {
-        SettingsNote(model: model, text: "只有点“检测”才联网。不填密钥也能检测，但 proxycheck.io 可能拒绝 VPN 或代理地址，这时会显示“无法判断”。密钥只存在这台 Mac 的钥匙串，检测时才发给它。")
+        SettingsNote(model: model, text: I18n.t("mac.key.help"))
         HStack(alignment: .firstTextBaseline) {
-            Text("proxycheck 密钥（可不填）").font(.system(size: model.scaled(11)))
+            Text(I18n.t("settings.purity.keyLabel")).font(.system(size: model.scaled(11)))
             Spacer(minLength: 8)
             Text(PurityText.keyStatus(model.purityKeyState)).font(.system(size: model.scaled(11), weight: .semibold))
         }
         // Without a key the text above already says everything.
         if model.purityKeyState != .missing { SettingsNote(model: model, text: PurityText.keyDetail(model.purityKeyState)) }
-        if model.isPreview { SettingsNote(model: model, text: "这是预览：不能填写密钥，也不会用到钥匙串。") }
-        SecureField("填写新密钥", text: $form.input)
+        if model.isPreview { SettingsNote(model: model, text: I18n.t("mac.key.preview")) }
+        SecureField(I18n.t("mac.key.new"), text: $form.input)
             .textFieldStyle(.roundedBorder).font(.system(size: model.scaled(12)))
-            .disabled(form.working || model.isPreview).accessibilityLabel("proxycheck 密钥")
+            .disabled(form.working || model.isPreview).accessibilityLabel(I18n.t("settings.purity.keyInputName"))
         if let notice = form.notice { SettingsProblem(model: model, text: notice, isError: form.noticeIsError) }
         HStack(spacing: 8) {
-            Button(form.working ? "正在处理…" : PurityText.keySaveTitle(model.purityKeyState)) { Task { await form.save() } }
+            Button(form.working ? I18n.t("mac.processing") : PurityText.keySaveTitle(model.purityKeyState)) { Task { await form.save() } }
                 .disabled(form.working || model.isPreview)
-            Button("清除") { Task { await form.clear() } }
+            Button(I18n.t("common.clear")) { Task { await form.clear() } }
                 .disabled(form.working || model.isPreview || !model.canClearPurityKey)
             if model.purityKeyState == .unknown {
-                Button("重新查询") { Task { await model.refreshPurityKeyState() } }.disabled(form.working)
+                Button(I18n.t("mac.retry")) { Task { await model.refreshPurityKeyState() } }.disabled(form.working)
             }
         }.font(.system(size: model.scaled(11)))
-        Button("去 proxycheck.io 免费注册 ↗") {
+        Button(I18n.t("settings.purity.register")) {
             if let url = URL(string: "https://proxycheck.io/") { model.openURL(url) }
         }.buttonStyle(.link).font(.system(size: model.scaled(11)))
     }

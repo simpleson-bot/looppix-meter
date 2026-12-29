@@ -5,6 +5,35 @@ import MeterCore
 import ServiceManagement
 
 @MainActor final class MeterModel: NSObject, ObservableObject {
+    @Published var language = "system" {
+        didSet {
+            guard oldValue != language else { return }
+            I18n.current = AppLanguage.resolve(language)
+            if !isPreview { defaults.set(language, forKey: "language") }
+            if claudePathError != nil { claudePathError = I18n.t("mac.path.badClaude") }
+            if claudeFolderError != nil { claudeFolderError = I18n.t("mac.path.badFolder") }
+            if antigravityPathError != nil { antigravityPathError = I18n.t("mac.path.badAgy") }
+            if codexPathError != nil { codexPathError = I18n.t("mac.path.badCodex") }
+            if loginError != nil { loginError = loginProblem }
+            if settingError != nil { settingError = loginProblem }
+            switch colorTarget {
+            case .quota: ownedColorPanel?.title = I18n.t("mac.color.good")
+            case .usage(let index): ownedColorPanel?.title = I18n.f("settings.appearance.tokenColorTitle", ["n": index + 1])
+            }
+            onLanguageChange?()
+        }
+    }
+    var onLanguageChange: (() -> Void)?
+    private var loginNeedsApproval = false
+    private var loginProblem: String {
+        loginNeedsApproval ? I18n.t("mac.login.allow") : I18n.t("mac.login.failed")
+    }
+    static func languageChoice(_ defaults: UserDefaults) -> String {
+        guard let value = defaults.string(forKey: "language")?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let choice = AppLanguage(rawValue: value) else { return "system" }
+        return choice.rawValue
+    }
+
     @Published var usageGrouping: UsageGrouping = .projects
     @Published var usageDistribution: UsageDistribution = .loading
     @Published var snapshot: UsageSnapshot?
@@ -106,7 +135,7 @@ import ServiceManagement
     private var ownedColorPanel: NSColorPanel?
     func chooseAccent() {
         colorTarget = .quota
-        showColorPicker(title: "额度充足的颜色", color: menuBarColor(.green))
+        showColorPicker(title: I18n.t("mac.color.good"), color: menuBarColor(.green))
     }
     func beginUsageColorEdit(index: Int) -> NSColor? {
         guard (0..<4).contains(index) else { return nil }
@@ -117,7 +146,7 @@ import ServiceManagement
     }
     func chooseUsageColor(index: Int) {
         guard let color = beginUsageColorEdit(index: index) else { return }
-        showColorPicker(title: "Token 分布 · 第\(index + 1)项颜色", color: color)
+        showColorPicker(title: I18n.f("settings.appearance.tokenColorTitle", ["n": index + 1]), color: color)
     }
     private func showColorPicker(title: String, color: NSColor) {
         onShowColorPicker?()
@@ -348,6 +377,7 @@ import ServiceManagement
         self.defaults = defaults
         self.allowAntigravityAutoStart = allowAntigravityAutoStart
         self.isPreview = preview
+        _language = Published(initialValue: preview ? I18n.current.rawValue : Self.languageChoice(defaults))
         if let networkSource { self.monitor = networkSource }
         else if live && !preview { self.monitor = SystemNetworkSource() }
         else { self.monitor = SilentNetworkSource() }
@@ -708,7 +738,7 @@ import ServiceManagement
     // Nil goes back to looking for it. A file that cannot be used changes nothing.
     func setClaudePath(_ path: String?) {
         if let path, !claudeProgramValid(path) {
-            claudePathError = "这个文件不能用，设置没有改。请选本机磁盘上的 claude，不能是网络位置。"
+            claudePathError = I18n.t("mac.path.badClaude")
             return
         }
         claudePathError = nil
@@ -725,7 +755,7 @@ import ServiceManagement
     }
     func setClaudeFolder(_ path: String?) {
         guard claudeFolderValid(path) else {
-            claudeFolderError = "这个文件夹不能用，设置没有改。请选本机磁盘上的文件夹，不能是网络位置。"
+            claudeFolderError = I18n.t("mac.path.badFolder")
             return
         }
         claudeFolderError = nil
@@ -1030,8 +1060,8 @@ import ServiceManagement
     }
     func chooseClaudeExecutable() {
         let picker = NSOpenPanel()
-        picker.title = "选择 Claude Code 命令行程序（claude），不是 Claude 桌面版"
-        picker.message = "请选择可执行的 claude 文件；不要选择登录凭据文件。"
+        picker.title = I18n.t("mac.path.claude")
+        picker.message = I18n.t("mac.path.pickClaude")
         picker.canChooseFiles = true; picker.canChooseDirectories = false; picker.showsHiddenFiles = true
         picker.treatsFilePackagesAsDirectories = false
         // Keep a link as it is: npm needs the folder it stands in.
@@ -1040,20 +1070,20 @@ import ServiceManagement
     }
     func chooseClaudeFolder() {
         let picker = NSOpenPanel()
-        picker.title = "选择 Claude Code 配置文件夹（通常为用户目录下 .claude）"
-        picker.message = "Claude Code 换过配置文件夹位置时才需要选。"
+        picker.title = I18n.t("settings.claude.folderPickTitle")
+        picker.message = I18n.t("mac.path.folder")
         picker.canChooseFiles = false; picker.canChooseDirectories = true; picker.showsHiddenFiles = true
         if picker.runModal() == .OK, let path = picker.url?.path { setClaudeFolder(path) }
     }
     func chooseAntigravityExecutable() {
         let picker = NSOpenPanel()
-        picker.title = "选择 Antigravity 命令行程序（agy）"
-        picker.message = "请选择可执行的 agy 文件；不要选择登录凭据文件。"
+        picker.title = I18n.t("mac.path.agy")
+        picker.message = I18n.t("mac.path.pickAgy")
         picker.canChooseFiles = true; picker.canChooseDirectories = false; picker.showsHiddenFiles = true
         picker.treatsFilePackagesAsDirectories = false
         if picker.runModal() == .OK, let path = picker.url?.path {
             guard AntigravityLocator.resolve(path) != nil else {
-                antigravityPathError = "这个文件不能用，设置没有改。请选可执行的 agy。"
+                antigravityPathError = I18n.t("mac.path.badAgy")
                 return
             }
             setAntigravityPath(path)
@@ -1066,17 +1096,17 @@ import ServiceManagement
         do {
             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             launchAtLogin = SMAppService.mainApp.status == .enabled
-            if SMAppService.mainApp.status == .requiresApproval { problem = "请在系统设置的“登录项”中允许 Looppix Meter。" }
-        } catch { problem = "登录时启动设置未生效。请将 App 移至应用程序文件夹后重试。" }
+            if SMAppService.mainApp.status == .requiresApproval { loginNeedsApproval = true; problem = loginProblem }
+        } catch { loginNeedsApproval = false; problem = loginProblem }
         if inSettings { loginError = problem } else { settingError = problem }
     }
     func chooseExecutable() {
         let picker = NSOpenPanel()
-        picker.title = "选择 Codex 应用或命令"; picker.message = "可直接选择 Codex.app，或选择 codex 命令；不要选择登录凭据文件。"
+        picker.title = I18n.t("mac.path.codex"); picker.message = I18n.t("mac.path.pickCodex")
         picker.canChooseFiles = true; picker.canChooseDirectories = false; picker.showsHiddenFiles = true
         picker.treatsFilePackagesAsDirectories = false
         if picker.runModal() == .OK, let path = picker.url?.path {
-            guard CodexLocator.resolve(path) != nil else { codexPathError = "这个文件不能用，设置没有改。请选 Codex 应用，或可执行的 codex 文件。"; return }
+            guard CodexLocator.resolve(path) != nil else { codexPathError = I18n.t("mac.path.badCodex"); return }
             setCodexPath(path)
         }
     }

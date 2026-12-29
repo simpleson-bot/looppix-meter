@@ -109,6 +109,12 @@ dotnet run --project Windows/LooppixMeter.Sign -c Release -- sign draft.json pri
 
 ## Mac 开发
 
+### 0.10.0 三语界面（构建号 24）
+
+- 在“设置 → 外观”首行选择跟随系统、简体中文、繁體中文（香港用语）或 English。面板、窗口、菜单、通知、周报和旁白使用共享词库。检测结果、线路自定义名和旧用量索引保留，更新说明只在显示时按语言分段。
+- Windows 上检查了三语键和占位符，并用模拟工具检查打包脚本与资源校验。此版本仍待 Mac 编译、运行核心和应用检查、导出预览与实机验收。下文 0.9.9 的实测结果只适用于当时的版本。
+- 先运行 `python3 Tests/check-mac-i18n.py`，再按下方步骤测试和构建。构建后用 `python3 Scripts/check-language-previews.py` 导出三语预览并逐种跑原有布局检查。也可加 `--lang en` 只看英文。预览用虚构数据，正式设置不变。系统选择框的系统按钮跟随系统语言。
+
 ### 0.9.9 界面（构建号 23）
 
 - 正式启动用 `MeterModel(live: true)`。不写 `live` 时，模型不会启动真实的 Claude Code、不读记录、不发通知，预览和检查都靠这一点。

@@ -28,24 +28,45 @@ import MeterCore
     // A preview gets made-up tasks and never opens a record.
     private let analysis: UsageAnalysisModel = AppDelegate.isPreviewLaunch ? UsageAnalysisModel.sample() : UsageAnalysisModel()
     private var usageSubscription: AnyCancellable?
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+    private func installMenu() {
         let mainMenu = NSMenu()
-        let appMenu = NSMenu(); appMenu.addItem(withTitle: "退出 Looppix Meter", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let appMenu = NSMenu(); appMenu.addItem(withTitle: I18n.t("settings.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let appItem = NSMenuItem(); appItem.submenu = appMenu; mainMenu.addItem(appItem)
         // Without an Edit menu, Command-V does not reach the key field.
-        let editMenu = NSMenu(title: "编辑")
-        editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        let editItem = NSMenuItem(title: "编辑", action: nil, keyEquivalent: ""); editItem.submenu = editMenu; mainMenu.addItem(editItem)
-        let windowMenu = NSMenu(title: "窗口"); windowMenu.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        let windowItem = NSMenuItem(title: "窗口", action: nil, keyEquivalent: ""); windowItem.submenu = windowMenu; mainMenu.addItem(windowItem)
+        let editMenu = NSMenu(title: I18n.t("mac.menu.edit"))
+        editMenu.addItem(withTitle: I18n.t("mac.menu.cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: I18n.t("mac.menu.copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: I18n.t("mac.menu.paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: I18n.t("mac.menu.all"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let editItem = NSMenuItem(title: I18n.t("mac.menu.edit"), action: nil, keyEquivalent: ""); editItem.submenu = editMenu; mainMenu.addItem(editItem)
+        let windowMenu = NSMenu(title: I18n.t("mac.menu.window")); windowMenu.addItem(withTitle: I18n.t("mac.menu.close"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let windowItem = NSMenuItem(title: I18n.t("mac.menu.window"), action: nil, keyEquivalent: ""); windowItem.submenu = windowMenu; mainMenu.addItem(windowItem)
         NSApp.mainMenu = mainMenu
+    }
+
+    // Reuse the current in-memory readings. No services, pickers or windows are reopened.
+    private func languageChanged() {
+        installMenu()
+        item.button?.setAccessibilityLabel(I18n.t("mac.tray.spoken"))
+        analysisWindow?.title = I18n.t("app.title.analysis")
+        weeklyWindow?.title = I18n.t("app.title.weekly")
+        toolSettingsWindow?.title = I18n.t("app.title.settings")
+        if let date = analysis.updatedAt {
+            model.usageDistribution = UsageDistribution.make(
+                tasks: analysis.tasks, titles: analysis.titles, now: date, fileCount: analysis.fileCount,
+                recordsMissing: analysis.skippedRecords > 0 || analysis.unreadableFiles > 0
+            )
+        } else { model.usageDistribution = .loading }
+        updateWeekly(opening: weeklyWindow != nil && weekly.report != nil)
+        updateItem()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        installMenu()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.target = self; item.button?.action = #selector(togglePanel)
-        item.button?.setAccessibilityLabel("Looppix Meter，剩余额度")
+        item.button?.setAccessibilityLabel(I18n.t("mac.tray.spoken"))
         panel.animationBehavior = .none
         panel.isFloatingPanel = true; panel.hidesOnDeactivate = false
         panel.level = .floating; panel.isOpaque = false; panel.backgroundColor = .clear
@@ -66,6 +87,7 @@ import MeterCore
             else if self.model.purityPageVisible { self.model.closePurityPage() }
             else { self.closePanel() }
         }
+        model.onLanguageChange = { [weak self] in self?.languageChanged() }
         model.onChange = { [weak self] in self?.modelChanged() }
         model.onShowColorPicker = { [weak self] in self?.closePanel() }
         model.onShowAnalysis = { [weak self] in
@@ -132,7 +154,7 @@ import MeterCore
         closePanel()
         if analysisWindow == nil {
             let window = UsageAnalysisWindow(contentRect: NSRect(x: 0, y: 0, width: 740, height: 600), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-            window.title = "Looppix Meter · 用量分析"; window.isReleasedWhenClosed = false
+            window.title = I18n.t("app.title.analysis"); window.isReleasedWhenClosed = false
             window.contentView = NSHostingView(rootView: UsageAnalysisView(analysis: sample ?? analysis, meter: model))
             window.appearance = model.preferredAppearance
             let target = sample ?? analysis
@@ -160,7 +182,7 @@ import MeterCore
         closePanel()
         if weeklyWindow == nil {
             let window = UsageAnalysisWindow(contentRect: NSRect(origin: .zero, size: WeeklyView.size), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-            window.title = "Looppix Meter · 分享周报"; window.isReleasedWhenClosed = false
+            window.title = I18n.t("app.title.weekly"); window.isReleasedWhenClosed = false
             window.contentView = NSHostingView(rootView: WeeklyView(share: weekly, meter: model))
             // A closed window holds neither records nor a picture with names in it.
             window.onClose = { [weak self] in self?.weekly.reset() }
@@ -216,7 +238,7 @@ import MeterCore
         let window = UsageAnalysisWindow(contentRect: NSRect(origin: .zero, size: ToolSettingsView.size), styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.animationBehavior = .none
         window.titlebarAppearsTransparent = true; window.titleVisibility = .hidden
-        window.title = "Looppix Meter · 设置"; window.isReleasedWhenClosed = false
+        window.title = I18n.t("app.title.settings"); window.isReleasedWhenClosed = false
         let host = NSHostingView(rootView: ToolSettingsView(model: model, form: keyForm))
         // The window decides the height; a small screen gets a shorter one and the content scrolls.
         host.sizingOptions = [.minSize]
@@ -417,7 +439,7 @@ import MeterCore
             for kind in ["empty", "full"] {
                 let preview = MeterModel(preview: true); preview.applyPreview(.green); preview.appearance = theme; preview.backgroundRaw = "solid"
                 preview.textSizeRaw = MeterTextSize.allCases.last!.rawValue
-                preview.usageDistribution = kind == "empty" ? .empty : UsageDistribution(projects: [.init(id: "one", title: "单项目", tokens: 100, help: "单项目样例")], tasks: [.init(id: "one", title: "单任务", tokens: 100, help: "单任务样例")], total: 100)
+                preview.usageDistribution = kind == "empty" ? .empty : UsageDistribution(projects: [.init(id: "one", title: I18n.t("mac.demo.singleProject"), tokens: 100, help: I18n.t("mac.demo.project"))], tasks: [.init(id: "one", title: I18n.t("mac.demo.singleTask"), tokens: 100, help: I18n.t("mac.demo.task"))], total: 100)
                 render(preview, theme: theme, name: "summary-" + kind)
                 preview.usageGrouping = .tasks
                 render(preview, theme: theme, name: "summary-tasks-" + kind)
@@ -451,7 +473,7 @@ import MeterCore
                 if variant.contains("detail") {
                     demo.selectedProject = "/Projects/Looppix Meter"
                     if variant.contains("largest"), let index = demo.tasks.firstIndex(where: { $0.tokens.total == 420_000 }) {
-                        demo.tasks[index].instruction = TaskInstruction("请修复 Codex 自动识别，检查中文目录和新旧安装位置。\n" + String(repeating: "保持本地处理，不增加模型调用；检查断网恢复、菜单栏颜色和后台进程清理。\n", count: 40))
+                        demo.tasks[index].instruction = TaskInstruction(I18n.t("mac.demo.fix") + String(repeating: I18n.t("mac.demo.local"), count: 40))
                     }
                     demo.selectedRankID = demo.ranks.first?.id
                 }
@@ -464,7 +486,18 @@ import MeterCore
     }
 }
 
-if case .refused(let reason) = LaunchMode.of(CommandLine.arguments) {
+let launch = LaunchMode.of(CommandLine.arguments)
+if let index = CommandLine.arguments.firstIndex(of: "--lang") {
+    guard launch == .preview, CommandLine.arguments.count > index + 1,
+          let language = AppLanguage(rawValue: CommandLine.arguments[index + 1]) else {
+        FileHandle.standardError.write(Data("Use --lang zh-Hans|zh-Hant|en with a preview.\n".utf8))
+        exit(2)
+    }
+    I18n.current = language
+} else if launch == .app && !CommandLine.arguments.contains("--check-resources") {
+    I18n.current = AppLanguage.resolve(UserDefaults.standard.string(forKey: "language"))
+}
+if case .refused(let reason) = launch {
     FileHandle.standardError.write(Data((reason + "\n").utf8))
     exit(2)
 } else if CommandLine.arguments.contains("--check-resources") {
@@ -473,7 +506,11 @@ if case .refused(let reason) = LaunchMode.of(CommandLine.arguments) {
     let folder = Bundle.main.bundleURL.standardizedFileURL.path + "/Contents/Resources/"
     let networks = HostingNetworks.bundledURL?.standardizedFileURL.path ?? ""
     let listed = networks.hasPrefix(folder) && HostingNetworks.count == 12_538 && Bundle.main.url(forResource: "ipverse-as-metadata", withExtension: "txt") != nil
-    let found = file.hasPrefix(folder) && PlaceNames.isLoaded && PlaceNames.city("US", "New York") == "纽约" && PlaceNames.region("US", "New York") == "纽约州"
+    let resources = Bundle.main.resourceURL?.standardizedFileURL.path == String(folder.dropLast())
+    I18n.current = .hant
+    let traditional = PlaceNames.city("US", "New York") == "紐約" && PlaceNames.region("US", "New York") == "紐約州"
+    I18n.current = .hans
+    let found = resources && I18n.validResources && traditional && file.hasPrefix(folder) && PlaceNames.isLoaded && PlaceNames.city("US", "New York") == "纽约" && PlaceNames.region("US", "New York") == "纽约州"
     print(found ? "Bundled place names: OK" : "Bundled place names: MISSING")
     print(listed ? "Bundled hosting networks: OK (\(HostingNetworks.count))" : "Bundled hosting networks: MISSING OR WRONG (\(HostingNetworks.count))")
     exit(found && listed ? 0 : 1)

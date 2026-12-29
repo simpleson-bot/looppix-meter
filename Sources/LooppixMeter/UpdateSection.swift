@@ -6,7 +6,7 @@ import MeterCore
 enum MeterVersion {
     static let bundled: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     static let build: Int? = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap { Int($0) }
-    static let name: String = bundled ?? "0.9.9"
+    static let name: String = bundled ?? "0.10.0"
 }
 
 enum UpdateFormat {
@@ -16,22 +16,21 @@ enum UpdateFormat {
         formatter.timeZone = calendar.timeZone
         formatter.dateFormat = "HH:mm"
         let time = formatter.string(from: date)
-        if calendar.isDate(date, inSameDayAs: now) { return "今天 " + time }
+        if calendar.isDate(date, inSameDayAs: now) { return I18n.f("time.todayAt", ["time": time]) }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
-            return "昨天 " + time
+            return I18n.f("time.yesterdayAt", ["time": time])
         }
-        let parts = calendar.dateComponents([.month, .day], from: date)
-        return String(parts.month ?? 0) + "月" + String(parts.day ?? 0) + "日 " + time
+        return I18n.dateTime(date, calendar: calendar)
     }
 }
 
 extension MeterModel {
     // The version behind the dot and the menu item. Nil means neither is there.
     var updateNotice: String? { updates.shouldNotify ? updates.release?.version : nil }
-    var settingsSpoken: String { updateNotice == nil ? "设置" : "设置，有新版本" }
+    var settingsSpoken: String { updateNotice == nil ? I18n.t("panel.settings.name") : I18n.t("panel.settings.nameUpdate") }
     var settingsHelp: String {
-        guard let version = updateNotice else { return "设置" }
-        return "设置，有新版本 " + version
+        guard let version = updateNotice else { return I18n.t("panel.settings.name") }
+        return I18n.t("mac.update.settings") + version
     }
     var updateCollapsed: Bool {
         guard let release = updates.release else { return false }
@@ -39,31 +38,31 @@ extension MeterModel {
     }
     var updateNotes: String {
         let simulated = isPreview ? previewUpdateNotes : nil
-        return (simulated ?? updates.release?.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return I18n.notes(simulated ?? updates.release?.notes ?? "")
     }
     var updateStatusText: String {
         let last: String? = updates.lastChecked.map { UpdateFormat.when($0) }
         // An automatic check keeps the previous state, so ask for the running work itself.
-        if updates.busy { return "正在检查更新…" }
+        if updates.busy { return I18n.t("update.status.checking") }
         let message = (updates.message.hasSuffix("。") || updates.message.hasSuffix(".")) ? String(updates.message.dropLast()) : updates.message
         switch updates.state {
         case .disabled, .cancelled:
             return message
         case .failed:
             guard let last else { return "" }
-            return "上次检查：" + last
+            return I18n.t("mac.update.last") + last
         case .current, .idle, .checking, .available:
-            guard let last else { return message.isEmpty ? "本次启动后还没有检查" : message }
+            guard let last else { return message.isEmpty ? I18n.t("update.status.neverChecked") : message }
             // The new version has its own heading right below.
-            if message.isEmpty || updates.state == .available { return "上次检查：" + last }
+            if message.isEmpty || updates.state == .available { return I18n.t("mac.update.last") + last }
             return message + " · " + last
         }
     }
     // Read out once, after the user pressed the check button.
     var updateSpokenResult: String {
         switch updates.state {
-        case .failed: return "没能检查更新。" + updates.message
-        case .available: return "有新版本 " + (updates.release?.version ?? "") + "。"
+        case .failed: return I18n.t("mac.update.failed") + updates.message
+        case .available: return I18n.t("mac.newVersion") + (updates.release?.version ?? "") + I18n.t("mac.stop")
         case .disabled, .idle, .checking, .current, .cancelled: return updates.message
         }
     }
@@ -96,19 +95,19 @@ struct UpdateSection: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Toggle("自动检查新版本", isOn: Binding(
+        Toggle(I18n.t("update.autoCheck"), isOn: Binding(
             get: { model.updates.enabled && model.updates.autoCheck },
             set: { model.updates.setAutoCheck($0) }
         )).font(.system(size: model.scaled(12))).disabled(!model.updates.enabled)
-        note("启动后和每天各检查一次，不会自动下载。")
+        note(I18n.t("mac.update.interval"))
         HStack {
-            Text("当前版本")
+            Text(I18n.t("update.currentVersion"))
             Spacer(minLength: 8)
             Text(verbatim: MeterVersion.name).fontWeight(.semibold)
         }.font(.system(size: model.scaled(11)))
         HStack(spacing: 10) {
             // Stays enabled during a check, so the keyboard focus is not thrown out. The service ignores a second press.
-            Button("检查更新") { model.checkUpdates() }
+            Button(I18n.t("update.checkNow")) { model.checkUpdates() }
                 .font(.system(size: model.scaled(11))).disabled(!model.updates.enabled)
             Text(verbatim: model.updateStatusText)
                 .font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme))
@@ -124,7 +123,7 @@ struct UpdateSection: View {
             divider
             if model.updateCollapsed {
                 Button { model.expandUpdate() } label: {
-                    Text(verbatim: "查看新版本 " + release.version).font(.system(size: model.scaled(11)))
+                    Text(verbatim: I18n.t("mac.update.view") + release.version).font(.system(size: model.scaled(11)))
                 }
             } else {
                 available(release)
@@ -143,16 +142,16 @@ struct UpdateSection: View {
             .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
     }
     @ViewBuilder private var failure: some View {
-        heading("没能检查更新", ink: Color(nsColor: model.interfaceColor(.red, dark: scheme == .dark)))
-        note(model.updates.message + "现在的 " + MeterVersion.name + " 不受影响。")
+        heading(I18n.t("update.failedCheckTitle"), ink: Color(nsColor: model.interfaceColor(.red, dark: scheme == .dark)))
+        note(model.updates.message + (I18n.current == .english ? " " : "") + I18n.t("mac.update.current") + MeterVersion.name + I18n.t("mac.update.safe"))
         HStack(spacing: 8) {
-            Button("重试") { model.checkUpdates() }
-            Button("去网页看看 ↗") { model.openReleasesPage() }.help("用浏览器打开下载页面")
+            Button(I18n.t("common.retry")) { model.checkUpdates() }
+            Button(I18n.t("mac.update.web")) { model.openReleasesPage() }.help(I18n.t("update.webDownloadTip"))
         }.font(.system(size: model.scaled(11)))
     }
     @ViewBuilder private func available(_ release: UpdateRelease) -> some View {
-        heading("新版本 " + release.version, ink: Color.primary)
-        Text("更新了什么").font(.system(size: model.scaled(11), weight: .semibold))
+        heading(I18n.t("mac.update.version") + release.version, ink: Color.primary)
+        Text(I18n.t("update.whatsNew")).font(.system(size: model.scaled(11), weight: .semibold))
         // Long notes scroll on their own, so the buttons below stay close.
         CappedHeight(limit: 150) {
             ScrollView(.vertical) {
@@ -163,14 +162,14 @@ struct UpdateSection: View {
             }.scrollBounceBehavior(.basedOnSize)
         }
         Button { model.openUpdatePage() } label: {
-            Text("去下载 ↗").font(.system(size: model.scaled(12), weight: .semibold)).frame(maxWidth: .infinity)
+            Text(I18n.t("mac.update.download")).font(.system(size: model.scaled(12), weight: .semibold)).frame(maxWidth: .infinity)
         }.buttonStyle(.borderedProminent).tint(PurityPage.green).controlSize(.large)
-        note("会用浏览器打开下载页。装之前先退出 Looppix Meter。")
+        note(I18n.t("mac.update.browser"))
         HStack(spacing: 8) {
-            Button("以后再说") { model.collapseUpdate() }.help("先收起，不会跳过这个版本")
+            Button(I18n.t("update.later")) { model.collapseUpdate() }.help(I18n.t("update.laterTip"))
             // The service cannot skip while a check is running.
-            Button("跳过这个版本") { model.updates.skip() }.disabled(model.updates.busy)
-                .help("不再提醒这个版本，有更新的版本时再提醒")
+            Button(I18n.t("update.skip")) { model.updates.skip() }.disabled(model.updates.busy)
+                .help(I18n.t("update.skipTip"))
         }.font(.system(size: model.scaled(11)))
     }
 }

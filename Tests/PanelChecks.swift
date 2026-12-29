@@ -10,6 +10,7 @@ import Foundation
 
     func run() async {
         launch()
+        languageSwitch()
         samples()
         order()
         choice()
@@ -125,6 +126,44 @@ import Foundation
         MeterModel(executableResolver: { nil }, antigravityService: AntigravityService(demo: nil, enabled: false),
                    purityService: PurityService(demo: nil, keyStore: MemoryPurityKeyStore()), claudeService: bench.claude,
                    claudeProbe: probe, notifier: notifier, networkSource: network, defaults: bench.defaults, allowAntigravityAutoStart: false)
+    }
+
+    private func languageSwitch() {
+        let saved = I18n.current
+        I18n.current = .hans
+        let b = bench()
+        defer { b.clean(); I18n.current = saved }
+        let meter = model(b)
+        check(meter.language == "system" && b.defaults.object(forKey: "language") == nil, "old preferences default to the system")
+        let reads = b.box.count
+        var changes = 0
+        meter.onLanguageChange = { changes += 1 }
+        meter.language = "en"
+        check(I18n.current == .english && b.defaults.string(forKey: "language") == "en", "manual choice persists")
+        check(MeterModel.languageChoice(b.defaults) == "en", "reopening keeps the choice")
+        meter.language = "system"
+        check(I18n.current == AppLanguage.resolve(nil) && changes == 2, "return to system")
+        check(b.box.count == reads && !meter.updates.busy, "changing language does not refresh tools or check updates")
+        b.defaults.set("bad", forKey: "language")
+        check(MeterModel.languageChoice(b.defaults) == "system", "unknown preference falls back")
+
+        I18n.current = .hans
+        let sample = CompareScene.open.model()
+        let before = sample.comparisonItems
+        let score = sample.purityResult?.score
+        let report = WeeklyScene.all.model(dark: false)
+        let records = report.records
+        let update = UpdateService(version: "1.0.0", build: 1, preview: true)
+        _ = update.simulate(.current)
+        for code in ["en", "zh-Hant", "zh-Hans"] {
+            sample.language = code
+            check(sample.comparisonItems == before && sample.purityResult?.score == score, "results stay in memory")
+            check(sample.comparisonItems.contains { $0.displayName == "公司备用线路" }, "custom names are untouched")
+            check(update.message == I18n.t("update.msg.current"), "last update message follows current language")
+            report.update(records, dark: false)
+            check(report.report?.projects.first?.label == I18n.t("weekly.anon.0"), "language invalidates the weekly picture")
+            check(report.picture?.width == 1080 && report.picture?.height == 1350, "localized weekly picture")
+        }
     }
 
     // MARK: Previews stay away from real data

@@ -19,10 +19,10 @@ extension MeterModel {
         return NSColor(srgbRed: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
     }
     var purityCheckTitle: String {
-        if purityBusy { return "检测中…" }
+        if purityBusy { return I18n.t("purity.btn.checking") }
         let wait = Int(purityRetryAfter.rounded(.up))
-        if wait > 0 { return "\(wait) 秒后可再次检测" }
-        return purityState == .idle ? "检测" : "重新检测"
+        if wait > 0 { return I18n.plural("purity.btn.wait", wait, ["n": wait]) }
+        return purityState == .idle ? I18n.t("purity.btn.check") : I18n.t("purity.btn.recheck")
     }
     var purityCheckEnabled: Bool { !purityBusy && purityRetryAfter <= 0 }
     var purityNeedsSettings: Bool {
@@ -33,13 +33,13 @@ extension MeterModel {
     }
     // What VoiceOver announces when a check starts, moves on or ends. One site finishing is not announced.
     var puritySpokenStatus: String {
-        if purityState == .checking { return PurityText.checkingTitle(purityProgress) + "。" }
+        if purityState == .checking { return PurityText.checkingTitle(purityProgress) + I18n.t("mac.stop") }
         let title = PurityText.pageTitle(purityState, result: purityResult, previous: purityResultIsPrevious)
-        guard let result = purityResult, !purityResultIsPrevious else { return title + "。" }
+        guard let result = purityResult, !purityResultIsPrevious else { return title + I18n.t("mac.stop") }
         guard result.score != nil, purityState == .ready else {
-            return title + "。" + PurityText.pageDetail(purityState, result: result, previous: false)
+            return title + I18n.t("mac.stop") + PurityText.pageDetail(purityState, result: result, previous: false)
         }
-        return PurityFormat.verdict(result) + PurityText.resultSpoken(result) + "。"
+        return PurityFormat.verdict(result) + PurityText.resultSpoken(result) + I18n.t("mac.stop")
     }
 }
 
@@ -48,28 +48,25 @@ enum PurityFormat {
     static let steps: [PurityGrade] = [.f, .d, .c, .b, .a, .aPlus]
 
     static func verdict(_ result: PurityResult) -> String {
-        "纯净等级 " + PurityText.gradeTitle(result.grade) + "。" + PurityText.scoreSpoken(result.score) + "。"
+        I18n.t("mac.grade") + PurityText.gradeTitle(result.grade) + I18n.t("mac.stop") + PurityText.scoreSpoken(result.score) + I18n.t("mac.stop")
     }
     static func time(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "M月d日 HH:mm"
-        return formatter.string(from: date)
+        I18n.dateTime(date)
     }
     static func address(_ result: PurityResult, shown: Bool) -> String {
         guard let ip = result.ip else { return PurityText.notFound }
         return shown ? ip : result.maskedIp.replacingOccurrences(of: "*", with: "•••")
     }
     static func addressSpoken(_ result: PurityResult, shown: Bool) -> String {
-        guard let ip = result.ip else { return "出口地址，" + PurityText.notFound + "。" }
-        if shown { return "出口地址，" + ip + "。" }
+        guard let ip = result.ip else { return I18n.t("mac.address") + PurityText.notFound + I18n.t("mac.stop") }
+        if shown { return I18n.t("mac.address") + ip + I18n.t("mac.stop") }
         let start = result.maskedIp.replacingOccurrences(of: "*", with: "").trimmingCharacters(in: CharacterSet(charactersIn: ".:"))
-        return "出口地址，已隐藏，开头是 " + start + "。"
+        return I18n.t("mac.masked") + start + I18n.t("mac.stop")
     }
     static func footnote(_ result: PurityResult, previous: Bool) -> String {
         var parts: [String] = []
-        if let provider = result.provider { parts.append("运营商 " + provider) }
-        if !previous { parts.append("检测于 " + time(result.checkedAt)) }
+        if let provider = result.provider { parts.append(I18n.t("mac.provider") + provider) }
+        if !previous { parts.append(I18n.t("mac.checked") + time(result.checkedAt)) }
         return parts.joined(separator: " · ")
     }
 
@@ -109,7 +106,7 @@ struct PurityPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            MeterBackHeader(model: model, title: "网络纯净度", help: "返回额度页（Esc）", spoken: "返回额度页", showsPreview: model.isPreview) {
+            MeterBackHeader(model: model, title: I18n.t("panel.network.help"), help: I18n.t("purity.back.help"), spoken: I18n.t("mac.back"), showsPreview: model.isPreview) {
                 model.closePurityPage()
             }
             CappedHeight(limit: model.panelRoom - CGFloat(MeterLayout.headerHeight)) {
@@ -137,7 +134,7 @@ struct PurityPage: View {
         .padding(.horizontal, 22).padding(.top, 2).padding(.bottom, 16)
     }
     private var disclaimer: some View {
-        Text("结果仅供参考，不代表 AI 平台的判断。城市只供参考，不影响打分。检测会访问上面 6 个 AI 相关网站，并把出口地址发给 proxycheck.io 查询。")
+        Text(I18n.t("purity.disclaimer"))
             .font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme))
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -145,7 +142,7 @@ struct PurityPage: View {
         VStack(spacing: 8) {
             if model.purityNeedsSettings {
                 Button { model.showSettings(at: .key) } label: {
-                    Text("去设置填写密钥").font(.system(size: model.scaled(12), weight: .semibold)).frame(maxWidth: .infinity)
+                    Text(I18n.t("purity.btn.goSettingsKey")).font(.system(size: model.scaled(12), weight: .semibold)).frame(maxWidth: .infinity)
                 }.buttonStyle(.borderedProminent).tint(PurityPage.green).controlSize(.large)
                 checkButton.buttonStyle(.bordered)
             } else {
@@ -235,9 +232,9 @@ private struct PurityVerdict: View {
     }
     private var captions: some View {
         HStack {
-            Text("纯净等级")
+            Text(I18n.t("purity.grade.label"))
             Spacer(minLength: 8)
-            Text("满分 96，越高越干净")
+            Text(I18n.t("mac.scoreHint"))
         }.font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme))
     }
     // The current step is also bold and fully opaque, so it does not depend on colour vision.
@@ -267,13 +264,13 @@ private struct PurityReport: View {
     }
     private var heading: some View {
         HStack {
-            Text("上次结果").font(.system(size: model.scaled(12), weight: .semibold))
+            Text(I18n.t("purity.fact.previousHeading")).font(.system(size: model.scaled(12), weight: .semibold))
             Spacer(minLength: 8)
             Text(PurityFormat.time(result.checkedAt)).font(.system(size: model.scaled(10.5))).foregroundStyle(MeterInk.secondary(scheme))
         }
         .padding(.top, 6)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("上次结果，检测于 " + PurityFormat.time(result.checkedAt) + "。")
+        .accessibilityLabel(I18n.t("mac.previousCheck") + PurityFormat.time(result.checkedAt) + I18n.t("mac.stop"))
         .accessibilityAddTraits(.isHeader)
     }
     private func small(_ text: String) -> some View {
@@ -300,16 +297,16 @@ private struct PurityFactsCard: View {
         return bad ? Color(nsColor: model.purityColor(grade, dark: scheme == .dark)) : Color.primary
     }
     @ViewBuilder private var earlier: some View {
-        fact("参考等级", PurityText.gradeTitle(result.grade))
-        if let score = result.score { fact("纯净度", String(score)) }
-        fact("当时情况", PurityText.resultDetail(result), spoken: PurityText.resultSpoken(result))
+        fact(I18n.t("purity.fact.refGrade"), PurityText.gradeTitle(result.grade))
+        if let score = result.score { fact(I18n.t("purity.fact.score"), String(score)) }
+        fact(I18n.t("purity.fact.thenDetail"), PurityText.resultDetail(result), spoken: PurityText.resultSpoken(result))
     }
     @ViewBuilder private var line: some View {
-        fact("线路类型", PurityText.line(result), bad: result.exitCount > 1 || result.datacenter, grade: result.exitCount > 1 ? .b : .c)
+        fact(I18n.t("purity.fact.line"), PurityText.line(result), bad: result.exitCount > 1 || result.datacenter, grade: result.exitCount > 1 ? .b : .c)
         region
-        fact("VPN / 代理", PurityText.vpnProxy(result), bad: result.vpnOrProxy == true)
-        fact("Tor / 滥用记录", PurityText.torAbuse(result), bad: result.tor == true || result.compromised == true, grade: .f)
-        if result.attacked { fact("攻击记录", "最近有", bad: true, grade: .b) }
+        fact(I18n.t("purity.fact.vpnProxy"), PurityText.vpnProxy(result), bad: result.vpnOrProxy == true)
+        fact(I18n.t("purity.fact.torAbuse"), PurityText.torAbuse(result), bad: result.tor == true || result.compromised == true, grade: .f)
+        if result.attacked { fact(I18n.t("purity.fact.attack"), I18n.t("purity.fact.attackRecent"), bad: true, grade: .b) }
         fact("WARP", PurityText.warpState(result), bad: result.warp == true, grade: .b)
         address
     }
@@ -324,7 +321,7 @@ private struct PurityFactsCard: View {
         .accessibilityLabel(PurityFactsCard.sentence(label, spoken ?? value))
     }
     private static func sentence(_ label: String, _ value: String) -> String {
-        label + "，" + value + (value.hasSuffix("。") ? "" : "。")
+        label + I18n.t("purity.detail.deductionSep") + value + ((value.hasSuffix("。") || value.hasSuffix(".")) ? "" : "。")
     }
     private func name(_ label: String) -> some View {
         Text(label).font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme)).fixedSize()
@@ -332,18 +329,18 @@ private struct PurityFactsCard: View {
     private var region: some View {
         let size = model.scaled(11)
         // Page margins, card padding, the gap beside the label and a little slack.
-        let room: CGFloat = model.panelWidth - 82 - PurityFormat.width("出口地区", size: size)
+        let room: CGFloat = model.panelWidth - 82 - PurityFormat.width(I18n.t("purity.fact.region"), size: size)
         let full = PurityText.region(result)
         let visible = PurityFormat.region(result, size: size, width: room)
-        return fact("出口地区", visible, spoken: full, bad: result.supported == false, grade: .f)
+        return fact(I18n.t("purity.fact.region"), visible, spoken: full, bad: result.supported == false, grade: .f)
             .help(visible == full ? "" : full)
     }
     private var address: some View {
         let shown = model.purityAddressVisible
-        let title = shown ? "隐藏完整地址" : "显示完整地址"
+        let title = shown ? I18n.t("purity.ip.hide") : I18n.t("purity.ip.show")
         return HStack(spacing: 4) {
             HStack(spacing: 14) {
-                name("出口地址")
+                name(I18n.t("purity.fact.ip"))
                 Text(PurityFormat.address(result, shown: shown)).font(.system(size: model.scaled(11), weight: .semibold)).monospacedDigit()
                     .foregroundStyle(ink(false, .c)).multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -391,11 +388,11 @@ private struct PuritySitesCard: View {
         switch content {
         case .progress(let steps):
             let done = steps.filter { $0.state != .waiting }.count
-            heading("6 个 AI 网站", "\(done) / \(steps.count) 已完成", ink: secondary, weight: .regular, spoken: "6 个 AI 网站，已完成 \(done) 个。")
+            heading(I18n.t("purity.sites.title"), I18n.f("purity.progress.count", ["done": done, "total": steps.count]), ink: secondary, weight: .regular, spoken: I18n.f("mac.progress", ["done": done]))
         case .result(let result, let previous):
-            let name = previous ? "6 个 AI 网站 · 上次" : "6 个 AI 网站"
+            let name = previous ? I18n.t("purity.sites.titlePrevious") : I18n.t("purity.sites.title")
             let summary = PurityText.siteSummary(result)
-            heading(name, summary, ink: summaryInk(result, previous), weight: .semibold, spoken: name + "，" + summary + "。")
+            heading(name, summary, ink: summaryInk(result, previous), weight: .semibold, spoken: name + I18n.t("purity.detail.deductionSep") + summary + I18n.t("mac.stop"))
         }
     }
     private func summaryInk(_ result: PurityResult, _ previous: Bool) -> Color {
@@ -436,7 +433,7 @@ private struct PuritySitesCard: View {
         else if site.state == .unsupported { ink = color(.f) }
         else if site.state == .same { ink = Color.primary }
         else { ink = color(.b) }
-        let spoken = (previous ? "上次，" : "") + PurityText.siteSpoken(site)
+        let spoken = (previous ? I18n.t("mac.last") : "") + PurityText.siteSpoken(site)
         return Row(id: index, name: site.name, delay: PuritySitesCard.delay(site.latencyMs), place: PurityText.siteValue(site), ink: ink, spoken: spoken)
     }
     private static func delay(_ ms: Int?) -> String {
@@ -447,11 +444,11 @@ private struct PuritySitesCard: View {
     private func placeWidth(_ list: [Row]) -> CGFloat {
         let size = model.scaled(11)
         let widest = list.map { PurityFormat.width($0.place, size: size) }.max() ?? 0
-        return min(model.scaled(80), widest + 2)
+        return min(model.scaled(I18n.current == .english ? 96 : 80), widest + 2)
     }
     private func site(_ row: Row, column: CGFloat) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(row.name).lineLimit(1)
+            Text(row.name).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Text(row.delay).monospacedDigit().foregroundStyle(secondary).fixedSize()
             Text(row.place).fontWeight(.semibold).foregroundStyle(row.ink)

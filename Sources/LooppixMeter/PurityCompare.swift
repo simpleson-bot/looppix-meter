@@ -46,27 +46,27 @@ enum CompareText {
         return items.count == 1 && items[0].score != nil ? items[0] : nil
     }
     static func summary(_ items: [PurityComparisonItem], open: Bool) -> String {
-        var text = "本次检测对比，\(items.count) 条"
+        var text = I18n.f("mac.compare.title", ["n": items.count])
         if let best = best(items), let score = best.score {
-            text += "，" + (items.count > 1 ? "最干净的是 " : "") + best.displayName + "，\(score) 分"
+            text += I18n.t("purity.detail.deductionSep") + (items.count > 1 ? I18n.t("mac.compare.best") : "") + best.displayName + I18n.f("mac.compare.points", ["score": score])
         }
-        return text + (open ? "，已展开" : "，已收起")
+        return text + (open ? I18n.t("mac.expanded") : I18n.t("mac.collapsed"))
     }
-    static func place(_ item: PurityComparisonItem) -> String { item.countryCode == nil ? "地区未知" : item.region }
-    static func sites(_ item: PurityComparisonItem) -> String { "\(item.totalSites) 个网站里有 \(item.answeredSites) 个连得通" }
+    static func place(_ item: PurityComparisonItem) -> String { item.countryCode == nil ? I18n.t("compare.unknownRegion") : item.region }
+    static func sites(_ item: PurityComparisonItem) -> String { I18n.f("compare.sitesHelp", ["total": item.totalSites, "answered": item.answeredSites]) }
     static func result(_ item: PurityComparisonItem) -> String {
         guard let score = item.score else { return PurityText.gradeTitle(.unknown) }
-        return "\(score) 分，等级 " + PurityText.gradeTitle(item.grade)
+        return I18n.f("mac.compare.grade", ["score": score]) + PurityText.gradeTitle(item.grade)
     }
     static func spoken(_ item: PurityComparisonItem) -> String {
         var parts = [item.displayName]
-        if item.isCleanest { parts.append("最干净") }
+        if item.isCleanest { parts.append(I18n.t("compare.bestTag")) }
         parts.append(place(item))
-        if item.supported == false { parts.append("不支持地区") }
+        if item.supported == false { parts.append(I18n.t("purity.siteStatus.unsupported")) }
         parts.append(sites(item))
-        if let delay = item.medianLatencyMs { parts.append("约 \(delay) 毫秒") }
+        if let delay = item.medianLatencyMs { parts.append(I18n.f("compare.latency", ["ms": delay])) }
         parts.append(result(item))
-        return parts.joined(separator: "，")
+        return parts.joined(separator: I18n.t("purity.detail.deductionSep"))
     }
 }
 
@@ -85,11 +85,13 @@ struct PurityCompareSection: View {
     private func toggle(_ items: [PurityComparisonItem]) -> some View {
         Button { model.toggleComparison() } label: {
             HStack(spacing: 6) {
-                Text("本次检测对比").font(.system(size: model.scaled(12), weight: .semibold)).fixedSize()
-                Text("\(items.count) 条").font(.system(size: model.scaled(10.5))).foregroundStyle(MeterInk.secondary(scheme)).fixedSize()
+                Text(I18n.t("compare.title")).font(.system(size: model.scaled(12), weight: .semibold)).fixedSize()
+                Text(I18n.plural("compare.count", items.count, ["n": items.count])).font(.system(size: model.scaled(10.5))).foregroundStyle(MeterInk.secondary(scheme)).fixedSize()
                 Spacer(minLength: 4)
                 if !model.comparisonOpen { folded(items) }
-                Text(model.comparisonOpen ? "收起" : "展开").font(.system(size: model.scaled(11))).fixedSize()
+                if I18n.current != .english {
+                    Text(model.comparisonOpen ? I18n.t("compare.hide") : I18n.t("compare.show")).font(.system(size: model.scaled(11))).fixedSize()
+                }
                 Image(systemName: model.comparisonOpen ? "chevron.up" : "chevron.down").font(.system(size: model.scaled(9), weight: .semibold))
             }.padding(.horizontal, 12).frame(minHeight: 36)
              .background(UsagePalette.surface(scheme)).clipShape(RoundedRectangle(cornerRadius: 10)).contentShape(Rectangle())
@@ -103,7 +105,7 @@ struct PurityCompareSection: View {
             VStack(alignment: .trailing, spacing: 1) {
                 Text(best.displayName).font(.system(size: model.scaled(10.5))).foregroundStyle(MeterInk.secondary(scheme))
                     .lineLimit(3).multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
-                Text((items.count > 1 ? "最干净 " : "") + String(score)).font(.system(size: model.scaled(10.5), weight: .semibold))
+                Text((items.count > 1 ? I18n.t("compare.bestPrefix") : "") + String(score)).font(.system(size: model.scaled(10.5), weight: .semibold))
                     .monospacedDigit().foregroundStyle(ink(best.grade)).fixedSize()
             }.padding(.vertical, 4)
         }
@@ -111,10 +113,10 @@ struct PurityCompareSection: View {
     private func list(_ items: [PurityComparisonItem]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                note("换节点后再检测一次，就会加到这里", size: 10.5)
+                note(I18n.t("compare.hint"), size: 10.5)
                 Spacer(minLength: 4)
-                Button("清空") { model.clearComparison() }.buttonStyle(MeterActionStyle()).font(.system(size: model.scaled(11)))
-                    .help("删掉下面全部记录").accessibilityLabel("清空本次检测对比")
+                Button(I18n.t("compare.clear")) { model.clearComparison() }.buttonStyle(MeterActionStyle()).font(.system(size: model.scaled(11)))
+                    .help(I18n.t("compare.clearHelp")).accessibilityLabel(I18n.t("compare.clearSpoken"))
             }
             VStack(spacing: 6) {
                 ForEach(items) { item in
@@ -125,7 +127,7 @@ struct PurityCompareSection: View {
                 }
             }.padding(.horizontal, 12).padding(.vertical, 8).background(UsagePalette.surface(scheme))
              .clipShape(RoundedRectangle(cornerRadius: 12))
-            note("只留最近 5 条，不写入电脑，退出软件就清空", size: 10)
+            note(I18n.t("compare.footnote"), size: 10)
         }
     }
     private func note(_ text: String, size: Double) -> some View {
@@ -171,14 +173,14 @@ private struct PurityCompareRow: View {
             Text(item.displayName).font(.system(size: model.scaled(12), weight: .semibold))
                 .lineLimit(3).fixedSize(horizontal: false, vertical: true).help(item.displayName)
             if item.isCleanest {
-                Text("最干净").font(.system(size: model.scaled(10), weight: .semibold)).foregroundStyle(ink(.aPlus)).fixedSize()
+                Text(I18n.t("compare.bestTag")).font(.system(size: model.scaled(10), weight: .semibold)).foregroundStyle(ink(.aPlus)).fixedSize()
                     .padding(.horizontal, 6).padding(.vertical, 1).background(ink(.aPlus).opacity(0.14)).clipShape(Capsule())
             }
         }
     }
     // Enter and clicking elsewhere save, Esc does not.
     private var nameField: some View {
-        TextField("给它起个名字", text: $model.renameText)
+        TextField(I18n.t("compare.renamePlaceholder"), text: $model.renameText)
             .textFieldStyle(.roundedBorder).font(.system(size: model.scaled(12)))
             .focused($nameFocused)
             .onAppear { nameFocused = true }
@@ -187,7 +189,7 @@ private struct PurityCompareRow: View {
             .onChange(of: nameFocused) { was, now in
                 if was && !now && editing { model.endRename(save: true) }
             }
-            .accessibilityLabel("名字，最多 16 个字")
+            .accessibilityLabel(I18n.t("compare.renameSpoken"))
     }
     @ViewBuilder private var result: some View {
         if let score = item.score {
@@ -210,25 +212,25 @@ private struct PurityCompareRow: View {
         Text(CompareText.place(item)).lineLimit(1).help(CompareText.place(item))
     }
     @ViewBuilder private var numbers: some View {
-        if item.supported == false { Text("不支持地区").fontWeight(.semibold).foregroundStyle(ink(.f)).fixedSize() }
-        Text("\(item.answeredSites)/\(item.totalSites) 通").fixedSize().help(CompareText.sites(item))
-        if let delay = item.medianLatencyMs { Text("约 \(delay) 毫秒").fixedSize().help("只测了一次，会有波动") }
+        if item.supported == false { Text(I18n.t("purity.siteStatus.unsupported")).fontWeight(.semibold).foregroundStyle(ink(.f)).fixedSize() }
+        Text(I18n.f("compare.sites", ["answered": item.answeredSites, "total": item.totalSites])).fixedSize().help(CompareText.sites(item))
+        if let delay = item.medianLatencyMs { Text(I18n.f("compare.latency", ["ms": delay])).fixedSize().help(I18n.t("compare.latencyHelp")) }
     }
     private var tools: some View {
         HStack(spacing: 0) {
             if editing {
-                tool("checkmark", "保存名字") { model.endRename(save: true) }
+                tool("checkmark", I18n.t("compare.btnSave")) { model.endRename(save: true) }
             } else {
-                tool("pencil", "改名") { model.beginRename(item) }
+                tool("pencil", I18n.t("compare.btnRename")) { model.beginRename(item) }
             }
-            tool("xmark", "删掉这一条") { model.removeComparison(item.id) }
+            tool("xmark", I18n.t("compare.btnRemove")) { model.removeComparison(item.id) }
         }
     }
     private func tool(_ icon: String, _ help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: model.scaled(11))).foregroundStyle(secondary)
                 .frame(width: 26, height: 32).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(help).accessibilityLabel(help + "：" + item.displayName)
+        }.buttonStyle(.plain).help(help).accessibilityLabel(help + I18n.t("mac.colon") + item.displayName)
     }
 }
 

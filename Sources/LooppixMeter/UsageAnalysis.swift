@@ -67,7 +67,7 @@ final class UsageAnalysisWindow: NSWindow {
     var total: Int64 { projects.reduce(0) { $0 + $1.total } }
     var filteredTasks: [SettledTask] { eligibleTasks.filter { selectedProject == nil || $0.project == selectedProject } }
     var selectionTotal: Int64 { filteredTasks.reduce(0) { $0 + $1.tokens.total } }
-    var selectionTitle: String { selectedProject.map { TaskUsageSummary.projectName($0) } ?? "全部项目" }
+    var selectionTitle: String { selectedProject.map { TaskUsageSummary.projectName($0) } ?? I18n.t("analysis.allProjects") }
     // Still chosen, but without usage in these days: shown right below "全部项目".
     var idleProject: String? {
         guard let selectedProject, !projects.contains(where: { $0.id == selectedProject }) else { return nil }
@@ -121,9 +121,9 @@ final class UsageAnalysisWindow: NSWindow {
     }
     // Orca's introduction is no title for a conversation; the task it was started with is.
     func conversationTitle(for task: SettledTask) -> String {
-        guard let title = titles[task.conversationID] else { return "未命名对话" }
-        guard title == OrcaTask.unknown else { return title }
-        return firstTasks[task.conversationID]?.title ?? title
+        guard let title = titles[task.conversationID] else { return I18n.t("analysis.unnamedConversation") }
+        guard title == OrcaTask.unknown else { return TaskInstruction.showRedacted(title) }
+        return firstTasks[task.conversationID]?.title ?? I18n.t("usage.orcaUnknown")
     }
     func title(for task: SettledTask) -> String { task.title }
     var detailRank: Rank? { guard let selectedRankID else { return nil }; return ranks.first { $0.id == selectedRankID } }
@@ -137,7 +137,11 @@ final class UsageAnalysisWindow: NSWindow {
     var ranks: [Rank] {
         if byConversation {
             return Dictionary(grouping: filteredTasks, by: { $0.conversationID + "|" + $0.project }).map { key, tasks in
-                Rank(id: key, title: conversationTitle(for: tasks[0]), detail: "\(tasks.count) 次任务 · " + TaskUsageSummary.projectName(tasks[0].project), tokens: tasks.reduce(TokenTally()) { $0 + $1.tokens }, partial: tasks.contains { $0.partial }, instruction: nil)
+                let amount = I18n.plural("analysis.taskCount", tasks.count, ["n": tasks.count])
+                let detail = amount + " · " + TaskUsageSummary.projectName(tasks[0].project)
+                return Rank(id: key, title: conversationTitle(for: tasks[0]), detail: detail,
+                            tokens: tasks.reduce(TokenTally()) { $0 + $1.tokens },
+                            partial: tasks.contains { $0.partial }, instruction: nil)
             }.sorted { $0.tokens.total > $1.tokens.total }
         }
         let numbers = Dictionary(grouping: tasks, by: \.conversationID).values.reduce(into: [String: Int]()) { result, group in
@@ -145,14 +149,18 @@ final class UsageAnalysisWindow: NSWindow {
         }
         return filteredTasks.sorted { $0.tokens.total > $1.tokens.total }.map { task in
             let number = numbers[task.id] ?? 1
-            let date = task.completedAt.formatted(.dateTime.month().day().hour().minute())
-            return Rank(id: task.id, title: task.title, detail: "\(conversationTitle(for: task)) · 任务 \(number) · \(date)" + (task.aborted ? " · 已中止" : "") + " · " + TaskUsageSummary.projectName(task.project), tokens: task.tokens, partial: task.partial, instruction: task.instruction)
+            let date = I18n.dateTime(task.completedAt)
+            var detail = I18n.f("mac.task.detail", ["title": conversationTitle(for: task), "n": number, "date": date])
+            if task.aborted { detail += I18n.t("mac.task.aborted") }
+            detail += " · " + TaskUsageSummary.projectName(task.project)
+            return Rank(id: task.id, title: task.title, detail: detail, tokens: task.tokens,
+                        partial: task.partial, instruction: task.instruction)
         }
     }
     var emptyText: String {
-        if updatedAt == nil { return "正在整理本机任务记录…" }
-        if fileCount == 0 { return "暂未找到可读取的任务记录" }
-        return selectedProject == nil ? "这段时间没有已结束的任务，可切换时间范围。" : ProjectChoice.nothing
+        if updatedAt == nil { return I18n.t("panel.tokens.indexing") }
+        if fileCount == 0 { return I18n.t("panel.tokens.noFiles") }
+        return selectedProject == nil ? I18n.t("analysis.empty.noRecent") : ProjectChoice.nothing
     }
     static func percentage(_ value: Int64, of total: Int64) -> String {
         let share = TaskUsageSummary.share(value, of: total)
@@ -162,11 +170,23 @@ final class UsageAnalysisWindow: NSWindow {
     static func sample(empty: Bool = false) -> UsageAnalysisModel {
         let model = UsageAnalysisModel(sampleOnly: ()); model.fileCount = 1
         if !empty {
-            for (project, title, amounts) in [("/Projects/Looppix Meter", "优化透明磨砂与外观设置", [420_000, 180_000, 80_000]), ("/Projects/品牌官网", "制作品牌首页与响应式布局", [200_000, 120_000]), ("/Projects/课程制作", "整理课程讲义", [100_000])] {
+            let examples = [I18n.t("mac.demo.auto"), I18n.t("mac.demo.blur"), I18n.t("mac.demo.reconnect")]
+            let projects: [(String, String, [Int])] = [
+                ("/Projects/Looppix Meter", I18n.t("demo.title.frosted"), [420_000, 180_000, 80_000]),
+                (I18n.t("mac.demo.site"), I18n.t("mac.demo.home"), [200_000, 120_000]),
+                (I18n.t("mac.demo.course"), I18n.t("mac.demo.handout"), [100_000])
+            ]
+            for (project, title, amounts) in projects {
                 for (i, amount) in amounts.enumerated() {
                     let id = project + String(i)
                     model.titles[project] = title
-                    model.tasks.append(SettledTask(id: id, conversationID: project, project: project, startedAt: Date().addingTimeInterval(Double(-3600 * (i + 1))), completedAt: Date().addingTimeInterval(Double(-1800 * (i + 1))), tokens: TokenTally(input: Int64(amount * 9 / 10), cached: Int64(amount / 2), output: Int64(amount / 10)), instruction: TaskInstruction(project.contains("Looppix") ? ["请修复 Codex 自动识别，并检查新旧安装位置。", "请调整磨砂透明度，保持绿色清晰。", "请实测断网恢复与休眠唤醒，有问题一起修复。"][i] : "请" + title + (i > 0 ? "，检查交互细节。" : "，完成并检查结果。"))))
+                    let suffix = i > 0 ? I18n.t("mac.demo.review") : I18n.t("mac.demo.verify")
+                    let request = project.contains("Looppix") ? examples[i] : I18n.t("mac.demo.please") + title + suffix
+                    let tokens = TokenTally(input: Int64(amount * 9 / 10), cached: Int64(amount / 2), output: Int64(amount / 10))
+                    model.tasks.append(SettledTask(id: id, conversationID: project, project: project,
+                                                  startedAt: Date().addingTimeInterval(Double(-3600 * (i + 1))),
+                                                  completedAt: Date().addingTimeInterval(Double(-1800 * (i + 1))),
+                                                  tokens: tokens, instruction: TaskInstruction(request)))
                 }
             }
             model.activeCount = 1; model.fileCount = 3
@@ -199,42 +219,43 @@ struct UsageAnalysisView: View {
                 footer
             }
         }.font(.system(size: meter.scaled(13))).background(MeterInk.surface(scheme)).frame(width: 740, height: 600)
+            .environment(\.locale, I18n.current.locale)
     }
     private var subtitle: String {
-        if analysis.tool == .claude { return "按项目和日期查看 Token" }
-        return analysis.byConversation ? "按每个对话查看 Token" : "按每次具体任务查看 Token"
+        if analysis.tool == .claude { return I18n.t("analysis.sub.claude") }
+        return analysis.byConversation ? I18n.t("analysis.sub.conversations") : I18n.t("analysis.sub.tasks")
     }
     private var header: some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 5) {
-                Text("用量分析").font(.system(size: meter.scaled(20), weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Text(I18n.t("analysis.heading")).font(.system(size: meter.scaled(20), weight: .semibold)).accessibilityAddTraits(.isHeader)
                 Text(subtitle).font(.system(size: meter.scaled(11))).foregroundStyle(ink).lineLimit(1)
             }
             Spacer(minLength: 4)
-            Picker("工具", selection: $analysis.tool) {
+            Picker(I18n.t("mac.tool"), selection: $analysis.tool) {
                 Text("Claude").tag(QuotaToolId.claude); Text("Codex").tag(QuotaToolId.codex)
-            }.labelsHidden().pickerStyle(.segmented).frame(width: 140).accessibilityLabel("工具")
-            Button("分享周报") { meter.onShowWeekly?() }.help("把近 7 天的用量做成一张图片")
-            Picker("统计时间", selection: $analysis.days) {
-                Text("今天").tag(1); Text("近 7 天").tag(7); Text("近 30 天").tag(30); Text("全部").tag(0)
-            }.labelsHidden().frame(width: 108).accessibilityLabel("统计时间")
+            }.labelsHidden().pickerStyle(.segmented).frame(width: 140).accessibilityLabel(I18n.t("mac.tool"))
+            Button(I18n.t("analysis.shareWeekly")) { meter.onShowWeekly?() }.help(I18n.t("analysis.shareWeeklyTip"))
+            Picker(I18n.t("mac.range"), selection: $analysis.days) {
+                Text(I18n.t("analysis.range.today")).tag(1); Text(I18n.t("analysis.range.7d")).tag(7); Text(I18n.t("analysis.range.30d")).tag(30); Text(I18n.t("analysis.range.all")).tag(0)
+            }.labelsHidden().fixedSize().accessibilityLabel(I18n.t("mac.range"))
             if analysis.tool == .codex {
                 Button { analysis.refresh() } label: { Image(systemName: "arrow.clockwise") }
-                    .disabled(analysis.scanning).help("重新扫描本机记录").accessibilityLabel("刷新用量分析")
+                    .disabled(analysis.scanning).help(I18n.t("mac.rescan")).accessibilityLabel(I18n.t("mac.refreshUsage"))
             }
         }.padding(.horizontal, 22).frame(height: 78)
     }
     private var projectList: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("项目占比").font(.system(size: meter.scaled(11), weight: .medium)).foregroundStyle(ink).padding(.horizontal, 16).padding(.vertical, 15)
+            Text(I18n.t("analysis.projectsHeading")).font(.system(size: meter.scaled(11), weight: .medium)).foregroundStyle(ink).padding(.horizontal, 16).padding(.vertical, 15)
             List(selection: ProjectChoice.binding(analysis, shown: analysis.selectedProject)) {
-                ProjectRow(meter: meter, name: "全部项目", detail: "按 Codex 工作目录", tokens: analysis.total).tag(ProjectChoice.all)
+                ProjectRow(meter: meter, name: I18n.t("analysis.allProjects"), detail: I18n.t("analysis.codexByCwd"), tokens: analysis.total).tag(ProjectChoice.all)
                 if let idle = analysis.idleProject {
                     ProjectRow(meter: meter, name: TaskUsageSummary.projectName(idle), detail: ProjectChoice.nothing, tokens: nil)
                         .tag(ProjectChoice.tag(idle)).help(TaskUsageSummary.shortPath(idle))
                 }
                 ForEach(analysis.projects) { project in
-                    ProjectRow(meter: meter, name: project.name, detail: "\(project.tasks.count) 次任务", tokens: project.total,
+                    ProjectRow(meter: meter, name: project.name, detail: I18n.plural("analysis.taskCount", project.tasks.count, ["n": project.tasks.count]), tokens: project.total,
                                share: UsageAnalysisModel.percentage(project.total, of: analysis.total))
                         .tag(ProjectChoice.tag(project.id)).help(TaskUsageSummary.shortPath(project.id))
                 }
@@ -245,14 +266,14 @@ struct UsageAnalysisView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(analysis.selectionTitle).font(.system(size: meter.scaled(17), weight: .semibold)).lineLimit(1).help(analysis.selectedProject.map { TaskUsageSummary.shortPath($0) } ?? "全部项目")
+                    Text(analysis.selectionTitle).font(.system(size: meter.scaled(17), weight: .semibold)).lineLimit(1).help(analysis.selectedProject.map { TaskUsageSummary.shortPath($0) } ?? I18n.t("analysis.allProjects"))
                     if !analysis.filteredTasks.isEmpty {
-                        Text(UsageAnalysisModel.amount(analysis.selectionTotal) + " Token · \(analysis.filteredTasks.count) 次任务已结束").font(.system(size: meter.scaled(11))).foregroundStyle(ink).lineLimit(1)
+                        Text(I18n.plural("analysis.codexSummary", analysis.filteredTasks.count, ["tokens": UsageAnalysisModel.amount(analysis.selectionTotal), "n": analysis.filteredTasks.count])).font(.system(size: meter.scaled(11))).foregroundStyle(ink).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 8)
-                Picker("分项方式", selection: $analysis.byConversation) { Text("按任务").tag(false); Text("按对话").tag(true) }
-                    .labelsHidden().pickerStyle(.segmented).frame(width: 134).accessibilityLabel("分项方式")
+                Picker(I18n.t("mac.grouping"), selection: $analysis.byConversation) { Text(I18n.t("analysis.mode.task")).tag(false); Text(I18n.t("analysis.mode.conversation")).tag(true) }
+                    .labelsHidden().pickerStyle(.segmented).fixedSize().accessibilityLabel(I18n.t("mac.grouping"))
             }.padding(.horizontal, 20).frame(height: 76)
             if analysis.ranks.isEmpty {
                 VStack(spacing: 10) {
@@ -261,14 +282,14 @@ struct UsageAnalysisView: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(24)
             } else {
                 HStack {
-                    Text("按用量从高到低")
+                    Text(I18n.t("analysis.sortByUsage"))
                     Spacer()
-                    Text(analysis.selectedProject == nil ? "占全部项目 Token" : "占当前项目 Token")
+                    Text(analysis.selectedProject == nil ? I18n.t("analysis.shareOfAll") : I18n.t("analysis.shareOfProject"))
                 }.font(.system(size: meter.scaled(10))).foregroundStyle(ink).padding(.horizontal, 20).padding(.bottom, 8)
                 List(Array(analysis.ranks.enumerated()), id: \.element.id) { index, row in
                     Button { analysis.toggleDetail(row.id) } label: { taskRow(row, index: index) }
                         .buttonStyle(.plain).help(rowHelp(row))
-                        .accessibilityLabel(TaskUsageSummary.shortPaths(in: row.title) + "，" + share(row))
+                        .accessibilityLabel(TaskUsageSummary.shortPaths(in: row.title) + I18n.t("purity.detail.deductionSep") + share(row))
                         .listRowSeparator(.hidden)
                 }.listStyle(.plain)
             }
@@ -279,15 +300,15 @@ struct UsageAnalysisView: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                if let date = analysis.updatedAt { Text("更新于 " + date.formatted(.dateTime.hour().minute().second())) }
-                else { ProgressView().controlSize(.mini); Text("正在整理本机记录…") }
+                if let date = analysis.updatedAt { Text(I18n.t("mac.updated") + I18n.clock(date, seconds: true)) }
+                else { ProgressView().controlSize(.mini); Text(I18n.t("analysis.footer.indexing")) }
                 Spacer()
-                Text(analysis.activeCount > 0 ? "\(analysis.activeCount) 个任务还在进行" : "任务结束后自动计入")
+                Text(analysis.activeCount > 0 ? I18n.plural("analysis.footer.activeTasks", analysis.activeCount, ["n": analysis.activeCount]) : I18n.t("analysis.footer.autoCount"))
             }
-            Text("本机输入＋输出 Token（含缓存），不等于会员额度扣减。悬停看指令，点击展开详情。")
+            Text(I18n.t("analysis.footer.codexNote"))
                 .fixedSize(horizontal: false, vertical: true)
             if analysis.skippedRecords > 0 || analysis.unreadableFiles > 0 || analysis.filteredTasks.contains(where: \.partial) {
-                Text("部分任务记录不完整，仅统计已知用量。").fixedSize(horizontal: false, vertical: true)
+                Text(I18n.t("analysis.footer.codexPartial")).fixedSize(horizontal: false, vertical: true)
             }
         }.font(.system(size: meter.scaled(10.5))).foregroundStyle(ink).padding(.horizontal, 22).padding(.vertical, 12)
     }
@@ -295,8 +316,8 @@ struct UsageAnalysisView: View {
         row.partial && row.tokens.total == 0 ? "—" : UsageAnalysisModel.percentage(row.tokens.total, of: analysis.selectionTotal)
     }
     private func rowHelp(_ row: UsageAnalysisModel.Rank) -> String {
-        let excerpt = row.instruction.map { $0.text + ($0.truncated ? "…（仅保留前 1200 字）" : "") } ?? (analysis.byConversation ? "切换“按任务”可查看每次具体指令。" : "这条旧记录没有可靠关联的指令，保留编号和时间。")
-        return TaskUsageSummary.shortPaths(in: row.title + "\n" + row.detail + "\n" + excerpt) + "\n点击查看指令节选与 Token 明细。"
+        let excerpt = row.instruction.map { $0.displayText + ($0.truncated ? I18n.t("mac.task.cut") : "") } ?? (analysis.byConversation ? I18n.t("mac.task.switch") : I18n.t("mac.task.noInstruction"))
+        return TaskUsageSummary.shortPaths(in: row.title + "\n" + row.detail + "\n" + excerpt) + I18n.t("mac.task.help")
     }
     private func taskRow(_ row: UsageAnalysisModel.Rank, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -306,11 +327,11 @@ struct UsageAnalysisView: View {
                 Spacer(minLength: 4)
                 Text(share(row)).font(.system(size: meter.scaled(16), weight: .semibold)).monospacedDigit().fixedSize()
             }
-            Text(row.detail + (row.partial ? " · 记录不完整" : "")).font(.system(size: meter.scaled(10.5))).foregroundStyle(ink).lineLimit(1)
+            Text(row.detail + (row.partial ? I18n.t("analysis.partialTag") : "")).font(.system(size: meter.scaled(10.5))).foregroundStyle(ink).lineLimit(1)
             HStack {
-                Text(row.partial && row.tokens.total == 0 ? "未提供计数" : UsageAnalysisModel.amount(row.tokens.total) + " Token").monospacedDigit()
+                Text(row.partial && row.tokens.total == 0 ? I18n.t("mac.noCount") : I18n.f("analysis.tokensCount", ["tokens": UsageAnalysisModel.amount(row.tokens.total)])).monospacedDigit()
                 Spacer()
-                Text(row.partial && row.tokens.total == 0 ? "缓存未知" : "含缓存 " + String(format: "%.0f%%", TaskUsageSummary.share(row.tokens.cached, of: row.tokens.total)))
+                Text(row.partial && row.tokens.total == 0 ? I18n.t("mac.unknownCache") : I18n.t("mac.cached") + String(format: "%.0f%%", TaskUsageSummary.share(row.tokens.cached, of: row.tokens.total)))
             }.font(.system(size: meter.scaled(10.5))).foregroundStyle(ink)
             GeometryReader { proxy in
                 Capsule().fill(Color.primary.opacity(0.08))
@@ -322,14 +343,14 @@ struct UsageAnalysisView: View {
     private func instructionDetail(_ row: UsageAnalysisModel.Rank) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Text(analysis.byConversation ? "对话用量明细" : "本次指令节选 · 仅在本机处理").fontWeight(.medium)
+                Text(analysis.byConversation ? I18n.t("analysis.detail.conversation") : I18n.t("analysis.detail.prompt")).fontWeight(.medium)
                 Spacer()
-                Button("收起") { analysis.selectedRankID = nil }.buttonStyle(.plain).help("收起指令详情（Esc）")
+                Button(I18n.t("common.close")) { analysis.selectedRankID = nil }.buttonStyle(.plain).help(I18n.t("mac.task.close"))
             }.font(.system(size: meter.scaled(10.5))).foregroundStyle(ink)
-            Text("输入 \(UsageAnalysisModel.amount(row.tokens.input)) · 输出 \(UsageAnalysisModel.amount(row.tokens.output)) · 缓存输入 \(UsageAnalysisModel.amount(row.tokens.cached))（已含在输入中）")
+            Text(I18n.f("mac.task.tokens", ["input": UsageAnalysisModel.amount(row.tokens.input), "output": UsageAnalysisModel.amount(row.tokens.output), "cached": UsageAnalysisModel.amount(row.tokens.cached)]))
                 .font(.system(size: meter.scaled(10))).foregroundStyle(ink).lineLimit(2)
             ScrollView {
-                Text(row.instruction.map { $0.text + ($0.truncated ? "\n（指令较长，仅保留前 1200 字。）" : "") } ?? (analysis.byConversation ? "该行汇总整段对话，切换“按任务”可查看本次具体指令。" : "旧记录未保留可关联的指令。显示任务编号和时间，不推测任务内容。"))
+                Text(row.instruction.map { $0.displayText + ($0.truncated ? I18n.t("mac.task.long") : "") } ?? (analysis.byConversation ? I18n.t("mac.task.whole") : I18n.t("mac.task.old")))
                     .font(.system(size: meter.scaled(11))).foregroundStyle(ink).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.padding(.horizontal, 20).padding(.vertical, 12).frame(height: 142).background(Color.primary.opacity(0.025))

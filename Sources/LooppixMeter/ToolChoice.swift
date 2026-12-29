@@ -47,7 +47,7 @@ extension MeterModel {
     }
     var nothingFound: Bool { onlyMissing && !searchingTools }
     var stillLooking: Bool { onlyMissing && searchingTools }
-    static let nothingFoundText = "还没有找到 Claude Code、Antigravity 或 Codex，装好任意一个就能用"
+    static var nothingFoundText: String { I18n.t("panel.empty.noneBody") }
 
     // Why there is nothing of Claude to show, in the same words everywhere. Nil when these days have figures.
     func claudeUsageGap(days: Int, now: Date = Date()) -> String? {
@@ -60,19 +60,19 @@ extension MeterModel {
 struct QuotaForecast: Equatable {
     let brief: String
     let full: String
-    var help: String { full + "。按最近半小时的消耗速度估算。" }
+    var help: String { full + I18n.t("mac.forecast.help") }
 
     init?(_ estimate: QuotaEstimate?, window: QuotaWindow, live: Bool, now: Date = Date()) {
         guard live, let estimate, estimate.runsOutAt > now else { return nil }
         brief = estimate.runsOutText(now: now)
-        full = window.resetsAt == nil ? brief : brief + "，等不到重置"
+        full = window.resetsAt == nil ? brief : brief + I18n.t("mac.forecast.early")
     }
 }
 
 enum RefreshText {
     static func help(_ tool: QuotaToolId, busy: Bool, wait: Int) -> String {
-        if busy { return "正在读取 " + tool.displayName + " 额度" }
-        if wait > 0 { return "刚刚读过，\(wait) 秒后可再刷新" }
-        return "刷新 " + tool.displayName + " 额度（最短间隔 15 秒）"
+        if busy { return I18n.f("panel.refresh.busy", ["tool": tool.displayName]) }
+        if wait > 0 { return I18n.plural("panel.refresh.wait", wait, ["n": wait]) }
+        return I18n.f("panel.refresh.tip", ["tool": tool.displayName])
     }
 }

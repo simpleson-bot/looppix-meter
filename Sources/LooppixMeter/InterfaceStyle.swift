@@ -83,7 +83,7 @@ enum UsagePalette {
 enum UsageColorScheme: String, CaseIterable {
     case green, colorful, custom
     var title: String {
-        switch self { case .green: return "层次绿"; case .colorful: return "彩色对比"; case .custom: return "自定义" }
+        switch self { case .green: return I18n.t("settings.appearance.palette.green"); case .colorful: return I18n.t("settings.appearance.palette.colorful"); case .custom: return I18n.t("settings.appearance.palette.custom") }
     }
 }
 
@@ -105,7 +105,7 @@ struct MeterBackHeader: View {
             }.buttonStyle(.plain).modifier(MeterHover()).help(help).accessibilityLabel(spoken)
             Text(title).font(.system(size: model.scaled(14), weight: .semibold)).lineLimit(1).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
-            if showsPreview { Text("设计预览").font(.system(size: model.scaled(9))).foregroundStyle(MeterInk.muted(scheme)) }
+            if showsPreview { Text(I18n.t("mac.design")).font(.system(size: model.scaled(9))).foregroundStyle(MeterInk.muted(scheme)) }
         }.padding(.leading, 14).padding(.trailing, 22).frame(height: MeterLayout.headerHeight)
     }
 }

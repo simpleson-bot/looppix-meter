@@ -52,7 +52,7 @@ struct WeeklyCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             head
-            line("我这周用 " + report.sourceName + " 处理了", size: 41, color: look.quiet).padding(.top, 48)
+            line(I18n.f("weekly.card.lead", ["source": report.sourceName]), size: 41, color: look.quiet).padding(.top, 48)
             hero
             facts.padding(.top, 10)
             chart.padding(.top, 44)
@@ -80,7 +80,7 @@ struct WeeklyCard: View {
     }
     private var hero: some View {
         let hero = report.heroNumber
-        let unit = hero.unit.isEmpty ? " Token" : " " + hero.unit + " Token"
+        let unit = " " + (hero.unit.isEmpty ? I18n.t("weekly.card.unitToken") : I18n.f("weekly.card.unitScaled", ["unit": hero.unit]))
         let number = Text(verbatim: hero.number).font(.system(size: 190, weight: .light)).foregroundColor(look.ink)
         let words = Text(verbatim: unit).font(.system(size: 51)).foregroundColor(look.quiet)
         return (number + words).lineLimit(1).minimumScaleFactor(0.3).frame(height: 236, alignment: .leading)
@@ -95,10 +95,10 @@ struct WeeklyCard: View {
         var text = Text(verbatim: "")
         // Claude Code writes down no tasks; the figure is left out instead of being shown as none.
         if let count = report.taskCount {
-            text = text + strong(count.formatted(.number.grouping(.automatic))) + plain(" 次任务      ")
+            text = text + strong(count.formatted(.number.grouping(.automatic))) + plain(" " + I18n.plural("weekly.card.tasks", count) + "      ")
         }
-        text = text + strong(String(report.activeDays)) + plain(" 天在用")
-        if let change = report.comparison { text = text + plain("      比上周 ") + strong(change.summaryText) }
+        text = text + strong(String(report.activeDays)) + plain(" " + I18n.plural("weekly.card.activeDays", report.activeDays))
+        if let change = report.comparison { text = text + plain("      " + I18n.t("weekly.card.vsLastWeek") + " ") + strong(change.summaryText) }
         return text.lineLimit(1).minimumScaleFactor(0.3)
     }
     // Takes whatever height the rest leaves.
@@ -153,7 +153,7 @@ struct WeeklyCard: View {
     private var notes: some View {
         VStack(alignment: .leading, spacing: 4) {
             if report.isIncomplete { line(report.incompleteText, size: 30, color: look.quiet) }
-            line("只统计本机 " + report.recordsName + "，含缓存 " + report.cachedShareText + "，不等于会员额度", size: 30, color: look.quiet)
+            line(I18n.f("weekly.card.footnote", ["records": report.recordsName, "cached": report.cachedShareText]), size: 30, color: look.quiet)
             line(WeeklyLayout.address, size: 30, color: look.ink, weight: .semibold)
         }
     }
@@ -164,7 +164,7 @@ enum WeeklyPicture {
     @MainActor static func draw(_ report: WeeklyReport, dark: Bool) -> CGImage? {
         let card = WeeklyCard(report: report, dark: dark)
             .environment(\.colorScheme, dark ? .dark : .light)
-            .environment(\.locale, Locale(identifier: "zh_CN"))
+            .environment(\.locale, I18n.current.locale)
         let renderer = ImageRenderer(content: card)
         renderer.scale = 1
         renderer.isOpaque = true

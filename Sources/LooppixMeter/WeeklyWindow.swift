@@ -22,7 +22,7 @@ enum WeeklyOutletError: Error { case clipboard }
     }
     func save(_ png: Data, name: String) throws -> Bool {
         let panel = NSSavePanel()
-        panel.title = "保存周报图片"
+        panel.title = I18n.t("weekly.saveDialogTitle")
         panel.nameFieldStringValue = name
         panel.allowedContentTypes = [UTType.png]
         panel.canCreateDirectories = true
@@ -36,12 +36,12 @@ enum WeeklySource: String, CaseIterable {
     case all, claude, codex
     var title: String {
         switch self {
-        case .all: return "全部"
+        case .all: return I18n.t("weekly.source.all")
         case .claude: return "Claude"
         case .codex: return "Codex"
         }
     }
-    var spoken: String { self == .all ? "Claude 和 Codex 合在一起" : "只看 " + title }
+    var spoken: String { self == .all ? I18n.t("weekly.source.allSpoken") : I18n.t("mac.only") + title }
 }
 
 // Everything the window can say about the records, taken once per refresh.
@@ -75,7 +75,8 @@ struct WeeklyRecords: Equatable {
     @Published private(set) var report: WeeklyReport?
     @Published private(set) var shown: WeeklySource?
     @Published private(set) var usable: Set<WeeklySource> = []
-    @Published private(set) var status = ""
+    @Published private var message: (() -> String)?
+    var status: String { message?() ?? "" }
     @Published private(set) var failed = false
     @Published private(set) var hideNames = true
     // Nil until the user chooses: then both tools when both have figures, otherwise the one that has.
@@ -92,7 +93,7 @@ struct WeeklyRecords: Equatable {
     private let fadeAfter: TimeInterval
     private let clock: () -> Date
     private struct Drawn: Equatable {
-        let records: WeeklyRecords, day: Date, pick: WeeklySource?, hide: Bool, dark: Bool
+        let records: WeeklyRecords, day: Date, pick: WeeklySource?, hide: Bool, dark: Bool, language: AppLanguage
     }
 
     init(outlet: WeeklyOutlet? = nil, fadeAfter: TimeInterval = 2.5, clock: @escaping () -> Date = { Date() }) {
@@ -105,7 +106,7 @@ struct WeeklyRecords: Equatable {
     func reset() {
         hideNames = true; pick = nil; imageDark = nil
         forget()
-        say("")
+        say(nil)
     }
     private func forget() {
         records = WeeklyRecords()
@@ -131,7 +132,7 @@ struct WeeklyRecords: Equatable {
 
     private func refresh() {
         let now = clock()
-        let key = Drawn(records: records, day: Calendar.current.startOfDay(for: now), pick: pick, hide: hideNames, dark: pictureDark)
+        let key = Drawn(records: records, day: Calendar.current.startOfDay(for: now), pick: pick, hide: hideNames, dark: pictureDark, language: I18n.current)
         guard key != drawn else { return }
         drawn = key
         codexGap = findCodexGap(now)
@@ -152,34 +153,36 @@ struct WeeklyRecords: Equatable {
     }
     private func findCodexGap(_ now: Date) -> String? {
         if WeeklyReportBuilder.build(codex: records.codex, now: now) != nil { return nil }
-        if !records.indexed { return "正在整理本机任务记录…" }
-        return records.files == 0 ? "没有找到 Codex 任务记录" : "近 7 天没有已结束的任务"
+        if !records.indexed { return I18n.t("panel.tokens.indexing") }
+        return records.files == 0 ? I18n.t("weekly.codexGap.noFiles") : I18n.t("panel.tokens.noRecentTasks")
     }
     // Why a source cannot be chosen.
     func reason(_ source: WeeklySource) -> String? {
         guard !usable.contains(source) else { return nil }
         switch source {
-        case .all: return "Claude 和 Codex 都有用量时才能合在一起"
-        case .claude: return "Claude：" + (records.claudeGap ?? "")
-        case .codex: return "Codex：" + (codexGap ?? "")
+        case .all: return I18n.t("weekly.source.needBoth")
+        case .claude: return I18n.t("mac.claude") + (records.claudeGap ?? "")
+        case .codex: return I18n.t("mac.codex") + (codexGap ?? "")
         }
     }
     // Still being read counts first; "nothing found" only when that is true of both tools.
     var emptyText: String {
-        if report != nil { return "没能画出图片，请重新打开这个窗口。" }
-        if !records.indexed || (records.claudeEnabled && records.claude == nil) { return "正在整理本机记录，稍后会显示在这里。" }
-        if records.files == 0 && (records.claude?.files ?? 0) == 0 { return "暂未找到可读取的 Claude 或 Codex 记录，还不能做周报。" }
-        return "近 7 天没有用量，还不能做周报。"
+        if report != nil { return I18n.t("mac.drawFailed") }
+        if !records.indexed || (records.claudeEnabled && records.claude == nil) { return I18n.t("weekly.reason.indexing") }
+        if records.files == 0 && (records.claude?.files ?? 0) == 0 { return I18n.t("weekly.reason.noFiles") }
+        return I18n.t("weekly.reason.noData")
     }
     var hint: String {
         guard let report else { return "" }
-        if report.isIncomplete { return report.incompleteText + "，图上也写明了。" }
-        return report.isSparse ? "这周的记录还比较少，过几天再分享会更完整。" : ""
+        if report.isIncomplete { return report.incompleteText + I18n.t("mac.incomplete") }
+        return report.isSparse ? I18n.t("weekly.hint.sparse") : ""
     }
     var spoken: String {
         guard let report else { return "" }
-        let tasks = report.taskCount.map { "，\($0) 次任务" } ?? ""
-        return "周报预览，" + report.dateRangeText + "，" + report.sourceName + "，" + report.totalTokensText + " Token" + tasks
+        if let n = report.taskCount {
+            return I18n.plural("weekly.previewSpokenTasks", n, ["range": report.dateRangeText, "source": report.sourceName, "tokens": report.totalTokensText, "n": n])
+        }
+        return I18n.f("weekly.previewSpoken", ["range": report.dateRangeText, "source": report.sourceName, "tokens": report.totalTokensText])
     }
     var fileName: String {
         guard let report else { return "looppix-weekly.png" }
@@ -190,40 +193,40 @@ struct WeeklyRecords: Equatable {
         return "looppix-" + sources + "-weekly-" + formatter.string(from: report.endDate) + ".png"
     }
     func copy() {
-        say("")
-        guard let picture, let outlet, let png = WeeklyPicture.png(picture) else { say("没能复制，请重试", failed: true); return }
+        say(nil)
+        guard let picture, let outlet, let png = WeeklyPicture.png(picture) else { say({ I18n.t("weekly.copyFailed") }, failed: true); return }
         do {
             try outlet.copy(png)
-            say("已复制")
-        } catch { say("没能复制，请重试", failed: true) }
+            say({ I18n.t("weekly.copied") })
+        } catch { say({ I18n.t("weekly.copyFailed") }, failed: true) }
     }
     func save() {
-        say("")
+        say(nil)
         // What was on show when the button was pressed, even if new records arrive behind the dialog.
-        guard let picture, let outlet, let png = WeeklyPicture.png(picture) else { say("没能保存，请重试", failed: true); return }
+        guard let picture, let outlet, let png = WeeklyPicture.png(picture) else { say({ I18n.t("weekly.saveFailed") }, failed: true); return }
         do {
-            if try outlet.save(png, name: fileName) { say("已保存") }
-        } catch { say(WeeklyShareModel.saveFailure(error), failed: true) }
+            if try outlet.save(png, name: fileName) { say({ I18n.t("weekly.saved") }) }
+        } catch { say({ WeeklyShareModel.saveFailure(error) }, failed: true) }
     }
     static func saveFailure(_ error: Error) -> String {
-        guard let problem = error as? CocoaError else { return "没能保存，请重试" }
+        guard let problem = error as? CocoaError else { return I18n.t("weekly.saveFailed") }
         switch problem.code {
-        case .fileWriteNoPermission, .fileWriteVolumeReadOnly: return "没有权限写到这里，请换个位置"
-        default: return "没能保存，可能是文件被占用或磁盘已满，请换个位置"
+        case .fileWriteNoPermission, .fileWriteVolumeReadOnly: return I18n.t("weekly.saveNoPerm")
+        default: return I18n.t("weekly.saveIoError")
         }
     }
     // A reason for a failure stays until the next try.
-    private func say(_ text: String, failed: Bool = false) {
+    private func say(_ text: (() -> String)?, failed: Bool = false) {
         statusTurn += 1
-        status = text
+        message = text
         self.failed = failed
-        guard !failed, !text.isEmpty else { return }
+        guard !failed, text != nil else { return }
         let turn = statusTurn
         let delay = UInt64(max(0, fadeAfter) * 1_000_000_000)
         Task<Void, Never> { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: delay)
             guard let self, self.statusTurn == turn else { return }
-            self.status = ""
+            self.message = nil
         }
     }
 }
@@ -242,11 +245,12 @@ struct WeeklyView: View {
         }
         .padding(.horizontal, 22).padding(.top, 16).padding(.bottom, 10)
         .frame(width: Self.size.width, height: Self.size.height)
+        .environment(\.locale, I18n.current.locale)
         .background(MeterInk.surface(scheme))
     }
     private var head: some View {
         HStack {
-            Text("分享周报").font(.system(size: meter.scaled(18), weight: .semibold)).fixedSize().accessibilityAddTraits(.isHeader)
+            Text(I18n.t("weekly.title")).font(.system(size: meter.scaled(18), weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             HStack(spacing: 4) {
                 ForEach(WeeklySource.allCases, id: \.rawValue) { source in sourceButton(source) }
@@ -277,20 +281,20 @@ struct WeeklyView: View {
     private var controls: some View {
         VStack(spacing: 8) {
             HStack {
-                Toggle("隐藏项目名", isOn: Binding(get: { share.hideNames }, set: { share.setHidden($0) }))
-                    .toggleStyle(.checkbox).help("每次打开都会先隐藏")
+                Toggle(I18n.t("weekly.hideNames"), isOn: Binding(get: { share.hideNames }, set: { share.setHidden($0) }))
+                    .toggleStyle(.checkbox).help(I18n.t("weekly.hideNamesTip"))
                 Spacer(minLength: 8)
-                Picker("图片深浅", selection: Binding(get: { share.pictureDark }, set: { share.setDark($0) })) {
-                    Text("浅色").tag(false); Text("深色").tag(true)
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 120).accessibilityLabel("图片深浅")
+                Picker(I18n.t("mac.theme"), selection: Binding(get: { share.pictureDark }, set: { share.setDark($0) })) {
+                    Text(I18n.t("settings.appearance.theme.light")).tag(false); Text(I18n.t("settings.appearance.theme.dark")).tag(true)
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 120).accessibilityLabel(I18n.t("mac.theme"))
             }.font(.system(size: meter.scaled(12)))
             if !share.hint.isEmpty {
                 Text(share.hint).font(.system(size: meter.scaled(11))).foregroundStyle(MeterInk.secondary(scheme))
                     .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(spacing: 8) {
-                Button { share.copy() } label: { wide("复制图片") }.buttonStyle(.borderedProminent).tint(PurityPage.green)
-                Button { share.save() } label: { wide("保存图片…") }.buttonStyle(.bordered)
+                Button { share.copy() } label: { wide(I18n.t("weekly.copy")) }.buttonStyle(.borderedProminent).tint(PurityPage.green)
+                Button { share.save() } label: { wide(I18n.t("weekly.save")) }.buttonStyle(.bordered)
             }.controlSize(.large).disabled(share.picture == nil)
             // Keeps its line while empty, so that nothing moves when a message comes and goes.
             Text(share.status.isEmpty ? " " : share.status).font(.system(size: meter.scaled(11), weight: .medium)).foregroundStyle(statusInk)

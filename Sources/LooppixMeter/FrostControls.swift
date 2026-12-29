@@ -9,48 +9,49 @@ struct FrostControls: View {
     @Environment(\.colorScheme) private var scheme
     private var disabled: Bool { reduceTransparency || model.backgroundStyle == .solid }
     private var hint: String {
-        if reduceTransparency { return "系统已开启“减少透明度”" }
-        if model.backgroundStyle == .solid { return "纯色背景无需调节透明度" }
-        return model.backgroundStyle == .frosted ? "轻磨砂，即时预览" : "透出背景，不添加模糊"
+        if reduceTransparency { return I18n.t("mac.frost.reduced") }
+        if model.backgroundStyle == .solid { return I18n.t("mac.frost.solid") }
+        return model.backgroundStyle == .frosted ? I18n.t("mac.frost.light") : I18n.t("mac.frost.clear")
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("背景与透明度").font(.system(size: model.scaled(13), weight: .semibold))
+                Text(I18n.t("mac.frost.title")).font(.system(size: model.scaled(13), weight: .semibold))
                 Spacer()
                 Button { model.frostControlsVisible = false } label: {
                     Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).frame(width: 20, height: 22)
-                }.buttonStyle(MeterActionStyle()).accessibilityLabel("关闭背景设置")
+                }.buttonStyle(MeterActionStyle()).accessibilityLabel(I18n.t("mac.frost.close"))
             }.frame(height: 22)
-            Picker("背景效果", selection: $model.backgroundRaw) {
+            Picker(I18n.t("settings.appearance.background"), selection: $model.backgroundRaw) {
                 ForEach(MeterBackgroundStyle.allCases, id: \.rawValue) { style in Text(style.title).tag(style.rawValue) }
             }.pickerStyle(.segmented).font(.system(size: model.scaled(11))).frame(height: 28).disabled(reduceTransparency)
             HStack {
-                Text("透明度").font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme))
+                Text(I18n.t("mac.frost.level")).font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme))
                 Spacer()
                 Text("\(Int(model.frostTransparency.rounded()))%")
                     .font(.system(size: model.scaled(12), weight: .medium)).monospacedDigit().foregroundStyle(MeterInk.secondary(scheme))
             }.frame(height: 20)
             HStack(spacing: 8) {
                 Button { model.frostTransparency -= 5 } label: { Image(systemName: "minus").frame(width: 20, height: 22) }
-                    .buttonStyle(MeterActionStyle()).accessibilityLabel("降低背景透明度").disabled(disabled || model.frostTransparency <= 0)
-                Slider(value: $model.frostTransparency, in: 0...100) { Text("背景透明度") }
+                    .buttonStyle(MeterActionStyle()).accessibilityLabel(I18n.t("mac.frost.less")).disabled(disabled || model.frostTransparency <= 0)
+                Slider(value: $model.frostTransparency, in: 0...100) { Text(I18n.t("settings.appearance.transparency")) }
                     .labelsHidden().disabled(disabled)
-                    .accessibilityValue("\(Int(model.frostTransparency.rounded()))%，越高越透明")
-                    .accessibilityHint("可用左右方向键微调，也可以点击两侧按钮")
+                    .accessibilityValue(I18n.f("mac.frost.spoken", ["n": Int(model.frostTransparency.rounded())]))
+                    .accessibilityHint(I18n.t("mac.frost.help"))
                 Button { model.frostTransparency += 5 } label: { Image(systemName: "plus").frame(width: 20, height: 22) }
-                    .buttonStyle(MeterActionStyle()).accessibilityLabel("提高背景透明度").disabled(disabled || model.frostTransparency >= 100)
+                    .buttonStyle(MeterActionStyle()).accessibilityLabel(I18n.t("mac.frost.more")).disabled(disabled || model.frostTransparency >= 100)
             }.frame(height: 28)
-            HStack { Text("更厚实"); Spacer(); Text("更通透") }
-                .font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme)).frame(height: 14)
+            HStack { Text(I18n.t("settings.appearance.moreSolid")); Spacer(); Text(I18n.t("settings.appearance.moreClear")) }
+                .font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme)).frame(minHeight: 14)
             HStack {
-                Text(hint).font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme)).lineLimit(1)
+                Text(hint).font(.system(size: model.scaled(10))).foregroundStyle(MeterInk.secondary(scheme)).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 2)
-                Button("恢复默认") {
+                Button(I18n.t("mac.frost.default")) {
                     model.backgroundRaw = "frosted"; model.frostTransparency = FrostTransparency.defaultValue
                 }.buttonStyle(MeterActionStyle()).font(.system(size: model.scaled(10))).disabled(reduceTransparency)
-            }.frame(height: 24)
-        }.padding(14).frame(width: 296, height: 208)
+            }.frame(minHeight: 24)
+        }.padding(14).frame(width: 296).frame(minHeight: 208)
+         .environment(\.locale, I18n.current.locale)
          .preferredColorScheme(model.appearance == "dark" ? .dark : model.appearance == "light" ? .light : nil)
     }
 }
