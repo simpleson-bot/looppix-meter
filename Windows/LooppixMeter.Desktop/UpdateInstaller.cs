@@ -24,22 +24,23 @@ internal static class UpdateInstaller {
         if(key?.GetValue("UninstallString") is not string command||
            !command.Equals("\""+Path.Combine(root,"Uninstall.exe")+"\"",StringComparison.OrdinalIgnoreCase)||
            !File.Exists(Path.Combine(root,Index)))
-            throw new UpdateError("此版本未登记安装，请到发布页下载安装包。");
+            throw new UpdateError(()=>I18n.T("win.update.restrict.unregistered"));
     }
 
-    internal static string? InstallRestriction(){
+    internal static Func<string>? InstallRestrictionProvider(){
         try{
             using var key=Registration();
             ValidateInstall(key,AppContext.BaseDirectory);
             using var index=File.OpenHandle(Path.Combine(AppContext.BaseDirectory,Index));
             const uint supportsTransactions=0x00200000;
             if(!GetVolumeInformationByHandleW(index,0,0,0,0,out var flags,0,0)||(flags&supportsTransactions)==0)
-                return "安装盘不支持安全替换文件，请到发布页下载安装包。";
+                return ()=>I18n.T("win.update.restrict.noTxf");
             using var probe=Begin();
             return null;
-        }catch(UpdateError e){return e.Message;}
-        catch{return "无法确认安装目录或文件事务支持，请到发布页下载安装包。";}
+        }catch(UpdateError e){return e.Provider;}
+        catch{return ()=>I18n.T("win.update.restrict.unknown");}
     }
+    internal static string? InstallRestriction()=>InstallRestrictionProvider()?.Invoke();
 
     // Parent keeps the verified EXE open. Closing either event before commit
     // leaves the installed program untouched, including cancellation during extraction.
@@ -53,16 +54,19 @@ internal static class UpdateInstaller {
         token.ThrowIfCancellationRequested();
         var start=new ProcessStartInfo(path,"/S"){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(path)!};
         start.Environment[Session]=$"{id} {Environment.ProcessId} {build}";
-        using var installer=Process.Start(start)??throw new UpdateError("安装程序未能启动。");
+        using var installer=Process.Start(start)??throw new UpdateError(()=>I18n.T("win.update.err.startFailed"));
         // This method is the only writer of either outcome. After commit there
         // are no further cancellation points and the parent must finish exiting.
         try{
             while(!ready.WaitOne(0)){
-                if(installer.HasExited)throw new UpdateError(installer.ExitCode switch {
-                    12=>"安装目录中有同名文件或链接，请检查后重试。",
-                    13=>"安装所需磁盘空间不足。",
-                    _=>"准备安装失败，请检查磁盘空间、目录权限和安装包版本。"
-                });
+                if(installer.HasExited) {
+                    var code=installer.ExitCode;
+                    throw new UpdateError(()=>I18n.T(code switch {
+                        12=>"win.update.err.conflict",
+                        13=>"win.update.err.noSpace",
+                        _=>"win.update.err.prepareFailed"
+                    }));
+                }
                 await Task.Delay(50,token);
             }
             token.ThrowIfCancellationRequested();

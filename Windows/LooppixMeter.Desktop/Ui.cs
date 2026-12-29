@@ -9,6 +9,8 @@ using LooppixMeter.Core;
 using System.Text.RegularExpressions;
 namespace LooppixMeter.Desktop;
 static class Ui {
+    static readonly FontFamily ZhHantFont=new("Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI, $Default");
+    public static void ApplyFont(Window w){if(I18n.Current==AppLanguage.ZhHant)w.FontFamily=ZhHantFont;else w.ClearValue(Avalonia.Controls.Primitives.TemplatedControl.FontFamilyProperty);}
     public static IBrush Brush(string s)=>new SolidColorBrush(Color.Parse(s));
     public static string Surface(bool dark)=>dark?"#1B1C1F":"#F8F8F5";
     public static string Ink(bool dark)=>dark?"#F2F2F2":"#202124";
@@ -50,7 +52,7 @@ static class Ui {
         foreach(var (id,text,on,choose) in choices){
             var b=Button(app,text,choose,size);b.Height=height-4;b.Padding=new Thickness(side,0);b.CornerRadius=new CornerRadius(6);b.VerticalContentAlignment=VerticalAlignment.Center;
             b.Content=Text(app,text,size,on,on?Ink(app.Dark):Secondary(app.Dark));if(on)b.Background=Brush(app.Dark?"#45474D":"#FFFFFF");
-            AutomationProperties.SetName(b,text+(on?"，已选中":""));AutomationProperties.SetAutomationId(b,id);row.Children.Add(b);
+            AutomationProperties.SetName(b,on?I18n.F("common.spokenSelected",("name",text)):text);AutomationProperties.SetAutomationId(b,id);row.Children.Add(b);
         }
         return new(){Background=Brush(app.Dark?"#252629":"#E6E6E3"),CornerRadius=new CornerRadius(8),Padding=new Thickness(2),Height=height,Child=row,VerticalAlignment=VerticalAlignment.Top};
     }
@@ -68,10 +70,10 @@ static class Ui {
     // Round colour choice. Selected is shown by a ring and a tick, never by the colour alone.
     public static Button Swatch(MeterApp app,string name,string id,string hex,bool selected,Action action){
         var mark=Palette.Contrast(hex,"#FFFFFF")>=3?"#FFFFFF":"#000000";
-        var b=Button(app,"",action,help:name+(selected?"（已选）":""));b.Width=b.Height=28;b.Padding=new Thickness(2);b.CornerRadius=new CornerRadius(14);b.BorderThickness=new Thickness(2);b.BorderBrush=selected?Brush(Ink(app.Dark)):Brushes.Transparent;States(b,Brushes.Transparent,Brushes.Transparent,b.BorderBrush);
+        var b=Button(app,"",action,help:selected?I18n.F("common.tooltipSelected",("name",name)):name);b.Width=b.Height=28;b.Padding=new Thickness(2);b.CornerRadius=new CornerRadius(14);b.BorderThickness=new Thickness(2);b.BorderBrush=selected?Brush(Ink(app.Dark)):Brushes.Transparent;States(b,Brushes.Transparent,Brushes.Transparent,b.BorderBrush);
         b.HorizontalContentAlignment=HorizontalAlignment.Center;b.VerticalContentAlignment=VerticalAlignment.Center;
         b.Content=new Border{Width=20,Height=20,CornerRadius=new CornerRadius(10),Background=Brush(hex),Child=selected?Icon(app,Icons.Check,10,mark):null};
-        AutomationProperties.SetName(b,name+(selected?"，已选中":""));AutomationProperties.SetAutomationId(b,id);return b;
+        AutomationProperties.SetName(b,selected?I18n.F("common.spokenSelected",("name",name)):name);AutomationProperties.SetAutomationId(b,id);return b;
     }
     // Numbered colour that opens the editor.
     public static Button ColorChip(MeterApp app,string text,string name,string id,string hex,Action action){
@@ -81,7 +83,7 @@ static class Ui {
     // Shows or hides less-used content. The words and the arrow both say which way it goes.
     public static Button Disclosure(MeterApp app,string id,Action action){var b=Outlined(app,"",id,action);b.HorizontalAlignment=HorizontalAlignment.Stretch;return b;}
     public static void SetDisclosure(MeterApp app,Button b,string text,string name,bool open){
-        b.Content=new StackPanel{Orientation=Orientation.Horizontal,Spacing=7,Children={Text(app,text,11),Icon(app,open?Icons.Up:Icons.Down,9)}};AutomationProperties.SetName(b,name+(open?"，已展开":"，已收起"));
+        b.Content=new StackPanel{Orientation=Orientation.Horizontal,Spacing=7,Children={Text(app,text,11),Icon(app,open?Icons.Up:Icons.Down,9)}};AutomationProperties.SetName(b,I18n.F(open?"common.spokenExpanded":"common.spokenCollapsed",("name",name)));
     }
     // Different sizes on one line, sitting on the same baseline.
     public static StackPanel Baseline(double height,double spacing,params TextBlock[] parts){
@@ -95,13 +97,13 @@ static class Ui {
     public static StackPanel Column(params Control[] children){var p=new StackPanel();foreach(var c in children)p.Children.Add(c);return p;}
     public static Border Card(MeterApp app,Control child,double padding=10)=>new(){Background=Brush(app.Dark?"#252629":"#FFFFFF"),CornerRadius=new CornerRadius(10),Padding=new Thickness(padding),Child=child,ClipToBounds=true};
     public static Border Bar(MeterApp app,double percent,string color){var g=new Grid{Height=3,ClipToBounds=true};g.Children.Add(new Border{Background=Brush(app.Dark?"#3A3B3E":"#E5E5E7"),CornerRadius=new CornerRadius(2)});var fill=new Border{Background=Brush(color),CornerRadius=new CornerRadius(2),HorizontalAlignment=HorizontalAlignment.Left};g.Children.Add(fill);g.SizeChanged+=(_,_)=>fill.Width=g.Bounds.Width*Math.Clamp(percent,0,100)/100;return new Border{Height=3,Child=g};}
-    public static Window Dialog(MeterApp app,string title,Control body){var close=Outlined(app,"知道了","dialog-close",()=>{});close.IsDefault=close.IsCancel=true;close.HorizontalAlignment=HorizontalAlignment.Right;var w=new Window{Title=title,Width=400,SizeToContent=SizeToContent.Height,CanResize=false,WindowStartupLocation=WindowStartupLocation.CenterScreen,Background=Brush(Surface(app.Dark))};var heading=Text(app,title,18,true);w.ActualThemeVariantChanged+=(_,_)=>{w.Background=Brush(Surface(app.Dark));heading.Foreground=Brush(Ink(app.Dark));if(body is TextBlock text)text.Foreground=Brush(Ink(app.Dark));if(close.Content is TextBlock label)label.Foreground=Brush(Ink(app.Dark));};close.Click+=(_,_)=>w.Close();
+    public static Window Dialog(MeterApp app,string title,Control body){var close=Outlined(app,I18n.T("common.ok"),"dialog-close",()=>{});close.IsDefault=close.IsCancel=true;close.HorizontalAlignment=HorizontalAlignment.Right;var w=new Window{Title=title,Width=400,SizeToContent=SizeToContent.Height,CanResize=false,WindowStartupLocation=WindowStartupLocation.CenterScreen,Background=Brush(Surface(app.Dark))};ApplyFont(w);var heading=Text(app,title,18,true);w.ActualThemeVariantChanged+=(_,_)=>{w.Background=Brush(Surface(app.Dark));heading.Foreground=Brush(Ink(app.Dark));if(body is TextBlock text)text.Foreground=Brush(Ink(app.Dark));if(close.Content is TextBlock label)label.Foreground=Brush(Ink(app.Dark));};close.Click+=(_,_)=>w.Close();
         // On a low screen the text scrolls and the button stays in view.
         body.Margin=new Thickness(0,0,14,0);var scroll=new ScrollViewer{Content=body,Margin=new Thickness(0,16,-14,16)};Grid.SetRow(scroll,1);Grid.SetRow(close,2);
         w.Content=new Grid{Margin=new Thickness(22),RowDefinitions=new RowDefinitions("Auto,*,Auto"),Children={heading,scroll,close}};Fit(w);return w;}
-    public static void Fit(Window w){w.Opened+=(_,_)=>{if(w.Screens.Primary is {} screen){w.MaxHeight=Math.Max(240,screen.WorkingArea.Height/screen.Scaling-24);w.MaxWidth=Math.Max(300,screen.WorkingArea.Width/screen.Scaling-24);}};}
+    public static void Fit(Window w){ApplyFont(w);w.Opened+=(_,_)=>{if(w.Screens.Primary is {} screen){w.MaxHeight=Math.Max(240,screen.WorkingArea.Height/screen.Scaling-24);w.MaxWidth=Math.Max(300,screen.WorkingArea.Width/screen.Scaling-24);}};}
     public static void OpenUrl(string url){if(Program.Preview)return;try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url){UseShellExecute=true});}catch{}}
-    public static string Reset(DateTimeOffset? time)=>time is null?"重置时间未提供":time<=DateTimeOffset.Now?"重置时间已到 · 等待服务器更新":time.Value.ToLocalTime().ToString(time.Value.LocalDateTime.Date==DateTime.Today?"今天 HH:mm":"M月d日 HH:mm")+" 重置";
+    public static string Reset(DateTimeOffset? time)=>time is null?I18n.T("quota.reset.unknown"):time<=DateTimeOffset.Now?I18n.T("quota.reset.passed"):I18n.FormatResetAt(time.Value,DateTimeOffset.Now);
 }
 // Several texts that belong together, read out as one sentence.
 sealed class Spoken:Decorator {

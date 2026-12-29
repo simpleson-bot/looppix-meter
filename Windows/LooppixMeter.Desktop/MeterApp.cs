@@ -22,7 +22,7 @@ public sealed class MeterApp:Application {
     public override void OnFrameworkInitializationCompleted(){if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop){
         Controller=new MeterController(Program.Preview);Controller.Changed+=Changed;Controller.Updates.ExitRequested+=Exit;Controller.Updates.Changed+=UpdatesChanged;
         ApplyTheme();ActualThemeVariantChanged+=(_,_)=>{panel?.Refresh();analysis?.Refresh();weekly?.Refresh();settings?.RefreshColors();UpdateTray();};
-        tray=new TrayIcon{ToolTipText="Looppix Meter · 正在连接",Icon=Brand.Tray("#999999"),Command=new ActionCommand(ShowPanel)};
+        tray=new TrayIcon{ToolTipText=I18n.T("tray.connecting"),Icon=Brand.Tray("#999999"),Command=new ActionCommand(ShowPanel)};
         tray.Menu=TrayMenu();TrayIcon.SetIcons(this,[tray]);UpdateTray();
         if(OperatingSystem.IsWindows()&&!Program.Preview){showEvent=new EventWaitHandle(false,EventResetMode.AutoReset,"Local\\LooppixMeterShow-"+Environment.UserName);wait=ThreadPool.RegisterWaitForSingleObject(showEvent,(_,_)=>Dispatcher.UIThread.Post(ShowPanel),null,-1,false);}
         if(!Program.Preview)Controller.QuotaAlerts+=OnQuotaAlerts;
@@ -49,9 +49,9 @@ public sealed class MeterApp:Application {
     }
     internal NativeMenu TrayMenu(){
         var menu=new NativeMenu();void Item(string title,Action action){var item=new NativeMenuItem(title);item.Click+=(_,_)=>action();menu.Add(item);}
-        Item("打开面板",ShowPanel);Item("用量分析…",()=>ShowAnalysis());Item("分享周报…",ShowWeekly);Item("设置…",()=>ShowSettings());if(UpdateNotice is {} notice)Item(notice,()=>ShowUpdate());menu.Add(new NativeMenuItemSeparator());Item("退出",Exit);return menu;
+        Item(I18n.T("tray.menu.openPanel"),ShowPanel);Item(I18n.T("tray.menu.analysis"),()=>ShowAnalysis());Item(I18n.T("tray.menu.weekly"),ShowWeekly);Item(I18n.T("tray.menu.settings"),()=>ShowSettings());if(UpdateNotice is {} notice)Item(notice,()=>ShowUpdate());menu.Add(new NativeMenuItemSeparator());Item(I18n.T("tray.menu.quit"),Exit);return menu;
     }
-    internal string? UpdateNotice=>Controller.Updates is {ShouldNotify:true,Release:{} r}?"有新版本 "+r.Version:null;
+    internal string? UpdateNotice=>Controller.Updates is {ShouldNotify:true,Release:{} r}?I18n.F("tray.newVersion",("version",r.Version)):null;
     string? shownNotice;
     // Download progress also lands here; only a changed notice touches the tray menu and the panel.
     void UpdatesChanged(){
@@ -61,6 +61,16 @@ public sealed class MeterApp:Application {
     internal void PrepareVisualCheck(AntigravityService? antigravity=null,IPurityKeyStore? keyStore=null,Action<Preferences>? saveAction=null,MeterService? codex=null,ClaudeService? claude=null){Controller=new MeterController(true,antigravity,saveAction:saveAction,purityKeyStore:keyStore,codexService:codex,simulatedClaude:claude);Controller.Changed+=()=>settings?.RefreshStatus();Controller.StartAsync().GetAwaiter().GetResult();ApplyTheme();}
     public bool Dark=>ActualThemeVariant==ThemeVariant.Dark;
     public void ApplyTheme(){RequestedThemeVariant=Controller.Prefs.Theme switch{"light"=>ThemeVariant.Light,"dark"=>ThemeVariant.Dark,_=>ThemeVariant.Default};}
+    public void ApplyLanguage(){
+        I18n.ApplyPreference(Controller.Prefs.Language);
+        shownNotice=UpdateNotice;
+        if(tray is not null)tray.Menu=TrayMenu();
+        UpdateTray();
+        if(panel is not null){Ui.ApplyFont(panel);panel.Title=I18n.T("app.title");panel.Refresh();if(panel.IsVisible)panel.PositionAtTray();}
+        if(analysis is not null){Ui.ApplyFont(analysis);analysis.Title=I18n.T("app.title.analysis");analysis.Refresh();}
+        if(weekly is not null){Ui.ApplyFont(weekly);weekly.Title=I18n.T("app.title.weekly");weekly.Refresh();}
+        if(settings is not null){Ui.ApplyFont(settings);settings.Title=I18n.T("app.title.settings");settings.RefreshColors();}
+    }
     void Changed(){if(exiting)return;Dispatcher.UIThread.Post(()=>{if(exiting)return;ApplyTheme();panel?.Refresh();if(panel?.IsVisible==true)panel.PositionAtTray();analysis?.Refresh();weekly?.Refresh();settings?.RefreshStatus();UpdateTray();});}
     void UpdateTray(){if(tray is null)return;// The lowest remaining valid tool decides colour and number; purity never does.
         tray.ToolTipText=TrayTip;tray.Icon=Brand.Tray(Palette.Status(Controller.Prefs,Controller.TrayState,Dark,true),TrayNumber);}
@@ -137,8 +147,8 @@ public sealed class MeterApp:Application {
         });
     }
     public void ShowAbout()=>About().Show();
-    internal Window About()=>Ui.Dialog(this,"关于 Looppix Meter",Ui.Wrapped(this,AboutText,12,Ui.Ink(Dark)));
-    internal static readonly string AboutText=MeterVersion.Name+" Windows 测试版 · LOOPPIX STUDIO\n\n读取 Claude、Antigravity 和 Codex 的剩余额度，平时每五分钟更新一次。Claude 和 Antigravity 可在设置里关闭。\nClaude 额度通过本机 Claude Code 的 /usage 命令读取。\nToken 分布只统计本机 Claude Code 和 Codex 的记录（含缓存），不等于会员额度扣减。\n网络纯净度只在你点“检测”时联网，先访问 6 个 AI 相关网站，再把出口地址发给 proxycheck.io 查询，结果不保存。\n不上传对话，不读取登录凭据，不使用重置机会。\n\n非 OpenAI、Anthropic、Google 官方产品。\n当前版本未进行 Windows 代码签名。";
+    internal Window About()=>Ui.Dialog(this,I18n.T("about.title"),Ui.Wrapped(this,AboutText,12,Ui.Ink(Dark)));
+    internal static string AboutText=>I18n.F("win.about.body",("version",MeterVersion.Name));
     bool exiting;internal bool Exiting=>exiting;
     public async void Exit(){if(exiting)return;exiting=true;wait?.Unregister(null);showEvent?.Dispose();Controller.QuotaAlerts-=OnQuotaAlerts;notifications?.Dispose();tray?.Dispose();await Controller.DisposeAsync();if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime d)d.Shutdown();}
 }
@@ -162,8 +172,8 @@ public sealed partial class MeterController: IAsyncDisposable {
     internal QuotaToolStatus ClaudeStatus {get{
         var status=Claude.Status;
         if(status.State!=MeterState.Paused)return status;
-        var detail=Prefs.ClaudePauseUncertain?"设置无法读取，已暂停自动读取。点 ↻ 可手动重试，查询可能会消耗额度。":status.StatusDetail;
-        if(pendingPauseSave&&!Prefs.ClaudePauseBackedUp)detail="暂停状态没能保存，重启后可能再次读取。正在重试保存。"+detail;
+        var detail=Prefs.ClaudePauseUncertain?I18n.T("quota.detail.claude.pauseUncertain"):status.StatusDetail;
+        if(pendingPauseSave&&!Prefs.ClaudePauseBackedUp)detail=I18n.F("quota.detail.claude.pauseUnsaved",("detail",detail));
         return status with{StatusDetail=detail};
     }}
     public bool ClaudeVisible=>Claude.Enabled&&(Claude.State!=MeterState.Missing||!string.IsNullOrWhiteSpace(Prefs.ClaudePath));
@@ -188,7 +198,8 @@ public sealed partial class MeterController: IAsyncDisposable {
     // Folded at every start; kept here, so it outlives the page and the panel, and never written to the settings.
     internal bool CompareOpen;
     public IReadOnlyList<PurityComparisonItem> PurityComparisons=>Purity.Comparison.Items;
-    public string? SaveError {get;private set;}
+    bool saveFailed;
+    public string? SaveError=>saveFailed?I18n.T("settings.saveFailed"):null;
     public event Action? Changed;
     readonly CancellationTokenSource stopping=new();Task? worker;UsageIndex? index;bool sleeping;readonly bool preview;
     readonly Func<string?,CancellationToken,string?> agyProbe;
@@ -216,10 +227,11 @@ public sealed partial class MeterController: IAsyncDisposable {
         this.probeTimeout=agyProbeTimeout??TimeSpan.FromSeconds(5);
         this.saveAction=saveAction;
         Prefs=initialPrefs??(preview?new():Preferences.Load());
+        I18n.ApplyPreference(Prefs.Language);
         monitor.Configure(Prefs.LowQuotaAlerts,Prefs.RecoveryAlerts);
         Updates=new UpdateService(Prefs,()=>Save(),(path,build,ct)=>OperatingSystem.IsWindows()
             ?UpdateInstaller.Launch(path,build,ct):throw new PlatformNotSupportedException(),preview:preview||Program.VisualTesting){
-                CheckInstall=()=>OperatingSystem.IsWindows()&&!preview&&!Program.VisualTesting?UpdateInstaller.InstallRestriction():null
+                CheckInstallLocalized=()=>OperatingSystem.IsWindows()&&!preview&&!Program.VisualTesting?UpdateInstaller.InstallRestrictionProvider():null
             };
         Service=codexService??(preview?new(Demo.Quota()):new(ct=>CodexLocator.FindAsync(Prefs.CodexPath,ct)));
         if(preview){
@@ -279,16 +291,16 @@ public sealed partial class MeterController: IAsyncDisposable {
                 if(saveAction is not null)saveAction(Prefs);
                 else Prefs.Save();
                 pendingPauseSave=false;
-                SaveError=null;
+                saveFailed=false;
             }catch{
                 ok=false;
-                SaveError="设置没能保存，这次改动只在本次运行有效";
+                saveFailed=true;
             }
         }
         Changed?.Invoke();
         return ok;
     }
-    public async Task StartAsync(){if(preview){Usage=Program.PreviewOpen is {} open&&open.StartsWith("weekly")?Demo.Weekly(open):Demo.Tasks();DemoClaudeUsage=Demo.ClaudeUse(Program.PreviewUsage??"ready");Titles=new(){{"demo","优化透明磨砂与外观设置"}};IndexedAt=DateTimeOffset.Now;Notify();return;}
+    public async Task StartAsync(){if(preview){Usage=Program.PreviewOpen is {} open&&open.StartsWith("weekly")?Demo.Weekly(open):Demo.Tasks();DemoClaudeUsage=Demo.ClaudeUse(Program.PreviewUsage??"ready");Titles=new(){{"demo",I18n.T("demo.title.frosted")}};IndexedAt=DateTimeOffset.Now;Notify();return;}
         NetworkChange.NetworkAvailabilityChanged+=Network;
         NetworkChange.NetworkAddressChanged+=NetworkAddress;
         if(OperatingSystem.IsWindows())SystemEvents.PowerModeChanged+=Power;
@@ -402,9 +414,9 @@ public sealed partial class MeterController: IAsyncDisposable {
 }
 static class Demo {
     internal static readonly string[] UpdateScenes=["disabled","idle","checking","current","available","portable","downloading","preparing","installing","failed","check-failed","interrupted","restored","cancelled","long-notes"];
-    static UpdateRelease Release(string notes="新增软件内更新\n网络纯净度检测更快\n修复几处显示问题"){
+    static UpdateRelease Release(string? notes=null){
         var package=new UpdatePackage(new("https://github.com/example/setup.exe"),51_312_172,new('0',64));
-        return new(1,"beta","1.0.0",MeterVersion.Build+1,DateTimeOffset.Now,notes,new("https://github.com/example/release"),package,package);
+        return new(1,"beta","1.0.0",MeterVersion.Build+1,DateTimeOffset.Now,notes??I18n.T("demo.update.notes"),new("https://github.com/example/release"),package,package);
     }
     // Pictures of every update state. Nothing is fetched, installed or written to the real settings.
     internal static void Update(UpdateService u,string scene){
@@ -412,22 +424,22 @@ static class Demo {
         switch(scene){
             case "disabled":u.Simulate(null);break;
             case "idle":u.Simulate(UpdateState.Idle);break;
-            case "checking":u.Simulate(UpdateState.Checking,"正在检查更新…",checkedAt:at);break;
-            case "current":u.Simulate(UpdateState.Current,"已是最新版本。",checkedAt:at);break;
-            case "portable":u.Simulate(UpdateState.Available,"可更新到 1.0.0",r,checkedAt:at,restriction:"此版本未登记安装，请到发布页下载安装包。");break;
-            case "available":u.Simulate(UpdateState.Available,"可更新到 1.0.0",r,checkedAt:at);break;
-            case "long-notes":u.Simulate(UpdateState.Available,"可更新到 1.0.0",Release(string.Join("\n",Enumerable.Range(1,30).Select(i=>$"第 {i} 项改动：这是一条比较长的模拟说明，用来检查换行和滚动"))),checkedAt:at);break;
-            case "downloading":u.Simulate(UpdateState.Downloading,"正在下载安装包…",r,size*43/100,install:true,checkedAt:at);break;
-            case "preparing":u.Simulate(UpdateState.Preparing,"正在核对并准备安装…",r,size,install:true,checkedAt:at);break;
-            case "installing":u.Simulate(UpdateState.Installing,"正在退出并安装更新…",r,size,install:true,checkedAt:at);break;
-            case "failed":u.Simulate(UpdateState.Failed,"连接更新服务器失败，请检查网络。",r,size/5,install:true,checkedAt:at);break;
-            case "check-failed":u.Simulate(UpdateState.Failed,"更新请求超时，请重试。");break;
-            case "interrupted":u.Simulate(UpdateState.Cancelled,"网络中断或电脑休眠，已停止更新。",r,size/5,install:true,interrupted:true,checkedAt:at);break;
-            case "restored":u.Simulate(UpdateState.Failed,"上次安装失败，已保留原版本。请检查磁盘空间和文件占用。",previousFailure:true,rollbackFailure:true);break;
-            case "cancelled":u.Simulate(UpdateState.Cancelled,"已取消。",r,install:true,checkedAt:at);break;
+            case "checking":u.Simulate(UpdateState.Checking,checkedAt:at,messageFunc:()=>I18n.T("update.msg.checking"));break;
+            case "current":u.Simulate(UpdateState.Current,checkedAt:at,messageFunc:()=>I18n.T("update.msg.current"));break;
+            case "portable":u.Simulate(UpdateState.Available,release:r,checkedAt:at,messageFunc:()=>I18n.F("update.msg.available",("version","1.0.0")),restrictionFunc:()=>I18n.T("win.update.restrict.unregistered"));break;
+            case "available":u.Simulate(UpdateState.Available,release:r,checkedAt:at,messageFunc:()=>I18n.F("update.msg.available",("version","1.0.0")));break;
+            case "long-notes":u.Simulate(UpdateState.Available,release:Release(string.Join("\n",Enumerable.Range(1,30).Select(i=>I18n.F("demo.update.longNoteLine",("n",i))))),checkedAt:at,messageFunc:()=>I18n.F("update.msg.available",("version","1.0.0")));break;
+            case "downloading":u.Simulate(UpdateState.Downloading,release:r,bytes:size*43/100,install:true,checkedAt:at,messageFunc:()=>I18n.T("update.msg.downloading"));break;
+            case "preparing":u.Simulate(UpdateState.Preparing,release:r,bytes:size,install:true,checkedAt:at,messageFunc:()=>I18n.T("update.msg.preparing"));break;
+            case "installing":u.Simulate(UpdateState.Installing,release:r,bytes:size,install:true,checkedAt:at,messageFunc:()=>I18n.T("update.msg.installing"));break;
+            case "failed":u.Simulate(UpdateState.Failed,release:r,bytes:size/5,install:true,checkedAt:at,messageFunc:()=>I18n.T("update.err.network"));break;
+            case "check-failed":u.Simulate(UpdateState.Failed,messageFunc:()=>I18n.T("update.err.timeout"));break;
+            case "interrupted":u.Simulate(UpdateState.Cancelled,release:r,bytes:size/5,install:true,interrupted:true,checkedAt:at,messageFunc:()=>I18n.T("update.msg.interrupted"));break;
+            case "restored":u.Simulate(UpdateState.Failed,previousFailure:true,rollbackFailure:true,messageFunc:()=>I18n.T("update.msg.rollback"));break;
+            case "cancelled":u.Simulate(UpdateState.Cancelled,release:r,install:true,checkedAt:at,messageFunc:()=>I18n.T("update.msg.cancelled"));break;
         }
     }
-    internal const string ClaudePath=@"D:\示例\Claude Code\claude.exe";
+    internal static string ClaudePath=>$@"D:\{I18n.T("demo.folder")}\Claude Code\claude.exe";
     internal static readonly string[] ClaudeScenes=["ready","groups","paused","login","missing","unavailable","stale","incomplete","loading","offline"];
     // Made-up pages in every state. No command line program is ever started for them.
     internal static ClaudeService Claude(string scene){
@@ -452,27 +464,29 @@ static class Demo {
     }
     internal static Func<QuotaToolId,string,QuotaEstimate?> Estimate(double minutes)=>(_,id)=>
         id is "claude:session" or "codex:primary" or "3p-5h"?new(DateTimeOffset.Now,DateTimeOffset.Now.AddMinutes(minutes),.5):null;
-    public static IndexResult Tasks(){var now=DateTimeOffset.Now;var names=new[]{"修复 Codex 识别","制作品牌首页","调整磨砂透明度","检查断网恢复","修改字体大小","整理设计资源"};var amounts=new[]{420000,200000,180000,120000,100000,80000};return new(names.Select((n,i)=>new SettledTask("sample"+i,"demo",i%2==0?@"C:\Projects\Looppix Meter":@"C:\Projects\品牌官网",now.AddHours(-i-2),now.AddHours(-i-1),new(amounts[i]*9/10,amounts[i]/2,amounts[i]/10),Instruction:Instruction.From("请"+n+"，完成后检查结果。"))).ToList(),3,1,0,0,0);}
+    public static IndexResult Tasks(){var now=DateTimeOffset.Now;var prompts=Enumerable.Range(0,6).Select(i=>I18n.T($"demo.task.{i}")).ToArray();var amounts=new[]{420000,200000,180000,120000,100000,80000};var brand=@"C:\Projects\"+I18n.T("demo.project.brand");return new(prompts.Select((p,i)=>new SettledTask("sample"+i,"demo",i%2==0?@"C:\Projects\Looppix Meter":brand,now.AddHours(-i-2),now.AddHours(-i-1),new(amounts[i]*9/10,amounts[i]/2,amounts[i]/10),Instruction:Instruction.From(p))).ToList(),3,1,0,0,0);}
     internal static readonly string[] ClaudeUseScenes=["ready","partial","none","quiet","busy","unreadable"];
     // Three weeks of made-up Claude Code records. Some folders are those of the made-up Codex work.
     internal static ClaudeUsageState ClaudeUse(string scene,DateTimeOffset? at=null){
         var now=at??DateTimeOffset.Now;var today=DateOnly.FromDateTime(now.LocalDateTime);var rows=new List<ClaudeProjectDay>();
         if(scene=="busy")return new(Busy:true);
-        (string Name,int Share)[] work=[("Looppix Meter",41),("内部工具",26),("品牌官网",17),("名字特别长的客户项目-2026-整站重构与内容迁移",9),("文档整理",7)];
+        (string Name,int Share)[] work=[("Looppix Meter",41),(I18n.T("demo.project.internal"),26),(I18n.T("demo.project.brand"),17),(I18n.T("demo.project.longClient"),9),(I18n.T("demo.project.docs"),7)];
+        var folder=$@"C:\{I18n.T("demo.folder")}\";
         long[] week=[210,480,395,0,620,150,305];
         if(scene is "ready" or "partial" or "quiet")for(var ago=0;ago<21;ago++){
             var amount=week[6-ago%7]*(ago<7?10_000:8_500);if(amount==0||scene=="quiet"&&ago<8)continue;
-            foreach(var (name,share) in work){var total=amount*share/100;rows.Add(new(today.AddDays(-ago),@"C:\示例\"+name,new(total/100,total*13/100,total*82/100,total-total/100-total*13/100-total*82/100),(int)(total/45_000)+1));}
+            foreach(var (name,share) in work){var total=amount*share/100;rows.Add(new(today.AddDays(-ago),folder+name,new(total/100,total*13/100,total*82/100,total-total/100-total*13/100-total*82/100),(int)(total/45_000)+1));}
         }
         return new(new(rows,scene=="none"?0:6,0,scene is "partial" or "unreadable"?1:0,0),false,now);
     }
     // Two weeks and a bit of made-up work, the same share for every project each day.
     internal static IndexResult Weekly(string scene="weekly",DateTimeOffset? at=null){
         var now=at??DateTimeOffset.Now;var today=now.LocalDateTime.Date;var tasks=new List<SettledTask>();
-        (string Name,int Share)[] work=[("Looppix Meter",20),("品牌官网",27),("名字特别长的客户项目-2026-整站重构与内容迁移",15),("Looppix Meter",14),("Looppix Meter",12),("设计资源",7),("个人笔记",5)];
+        (string Name,int Share)[] work=[("Looppix Meter",20),(I18n.T("demo.project.brand"),27),(I18n.T("demo.project.longClient"),15),("Looppix Meter",14),("Looppix Meter",12),(I18n.T("demo.project.design"),7),(I18n.T("demo.project.notes"),5)];
+        var folder=$@"C:\{I18n.T("demo.folder")}\";
         void Day(int ago,long amount){
             var start=new DateTimeOffset(today.AddDays(-ago));var end=ago==0?now:new DateTimeOffset(today.AddDays(1-ago));
-            for(var i=0;i<work.Length;i++){var total=amount*work[i].Share/100;tasks.Add(new($"demo-{ago}-{i}","demo",@"C:\示例\"+work[i].Name,start,start+(end-start)*((i+1)/8d),new(total*9/10,total*78/100,total-total*9/10),Partial:scene=="weekly-partial"&&ago==1&&i==0));}
+            for(var i=0;i<work.Length;i++){var total=amount*work[i].Share/100;tasks.Add(new($"demo-{ago}-{i}","demo",folder+work[i].Name,start,start+(end-start)*((i+1)/8d),new(total*9/10,total*78/100,total-total*9/10),Partial:scene=="weekly-partial"&&ago==1&&i==0));}
         }
         long[] week=[121,340,212,560,0,280,347];
         for(var i=0;i<7;i++){if(scene!="weekly-none"&&week[i]>0)Day(6-i,week[i]*10_000);if(week[i]>0)Day(13-i,(long)(week[i]*8474.576));}
@@ -483,44 +497,46 @@ static class Demo {
         new("3p-weekly","Claude and GPT models","Claude and GPT models",61.5,10080,DateTimeOffset.Now.AddDays(4)),new("3p-5h","Claude and GPT models","Claude and GPT models",46,300,DateTimeOffset.Now.AddHours(2))],DateTimeOffset.Now,false,null);
     // 203.0.113.0/24 is reserved for documentation and never belongs to a real visitor.
     public static PurityResult Purity(PurityGrade grade) {
-        var sample=new PurityResult("203.0.113.24",DateTimeOffset.Now,"JP","Tokyo","Tokyo","示例宽带","Residential",false,false,false,false,false,false);
+        var sample=new PurityResult("203.0.113.24",DateTimeOffset.Now,"JP","Tokyo","Tokyo",I18n.T("demo.isp.broadband"),"Residential",false,false,false,false,false,false);
+        var host=I18n.T("demo.isp.host");
         var result=grade switch {
             PurityGrade.A=>sample with {Warp=true},
-            PurityGrade.B=>sample with {Provider="示例主机商",NetworkType="Hosting",Hosting=true},
+            PurityGrade.B=>sample with {Provider=host,NetworkType="Hosting",Hosting=true},
             PurityGrade.C=>sample with {Vpn=true},
-            PurityGrade.D=>sample with {Provider="示例主机商",Vpn=true,Hosting=true,NetworkType="Hosting"},
+            PurityGrade.D=>sample with {Provider=host,Vpn=true,Hosting=true,NetworkType="Hosting"},
             PurityGrade.F=>sample with {Ip="203.0.113.90",CountryCode="US",Region="California",City="Los Angeles",
-                Provider="示例主机商",NetworkType="Hosting",Proxy=true,Vpn=true,Hosting=true,Compromised=true,Tor=true,Warp=null},
+                Provider=host,NetworkType="Hosting",Proxy=true,Vpn=true,Hosting=true,Compromised=true,Tor=true,Warp=null},
             PurityGrade.Unknown=>new PurityResult("203.0.113.61",sample.CheckedAt,"DE"),
             _=>sample
         };
         return WithSites(result);
     }
     // Sites listed in other left through a second exit, those in silent never answered.
-    static PurityResult WithSites(PurityResult r,int[]? other=null,int[]? silent=null,string? seen=null)=>PurityEvaluator.CheckPlace(r with {Sites=PurityClient.Targets.Select((t,i)=>
-        silent?.Contains(i)==true?new PuritySite(t.Name,null,null,PuritySiteStatus.Silent):
-        new PuritySite(t.Name,65+i*10,seen??r.CountryCode,r.Supported==false?PuritySiteStatus.UnsupportedRegion:other?.Contains(i)==true?PuritySiteStatus.DifferentExit:PuritySiteStatus.SameExit,other?.Contains(i)!=true)).ToArray()},r.CountryCode);
+    static PurityResult WithSites(PurityResult r,int[]? other=null,int[]? silent=null,string? seen=null)=>PurityEvaluator.CheckPlace(r with {Sites=PurityClient.TargetDefs.Select((t,i)=>
+        silent?.Contains(i)==true?new PuritySite(I18n.T(t.Key),null,null,PuritySiteStatus.Silent,NameKey:t.Key):
+        new PuritySite(I18n.T(t.Key),65+i*10,seen??r.CountryCode,r.Supported==false?PuritySiteStatus.UnsupportedRegion:other?.Contains(i)==true?PuritySiteStatus.DifferentExit:PuritySiteStatus.SameExit,other?.Contains(i)!=true,NameKey:t.Key)).ToArray()},r.CountryCode);
     // Addresses from the ranges reserved for documentation, names as a user might give them.
     internal static void Compare(MeterController c,int count){
         var clean=Purity(PurityGrade.APlus);PurityResult Slow(PurityResult r,long ms)=>r with{Sites=r.Sites.Select(s=>s.SameExit is null?s:s with{LatencyMs=ms}).ToArray()};
         (PurityResult Result,string? Name)[] exits=[
-            (Slow(WithSites(clean with{Ip="203.0.113.11"}),145),"日本 1"),
-            (Slow(WithSites(clean with{Ip="203.0.113.12",CountryCode="US",Region="New York",City="New York",Warp=true}),210),"美国家宽"),
-            (Slow(WithSites(clean with{Ip="203.0.113.13",CountryCode="SG",Region=null,City=null,Provider="示例机房",NetworkType="Hosting",Hosting=true,Vpn=true}),98),null),
-            (Slow(WithSites(clean with{Ip="203.0.113.14",CountryCode="HK",Region=null,City=null},silent:[2,4]),62),"备用线路 2"),
+            (Slow(WithSites(clean with{Ip="203.0.113.11"}),145),I18n.T("demo.compare.jp1")),
+            (Slow(WithSites(clean with{Ip="203.0.113.12",CountryCode="US",Region="New York",City="New York",Warp=true}),210),I18n.T("demo.compare.usHome")),
+            (Slow(WithSites(clean with{Ip="203.0.113.13",CountryCode="SG",Region=null,City=null,Provider=I18n.T("demo.isp.dc"),NetworkType="Hosting",Hosting=true,Vpn=true}),98),null),
+            (Slow(WithSites(clean with{Ip="203.0.113.14",CountryCode="HK",Region=null,City=null},silent:[2,4]),62),I18n.T("demo.compare.backup2")),
             (Slow(WithSites(clean with{Ip="203.0.113.15",CountryCode="GB",Region="Wales",City="Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch",Provider="Example International Hosting Services"}),1312),null)];
         foreach(var (result,name) in exits.Take(count)){var known=c.PurityComparisons.Select(x=>x.Id).ToHashSet();c.Purity.Comparison.Record(result);if(name is not null)c.RenamePurityComparison(c.PurityComparisons.Single(x=>!known.Contains(x.Id)).Id,name);}
     }
-    internal static PurityStep Step(PuritySite s)=>s.SameExit is null?new(s.Name,PurityStepState.Silent):new(s.Name,PurityStepState.Answered,s.LatencyMs,s.CountryCode);
+    internal static PurityStep Step(PuritySite s)=>s.SameExit is null?new(s.Name,PurityStepState.Silent,NameKey:s.NameKey):new(s.Name,PurityStepState.Answered,s.LatencyMs,s.CountryCode,NameKey:s.NameKey);
     internal static readonly string[] PurityScenes=["two-exits","unsupported","partial","partial-deducted","no-response","unmarked","needs-key","mixed","city","city-long","city-mismatch","city-none","business","tor","attacked"];
     internal static (PurityState State,PurityResult? Result) PurityScene(string scene) {
         var clean=Purity(PurityGrade.APlus);
+        var host=I18n.T("demo.isp.host");
         var unmarked=new PurityResult("203.0.113.61",clean.CheckedAt,"US",Warp:false);
         return scene switch {
             "two-exits"=>(PurityState.Ready,WithSites(clean with {Ip="198.51.100.24",ExitCount=2},other:[5])),
-            "unsupported"=>(PurityState.Ready,WithSites(clean with {CountryCode="HK",Region=null,City=null,Provider="示例主机商",NetworkType="Hosting",Vpn=true,Hosting=true})),
+            "unsupported"=>(PurityState.Ready,WithSites(clean with {CountryCode="HK",Region=null,City=null,Provider=host,NetworkType="Hosting",Vpn=true,Hosting=true})),
             "partial"=>(PurityState.Ready,WithSites(clean,silent:[3,5])),
-            "partial-deducted"=>(PurityState.Ready,WithSites(clean with {Provider="示例主机商",NetworkType="Hosting",Vpn=true,Hosting=true},silent:[3,5])),
+            "partial-deducted"=>(PurityState.Ready,WithSites(clean with {Provider=host,NetworkType="Hosting",Vpn=true,Hosting=true},silent:[3,5])),
             "no-response"=>(PurityState.Ready,WithSites(new PurityResult(null,clean.CheckedAt,ExitCount:0),silent:[0,1,2,3,4,5])),
             "unmarked"=>(PurityState.Ready,WithSites(unmarked)),
             "needs-key"=>(PurityState.NeedsKey,WithSites(unmarked)),
@@ -532,8 +548,8 @@ static class Demo {
             // The sites see another country than proxycheck, so its city is not shown.
             "city-mismatch"=>(PurityState.Ready,WithSites(clean with {CountryCode="US",Region="New York",City="New York"},seen:"DE")),
             "city-none"=>(PurityState.Ready,WithSites(clean with {CountryCode="US",Region=null,City=null})),
-            "business"=>(PurityState.Ready,WithSites(clean with {Provider="示例商业网络",NetworkType="Business"})),
-            "tor"=>(PurityState.Ready,WithSites(clean with {CountryCode="DE",Region=null,City=null,Provider="示例主机商",NetworkType="Hosting",Hosting=true,Tor=true})),
+            "business"=>(PurityState.Ready,WithSites(clean with {Provider=I18n.T("demo.isp.business"),NetworkType="Business"})),
+            "tor"=>(PurityState.Ready,WithSites(clean with {CountryCode="DE",Region=null,City=null,Provider=host,NetworkType="Hosting",Hosting=true,Tor=true})),
             "attacked"=>(PurityState.Ready,WithSites(clean with {Attacked=true})),
             _=>throw new ArgumentException("Unknown purity scene "+scene)
         };

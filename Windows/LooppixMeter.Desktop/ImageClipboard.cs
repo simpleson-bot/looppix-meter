@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using LooppixMeter.Core;
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 namespace LooppixMeter.Desktop;
@@ -10,16 +11,16 @@ static class ImageClipboard {
     // Checks run in a window station of their own; without one they must never reach the user's clipboard.
     internal static bool Isolated;
     public static async Task SetAsync(byte[] png,IntPtr owner){
-        if(!OperatingSystem.IsWindows())throw new IOException("只有 Windows 版可以复制图片");
-        if(Program.VisualTesting&&!Isolated)throw new IOException("检查时不使用剪贴板");
+        if(!OperatingSystem.IsWindows())throw new IOException(I18n.T("win.clipboard.windowsOnly"));
+        if(Program.VisualTesting&&!Isolated)throw new IOException(I18n.T("win.clipboard.noVisualTest"));
         var parts=new List<(uint Format,IntPtr Memory)>();
         try{
             parts.Add((RegisterClipboardFormatW("PNG"),Memory(png)));parts.Add((8,Memory(Dib(png))));
-            for(var i=0;!OpenClipboard(owner);i++){if(i==10)throw new IOException("剪贴板正被别的软件占用，请稍后再试");await Task.Delay(50);}
+            for(var i=0;!OpenClipboard(owner);i++){if(i==10)throw new IOException(I18n.T("win.clipboard.busy"));await Task.Delay(50);}
             try{
-                if(!EmptyClipboard())throw new IOException("没能写入剪贴板，请重试");
+                if(!EmptyClipboard())throw new IOException(I18n.T("win.clipboard.writeFailed"));
                 // From here on Windows owns each block it has accepted.
-                while(parts.Count>0){if(SetClipboardData(parts[0].Format,parts[0].Memory)==IntPtr.Zero)throw new IOException("没能写入剪贴板，请重试");parts.RemoveAt(0);}
+                while(parts.Count>0){if(SetClipboardData(parts[0].Format,parts[0].Memory)==IntPtr.Zero)throw new IOException(I18n.T("win.clipboard.writeFailed"));parts.RemoveAt(0);}
             }finally{CloseClipboard();}
         }finally{foreach(var part in parts)GlobalFree(part.Memory);}
     }
@@ -37,7 +38,7 @@ static class ImageClipboard {
         return data;
     }
     static IntPtr Memory(byte[] data){
-        var block=GlobalAlloc(2,(nuint)data.Length);if(block==IntPtr.Zero)throw new IOException("内存不足，没能复制");
+        var block=GlobalAlloc(2,(nuint)data.Length);if(block==IntPtr.Zero)throw new IOException(I18n.T("win.clipboard.noMemory"));
         Marshal.Copy(data,0,GlobalLock(block),data.Length);GlobalUnlock(block);return block;
     }
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern uint RegisterClipboardFormatW(string name);

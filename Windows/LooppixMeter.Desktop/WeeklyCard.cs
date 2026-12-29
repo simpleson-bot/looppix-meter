@@ -36,14 +36,14 @@ static class WeeklyCard {
         var head=new Grid{ColumnDefinitions=new ColumnDefinitions("Auto,40,*")};head.Children.Add(brand);
         var dates=Shrink(Text(r.DateRangeText,34,look.Quiet),HorizontalAlignment.Right);Grid.SetColumn(dates,2);head.Children.Add(dates);Put(head,0);
 
-        Put(Text($"我这周用 {r.SourceName} 处理了",41,look.Quiet),1,48);
+        Put(Text(I18n.F("weekly.card.lead",("source",r.SourceName)),41,look.Quiet),1,48);
         var (number,unit)=r.HeroNumber;var hero=Text(number,190,weight:FontWeight.Light);hero.LetterSpacing=-4;
-        Put(Shrink(Ui.Baseline(236,20,hero,Text(unit==""?"Token":unit+" Token",51,look.Quiet)),HorizontalAlignment.Left),2);
+        Put(Shrink(Ui.Baseline(236,20,hero,Text(unit==""?I18n.T("weekly.card.unitToken"):I18n.F("weekly.card.unitScaled",("unit",unit)),51,look.Quiet)),HorizontalAlignment.Left),2);
         Control Fact(string before,string strong,string after)=>Line(9,new[]{(before,false),(strong,true),(after,false)}.Where(x=>x.Item1!="").Select(x=>(Control)Text(x.Item1,38,x.Item2?null:look.Quiet,x.Item2?FontWeight.SemiBold:FontWeight.Normal)).ToArray());
-        var facts=Line(44,Fact("",r.ActiveDays.ToString(),"天在用"));
+        var facts=Line(44,Fact("",r.ActiveDays.ToString(),I18n.Plural("weekly.card.activeDays",r.ActiveDays)));
         // Claude Code writes down no tasks; the figure is left out instead of being shown as none.
-        if(r.TaskCount is {} tasks)facts.Children.Insert(0,Fact("",tasks.ToString("N0"),"次任务"));
-        if(r.Comparison is {} change)facts.Children.Add(Fact("比上周",change.SummaryText,""));
+        if(r.TaskCount is {} tasks)facts.Children.Insert(0,Fact("",tasks.ToString("N0"),I18n.Plural("weekly.card.tasks",tasks)));
+        if(r.Comparison is {} change)facts.Children.Add(Fact(I18n.T("weekly.card.vsLastWeek"),change.SummaryText,""));
         Put(Shrink(facts,HorizontalAlignment.Left),3,10);
 
         var chart=new Grid{ColumnDefinitions=new ColumnDefinitions(string.Join(",29,",Enumerable.Repeat("*",7)))};var top=Math.Max(1,r.PeakDay.Tokens);
@@ -73,12 +73,13 @@ static class WeeklyCard {
 
         var notes=new StackPanel{Spacing=4};
         if(r.IsIncomplete)notes.Children.Add(Text(r.IncompleteText,30,look.Quiet));
-        notes.Children.Add(Shrink(Text($"只统计本机 {r.RecordsName}，含缓存 {r.CachedShareText}，不等于会员额度",30,look.Quiet),HorizontalAlignment.Left));
+        notes.Children.Add(Shrink(Text(I18n.F("weekly.card.footnote",("records",r.RecordsName),("cached",r.CachedShareText)),30,look.Quiet),HorizontalAlignment.Left));
         notes.Children.Add(Text(Address,30,weight:FontWeight.SemiBold));Put(notes,7,32);
 
         var card=new Border{Width=Pixels.Width,Height=Pixels.Height,Background=Ui.Brush(look.Back),Child=page};
         // Fixed fonts and grey smoothing: coloured edges only suit the screen the picture was made on.
-        card.SetValue(TextElement.FontFamilyProperty,new FontFamily("Segoe UI, Microsoft YaHei UI, $Default"));TextOptions.SetTextRenderingMode(card,TextRenderingMode.Antialias);
+        var family=I18n.Current==AppLanguage.ZhHant?"Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI, $Default":"Segoe UI, Microsoft YaHei UI, $Default";
+        card.SetValue(TextElement.FontFamilyProperty,new FontFamily(family));TextOptions.SetTextRenderingMode(card,TextRenderingMode.Antialias);
         return card;
     }
     // Only the parts a PNG cannot do without. No text, time or program name can ride along.
