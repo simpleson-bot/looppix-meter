@@ -6,11 +6,13 @@ Looppix Meter 是一款中文桌面小工具，常驻 Windows 右下角托盘或
 
 > 可下载：Windows 和 Mac 0.9.9 测试版 · Looppix Studio 出品 · 非 OpenAI、Anthropic、Google 官方产品
 
-| Codex 额度 | Antigravity 额度 | 网络纯净度 |
-|:---:|:---:|:---:|
-| <img src="Design/readme/codex.png" width="250" alt="Codex 额度页：剩余 72%，列出 5 小时和每周额度、重置机会和 Token 分布"> | <img src="Design/readme/antigravity.png" width="250" alt="Antigravity 额度页：最低剩余 46%，按模型分组列出 5 小时和每周额度"> | <img src="Design/readme/purity.png" width="250" alt="网络纯净度页：A+，96 分，没有发现问题，住宅宽带，出口在美国纽约，6 个 AI 网站出口一致"> |
+<img src="Design/readme/demo.gif" width="900" alt="演示：点托盘图标打开面板，切换 Claude、Antigravity 和 Codex 查看剩余额度，检测网络纯净度，生成一周用量图片">
 
-<sub>截图来自 Windows 版，全部是模拟数据。0.9.9 起两边的内容和打分规则相同。</sub>
+| Claude 额度 | Antigravity 额度 | Codex 额度 | 网络纯净度 |
+|:---:|:---:|:---:|:---:|
+| <img src="Design/readme/claude.png" width="200" alt="Claude 额度页：剩余 38%，提示约 40 分钟后用完，下面是 Token 分布"> | <img src="Design/readme/antigravity.png" width="200" alt="Antigravity 额度页：最低剩余 46%，按模型分组列出 5 小时和每周额度"> | <img src="Design/readme/codex.png" width="200" alt="Codex 额度页：剩余 72%，列出 5 小时和每周额度、重置机会和 Token 分布"> | <img src="Design/readme/purity.png" width="200" alt="网络纯净度页：A+，96 分，没有发现问题，家庭宽带，出口在日本东京，6 个 AI 网站出口一致"> |
+
+<sub>动图和截图来自 Windows 版，全部是模拟数据。0.9.9 起两边的内容和打分规则相同。</sub>
 
 ## 能做什么
 
