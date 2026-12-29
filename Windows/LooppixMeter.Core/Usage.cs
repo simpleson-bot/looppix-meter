@@ -18,14 +18,11 @@ public record Instruction(string Text,bool Truncated) {
     [JsonIgnore] public string DisplayText {
         get {
             if(IsOrcaUnknown)return OrcaTask.UnknownTitle;
-            var shown=Text;
-            if(I18n.Current!=AppLanguage.ZhHans) {
-                shown=shown.Replace("\n"+FollowUpMarker,I18n.T("usage.followUpPrefix"),StringComparison.Ordinal)
-                    .Replace(RedactedMarker,I18n.T("usage.redacted"),StringComparison.Ordinal);
-            }
-            return shown;
+            return ShowRedacted(Text.Replace("\n"+FollowUpMarker,I18n.T("usage.followUpPrefix"),StringComparison.Ordinal));
         }
     }
+    // Hidden links and keys carry the stored marker; titles and details show it in the current language.
+    public static string ShowRedacted(string text)=>text.Replace(RedactedMarker,I18n.T("usage.redacted"),StringComparison.Ordinal);
     public static Instruction? From(string raw) {
         // Before anything is cut: the task stands behind the introduction.
         if(OrcaTask.Sent(raw) is {} sent)return OrcaTask.Body(sent) is {} task&&OrcaTask.Sent(task) is null&&Clean(OrcaTask.WithoutHeading(task)) is {} given?given:new(OrcaTask.Unknown,false);
@@ -51,7 +48,7 @@ public record Instruction(string Text,bool Truncated) {
             var source=Regex.Replace(Text,@"(?m)^\s*\[@?[^\]]+\]\(plugin://[^)]+\)\s*$","");source=Regex.Replace(source,@"\[@?([^\]]+)\]\([^)]+\)","$1");
             var line=source.Split('\n').Select(x=>x.Trim()).FirstOrDefault(x=>x.Length>0&&x!="PLEASE IMPLEMENT THIS PLAN:"&&x!="My request:"&&x!="我的请求："&&!x.StartsWith("# Files mentioned"))??source;
             line=Regex.Replace(line,@"^[#>*\-\s]+","");for(int i=0;i<5;i++){var s=Regex.Replace(line,@"^(?:那你再|然后|另外|还有|现在|那|你再|请你|麻烦你|能帮我|我还想|我想要|我想|我希望|能不能|可不可以|能否|帮我|请)[，,：: ]*","");if(s.Length==0||s==line)break;line=s;}
-            if(Text.StartsWith("PLEASE IMPLEMENT THIS PLAN:"))line="实现 "+Regex.Split(line,"[：:]")[0];
+            if(Text.StartsWith("PLEASE IMPLEMENT THIS PLAN:"))line=I18n.T("usage.implementPrefix")+Regex.Split(line,"[：:]")[0];
             var shortName=Regex.Split(line.Split(FollowUpMarker)[0],"[，。！？；,;!?]")[0];
             if(!shortName.Contains("不要")&&!shortName.Replace("能不能","").Contains("不能")&&!shortName.StartsWith("别")&&!shortName.StartsWith("先别")){
                 if(shortName.Contains("磨砂")&&new[]{"调整","调节","再透明","透明一点","淡一点"}.Any(shortName.Contains)&&!shortName.Contains("滑块"))shortName="调整磨砂透明度";
@@ -60,7 +57,7 @@ public record Instruction(string Text,bool Truncated) {
                 else if(shortName.Contains("Codex",StringComparison.OrdinalIgnoreCase)&&new[]{"识别","未找到"}.Any(shortName.Contains)&&new[]{"修","检查","解决"}.Any(shortName.Contains))shortName=(shortName.Contains("修")||shortName.Contains("解决")?"修复":"检查")+" Codex 识别";
                 else {shortName=Regex.Replace(shortName,@"^把(.{2,18}?)(?:调大|变大|缩小|改小|放大).*$","调整$1");shortName=Regex.Replace(shortName,@"^(?:再把|把)(.{2,22}?)(?:也)?实际测试一下$","测试$1");shortName=Regex.Replace(shortName,@"^在.{1,16}?(?:里面|中|里)(?=(?:加|添加|增加|设置|调整))","");shortName=Regex.Replace(shortName,@"^(?:加入|增加|加上|加)(?:一个|一下)?","添加");shortName=Regex.Replace(shortName,@"(?:一下|一点点|一点|可以吗|好吗|吧)$","");}
             }
-            shortName=Regex.Replace(shortName,@"\s+"," ").Trim();var chars=shortName.EnumerateRunes().ToArray();return string.Concat(chars.Take(20))+(chars.Length>20?"…":"");
+            shortName=ShowRedacted(Regex.Replace(shortName,@"\s+"," ").Trim());var chars=shortName.EnumerateRunes().ToArray();return string.Concat(chars.Take(20))+(chars.Length>20?"…":"");
         }
     }
 }

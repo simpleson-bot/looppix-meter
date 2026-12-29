@@ -207,6 +207,7 @@
   "usage.orcaTitle": "{label} · {time}",
   "usage.noInstruction": "任务指令不可用",
   "usage.followUpPrefix": "\n补充：",
+  "usage.implementPrefix": "实现 ",
   "usage.redacted": "[已隐藏]",
   "usage.project.unrecorded": "未记录项目",
   "usage.project.driveRoot": "磁盘根目录",

@@ -70,11 +70,12 @@ public sealed class MeterApp:Application {
         if(analysis is not null){Ui.ApplyFont(analysis);analysis.Title=I18n.T("app.title.analysis");analysis.Refresh();}
         if(weekly is not null){Ui.ApplyFont(weekly);weekly.Title=I18n.T("app.title.weekly");weekly.Refresh();}
         if(settings is not null){Ui.ApplyFont(settings);settings.Title=I18n.T("app.title.settings");settings.RefreshColors();}
+        Ui.RelabelDialogs();
     }
     void Changed(){if(exiting)return;Dispatcher.UIThread.Post(()=>{if(exiting)return;ApplyTheme();panel?.Refresh();if(panel?.IsVisible==true)panel.PositionAtTray();analysis?.Refresh();weekly?.Refresh();settings?.RefreshStatus();UpdateTray();});}
     void UpdateTray(){if(tray is null)return;// The lowest remaining valid tool decides colour and number; purity never does.
         tray.ToolTipText=TrayTip;tray.Icon=Brand.Tray(Palette.Status(Controller.Prefs,Controller.TrayState,Dark,true),TrayNumber);}
-    internal string TrayTip=>"Looppix Meter\n"+QuotaSummary.TrayText(Controller.TrayTools);
+    internal string TrayTip=>QuotaSummary.TrayTip([..Controller.TrayTools]);
     internal double? TrayNumber=>Controller.Prefs.ShowPercentage?Controller.TrayTool?.Snapshot?.Tightest?.Remaining:null;
     internal MeterWindow? Panel=>panel;
     // Alt+F4 really closes the panel; a closed window can never be shown again, so the next opening needs a new one.
@@ -147,7 +148,7 @@ public sealed class MeterApp:Application {
         });
     }
     public void ShowAbout()=>About().Show();
-    internal Window About()=>Ui.Dialog(this,I18n.T("about.title"),Ui.Wrapped(this,AboutText,12,Ui.Ink(Dark)));
+    internal Window About()=>Ui.Dialog(this,()=>I18n.T("about.title"),Ui.Wrapped(this,AboutText,12,Ui.Ink(Dark)),()=>AboutText);
     internal static string AboutText=>I18n.F("win.about.body",("version",MeterVersion.Name));
     bool exiting;internal bool Exiting=>exiting;
     public async void Exit(){if(exiting)return;exiting=true;wait?.Unregister(null);showEvent?.Dispose();Controller.QuotaAlerts-=OnQuotaAlerts;notifications?.Dispose();tray?.Dispose();await Controller.DisposeAsync();if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime d)d.Shutdown();}

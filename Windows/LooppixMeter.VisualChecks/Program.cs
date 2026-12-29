@@ -469,8 +469,10 @@ void LanguageSwitching(){
  var itemsZh=((string[])picker.ItemsSource!).ToArray();
  Check(itemsZh.SequenceEqual(["跟随系统","简体中文","繁體中文","English"]),"language picker items in zh-Hans");
 
+ var about=app.About();about.Show();Jobs();var aboutZh=Texts(about);
  // Switch to English live via Settings dropdown.
  picker.SelectedIndex=3;Jobs();
+ Check(aboutZh.Contains("知道了")&&about.Title=="About Looppix Meter"&&Texts(about).Contains("OK")&&!Texts(about).Contains("知道了"),"an open About window follows the language");about.Close();
  Check(c.Prefs.Language=="en"&&I18n.Current==AppLanguage.En,"language switched to en");
  Check(purityCalls==callsBeforeSwitch&&ReferenceEquals(c.PurityResult,firstResult),"live switch triggers no network check and keeps purity result");
  Check(panel.Tool==QuotaToolId.Antigravity,"live switch keeps selected tool");

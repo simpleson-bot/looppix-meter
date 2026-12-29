@@ -45,7 +45,7 @@ sealed class AnalysisWindow:Window {
     string Conversation(string id){
         var m=app.Controller;
         if(!m.Titles.TryGetValue(id,out var title))return I18n.T("analysis.unnamedConversation");
-        return OrcaTask.IsUnknown(title)?m.Usage.Tasks.Where(x=>x.Conversation==id).MinBy(x=>x.Started)?.Title??OrcaTask.UnknownTitle:title;
+        return OrcaTask.IsUnknown(title)?m.Usage.Tasks.Where(x=>x.Conversation==id).MinBy(x=>x.Started)?.Title??OrcaTask.UnknownTitle:Instruction.ShowRedacted(title);
     }
     // One look at the records of Claude for the whole page: they may change at any moment on another thread.
     void Rebuild(){var claude=app.Controller.ClaudeUsage;CheckProject(claude);var previousOffset=resetScroll?Vector.Zero:RankScroll?.Offset??Vector.Zero;resetScroll=false;var m=app.Controller;Background=Ui.Brush(Ui.Surface(app.Dark));var recent=UsageSummary.Filter(m.Usage.Tasks,days,DateTimeOffset.Now);var all=recent.Sum(x=>x.Tokens.Total);var selected=recent.Where(x=>project is null||x.Project==project).ToList();var total=selected.Sum(x=>x.Tokens.Total);

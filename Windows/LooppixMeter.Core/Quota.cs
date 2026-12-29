@@ -6,12 +6,20 @@ public enum QuotaToolId { Codex, Antigravity, Claude }
 public sealed record QuotaToolStatus(QuotaToolId Id,string Name,bool Enabled,bool Busy,MeterState State,Snapshot? Snapshot,string StatusTitle,string StatusDetail);
 public static class QuotaSummary {
     public static string DisplayName(this QuotaToolId tool)=>tool.ToString();
+    // Windows cuts a tray hint after 127 characters.
+    public const int TrayLimit=127;
+    // The whole hint. When it would be cut, the model behind Claude's limit is left out first.
+    public static string TrayTip(IReadOnlyList<QuotaToolStatus> tools) {
+        const string head="Looppix Meter\n";
+        var full=head+TrayText(tools);
+        return full.Length<=TrayLimit?full:head+TrayText(tools,false);
+    }
     // One line per tool; the tray icon itself follows SelectTrayTool.
-    public static string TrayText(IEnumerable<QuotaToolStatus> tools)=>string.Join("\n",tools.Select(t=>{
+    public static string TrayText(IEnumerable<QuotaToolStatus> tools,bool models=true)=>string.Join("\n",tools.Select(t=>{
         if(t.Enabled&&t.State.IsQuota()&&t.Snapshot?.Tightest is {} w) {
             if(t.Id==QuotaToolId.Antigravity)
                 return I18n.F("tray.toolQuotaGrouped",("tool",t.Name),("percent",w.Percentage),("group",AntigravityGroups.TrayDisplayName(w.Bucket)),("period",w.TrayPeriod));
-            var period=t.Id==QuotaToolId.Claude?ClaudeTrayTitle(w):w.TrayPeriod;
+            var period=t.Id==QuotaToolId.Claude&&models?ClaudeTrayTitle(w):w.TrayPeriod;
             return I18n.F("tray.toolQuota",("tool",t.Name),("percent",w.Percentage),("period",period));
         }
         return I18n.F("tray.toolStatus",("tool",t.Name),("status",t.StatusTitle));

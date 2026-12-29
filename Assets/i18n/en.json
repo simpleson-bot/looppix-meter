@@ -207,6 +207,7 @@
   "usage.orcaTitle": "{label} · {time}",
   "usage.noInstruction": "Task prompt unavailable",
   "usage.followUpPrefix": "\nFollow-up: ",
+  "usage.implementPrefix": "Implement ",
   "usage.redacted": "[redacted]",
   "usage.project.unrecorded": "Unrecorded project",
   "usage.project.driveRoot": "Drive root",

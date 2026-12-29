@@ -31,7 +31,6 @@ static class I18nChecks {
             ("(?i)(?:api[_ -]?key|password|密码|cookie|access[_ -]?token|refresh[_ -]?token|token)\\s*[:=：]\\s*[\"']?[^\\s\"',;，；]+","Secret redaction regex matching Chinese password/colon/punctuation"),
             ("我的请求：","User prompt cleaning rule skipping Chinese heading line"),
             ("^(?:那你再|然后|另外|还有|现在|那|你再|请你|麻烦你|能帮我|我还想|我想要|我想|我希望|能不能|可不可以|能否|帮我|请)[，,：: ]*","User prompt cleaning rule stripping Chinese polite prefixes"),
-            ("实现 ","User prompt cleaning rule prefixing Chinese plan titles"),
             ("[：:]","User prompt cleaning rule splitting Chinese/ASCII colon"),
             ("不要","User prompt cleaning rule preserving Chinese prohibitions"),
             ("能不能","User prompt cleaning rule distinguishing polite questions from prohibitions"),
@@ -367,6 +366,8 @@ static class I18nChecks {
         var t2=reloaded.Tasks.Single(t=>t.Id=="t2");
         check(reloaded.BytesRead==0&&reloaded.Tasks.Count==2,"zh-Hans cache loads in en with 0 bytes re-read");
         check(t1.Instruction!.Text.Contains("[已隐藏]")&&t1.Instruction.DisplayText.Contains("[redacted]")&&t1.Instruction.DisplayText.Contains("\nFollow-up: "),"en translates stored markers on display without mutating stored text");
+        check(t1.Title.Contains("[redacted]")&&!t1.Title.Contains("已隐藏")&&Instruction.ShowRedacted("Read [已隐藏]")=="Read [redacted]","en translates hidden marker in task and chat titles");
+        check(new Instruction("PLEASE IMPLEMENT THIS PLAN:\nLogin page",false).Title.StartsWith("Implement ",StringComparison.Ordinal),"plan title prefix follows the language");
         check(t2.Title.StartsWith("Orca task · ",StringComparison.Ordinal),"en translates Orca unknown task title on display");
     }
 
@@ -382,7 +383,16 @@ static class I18nChecks {
                 new(QuotaToolId.Antigravity,"Antigravity",true,false,MeterState.Green,agySnap,MeterState.Green.Title(),""),
                 new(QuotaToolId.Codex,"Codex",true,false,MeterState.Green,codexSnap,MeterState.Green.Title(),"")
             ];
-            var tip="Looppix Meter\n"+QuotaSummary.TrayText(tools);
+            var tip=QuotaSummary.TrayTip(tools);
+            var weekly=now.AddDays(4);
+            Snapshot One(string id,string group,double left)=>new([new(id,group,group,left,10080,weekly)],now,false,null);
+            QuotaToolStatus[] longest=[
+                tools[0] with{Snapshot=One("claude:week:Sonnet only","Sonnet only",89)},
+                tools[1] with{Snapshot=One("3p-weekly","Claude and GPT models",100)},
+                tools[2] with{Snapshot=One("codex:secondary","codex",100)}
+            ];
+            var longTip=QuotaSummary.TrayTip(longest);
+            check(longTip.Length<=127&&longTip.Split('\n').Length==4,$"weekly limits of one model fit the tray tip in {lang} (actual {longTip.Length}: {longTip.Replace("\n"," | ")})");
             check(tip.Length<=127,$"3-tool tray tip <=127 chars in {lang} (actual {tip.Length}: {tip.Replace("\n"," | ")})");
             // Check worst-case notification title (<=63) & body (<=255) lengths using i18n keys.
             var group=AntigravityGroups.TrayDisplayName("Claude and GPT models")+" ";
