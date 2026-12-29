@@ -41,6 +41,8 @@ def package(root,build):
     script=script.replace('$SMPROGRAMS',str(root/'shortcuts')).replace('$LOCALAPPDATA',str(root/'data'))
     script=script.replace(r'..\Assets',str(ROOT/'Windows/Assets')).replace(r'..\Docs',str(ROOT/'Windows/Docs'))
     script=script.replace(r'..\README.md',str(ROOT/'Windows/README.md'))
+    script=script.replace(r'..\README.zh-Hant.md',str(ROOT/'Windows/README.zh-Hant.md'))
+    script=script.replace(r'..\README.en.md',str(ROOT/'Windows/README.en.md'))
     script='\n'.join(f'OutFile "{setup}"' if line.startswith('OutFile ') else line for line in script.splitlines())
     for forbidden in ('LooppixMeter','Looppix Meter',r'Software\Looppix',r'CurrentVersion\Run','$SMPROGRAMS','$LOCALAPPDATA'):
         if forbidden in script:raise RuntimeError('Isolation check failed')
@@ -95,7 +97,12 @@ def exercise(root,lane):
     </PropertyGroup></Project>''','utf8')
     (root/'Program.cs').write_text(r'''
 namespace LooppixMeter.Core {
-    sealed class UpdateError(string msg):Exception(msg);
+    static class I18n { internal static string T(string key)=>key; }
+    sealed class UpdateError:Exception {
+        public Func<string> Provider {get;}
+        public UpdateError(string msg):base(msg){Provider=()=>msg;}
+        public UpdateError(Func<string> provider):base(provider()){Provider=provider;}
+    }
     static class MeterVersion {
         static Version Number=>typeof(MeterVersion).Assembly.GetName().Version!;
         internal static string Name=>Number.ToString(3);

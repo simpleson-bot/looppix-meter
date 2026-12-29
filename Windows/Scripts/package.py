@@ -35,11 +35,19 @@ def extraction_script(folder,output):
     output.write_text('\n'.join(lines)+'\n',encoding='utf-8-sig')
     return str(output)
 
+def copy_docs(folder):
+    # Keep Simplified Chinese filenames unchanged for older uninstallers/updaters; add zh-Hant & en alongside.
+    shutil.copy2(ROOT/'Windows/README.md',folder/'使用说明.md')
+    shutil.copy2(ROOT/'Windows/Docs/隐私说明.md',folder/'隐私说明.md')
+    shutil.copy2(ROOT/'Windows/README.zh-Hant.md',folder/'README.zh-Hant.md')
+    shutil.copy2(ROOT/'Windows/README.en.md',folder/'README.en.md')
+    shutil.copy2(ROOT/'Windows/Docs/Privacy.zh-Hant.md',folder/'Privacy.zh-Hant.md')
+    shutil.copy2(ROOT/'Windows/Docs/Privacy.en.md',folder/'Privacy.en.md')
+
 def package(arch):
     folder=ROOT/f'.build/windows-publish/win-{arch}'
     assert (folder/'LooppixMeter.exe').is_file()
-    shutil.copy2(ROOT/'Windows/README.md',folder/'使用说明.md')
-    shutil.copy2(ROOT/'Windows/Docs/隐私说明.md',folder/'隐私说明.md')
+    copy_docs(folder)
     shutil.copytree(ROOT/'Windows/Assets/Notices',folder/'Notices',dirs_exist_ok=True)
     inventory(folder)
     files=sorted(p for p in folder.rglob('*') if p.is_file())
@@ -74,8 +82,7 @@ def package_universal():
             assert struct.unpack_from('<H',data,offset+4)[0]==machine,(arch,name)
         if folder.exists():shutil.rmtree(folder)
         shutil.copytree(source,folder)
-        shutil.copy2(ROOT/'Windows/README.md',folder/'使用说明.md')
-        shutil.copy2(ROOT/'Windows/Docs/隐私说明.md',folder/'隐私说明.md')
+        copy_docs(folder)
         shutil.copytree(ROOT/'Windows/Assets/Notices',folder/'Notices',dirs_exist_ok=True)
         inventory(folder)
         stages[arch]=folder
