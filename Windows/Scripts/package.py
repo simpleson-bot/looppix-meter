@@ -100,7 +100,7 @@ def source_and_hashes(universal=True):
         for p in sorted((ROOT/'Windows').rglob('*')):
             rel=p.relative_to(ROOT)
             if p.is_file() and (p.name=='mark-paths.json' or p.suffix.lower() in {'.cs','.csproj','.props','.manifest','.ico','.png','.svg','.txt','.md','.py','.nsi','.nsh','.ps1','.sh'}) and not any(x in {'bin','obj','.DS_Store','__pycache__'} for x in rel.parts):z.write(p,rel)
-        for p in [ROOT/'Assets/looppix-mark.svg',ROOT/'Assets/mark-paths.json',ROOT/'Assets/place-names.json',ROOT/'Windows/Assets/hosting-asns.bin']:z.write(p,p.relative_to(ROOT))
+        for p in [ROOT/'Assets/looppix-mark.svg',ROOT/'Assets/mark-paths.json',ROOT/'Assets/place-names.json',ROOT/'Assets/place-names-zh-Hant.json',ROOT/'Assets/i18n/zh-Hans.json',ROOT/'Assets/i18n/zh-Hant.json',ROOT/'Assets/i18n/en.json',ROOT/'Windows/Assets/hosting-asns.bin']:z.write(p,p.relative_to(ROOT))
         checks=ROOT/'Windows/LooppixMeter.Checks/LooppixMeter.Checks.csproj'
         fixtures=ROOT/'Tests/MeterCoreTests/Fixtures'
         for item in ElementTree.parse(checks).iter('None'):

@@ -15,7 +15,17 @@ public record Instruction(string Text,bool Truncated) {
     internal const string FollowUpMarker="补充：";
     internal const string RedactedMarker="[已隐藏]";
     [JsonIgnore] public bool IsOrcaUnknown=>OrcaTask.IsUnknown(Text);
-    [JsonIgnore] public string DisplayText=>IsOrcaUnknown?OrcaTask.UnknownTitle:Text;
+    [JsonIgnore] public string DisplayText {
+        get {
+            if(IsOrcaUnknown)return OrcaTask.UnknownTitle;
+            var shown=Text;
+            if(I18n.Current!=AppLanguage.ZhHans) {
+                shown=shown.Replace("\n"+FollowUpMarker,I18n.T("usage.followUpPrefix"),StringComparison.Ordinal)
+                    .Replace(RedactedMarker,I18n.T("usage.redacted"),StringComparison.Ordinal);
+            }
+            return shown;
+        }
+    }
     public static Instruction? From(string raw) {
         // Before anything is cut: the task stands behind the introduction.
         if(OrcaTask.Sent(raw) is {} sent)return OrcaTask.Body(sent) is {} task&&OrcaTask.Sent(task) is null&&Clean(OrcaTask.WithoutHeading(task)) is {} given?given:new(OrcaTask.Unknown,false);
@@ -55,7 +65,7 @@ public record Instruction(string Text,bool Truncated) {
     }
 }
 public record SettledTask(string Id,string Conversation,string Project,DateTimeOffset Started,DateTimeOffset Completed,Tokens Tokens,bool Partial=false,bool Aborted=false,Instruction? Instruction=null) {
-    public string Title=>Instruction?.IsOrcaUnknown==true?OrcaTask.Title(Started):!string.IsNullOrEmpty(Instruction?.Title)?Instruction.Title:"任务指令不可用";
+    public string Title=>Instruction?.IsOrcaUnknown==true?OrcaTask.Title(Started):!string.IsNullOrEmpty(Instruction?.Title)?Instruction.Title:I18n.T("usage.noInstruction");
 }
 public sealed class LogState {
     public string Conversation {get;set;}=""; public string Cwd {get;set;}="";
@@ -125,20 +135,20 @@ public static class UsageSummary {
     public static double Share(long amount,long total)=>total>0?amount/(double)total*100:0;
     public static string Percentage(long amount,long total)=>amount>0&&Share(amount,total)<.1?"<0.1%":Share(amount,total).ToString("F1",System.Globalization.CultureInfo.InvariantCulture)+"%";
     public static string ProjectName(string path){
-        if(string.IsNullOrEmpty(path))return "未记录项目";
+        if(string.IsNullOrEmpty(path))return I18n.T("usage.project.unrecorded");
         static string Normalize(string value)=>value.Replace('\\','/').TrimEnd('/');
         var folder=Normalize(path);
         if(folder.StartsWith("//?/",StringComparison.Ordinal))folder=folder[4..];
         var drive=folder.Length>=2&&char.IsAsciiLetter(folder[0])&&folder[1]==':';
         var local=drive?folder[2..]:folder;
-        if(local.Length==0)return "磁盘根目录";
+        if(local.Length==0)return I18n.T("usage.project.driveRoot");
         var parent=local[..(local.LastIndexOf('/')+1)];
         if(parent.Equals("/Users/",StringComparison.OrdinalIgnoreCase)||parent=="/home/"||
            folder.Equals(Normalize(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)),StringComparison.OrdinalIgnoreCase))
-            return "用户目录";
+            return I18n.T("usage.project.userHome");
         return folder[(folder.LastIndexOf('/')+1)..];
     }
     public static List<SettledTask> Filter(IEnumerable<SettledTask> tasks,int days,DateTimeOffset now)=>tasks.Where(x=>x.Completed<=now&&(days==0||x.Completed>=new DateTimeOffset(now.LocalDateTime.Date.AddDays(-(days-1))))).ToList();
-    public static List<UsagePart> Projects(IEnumerable<SettledTask> tasks)=>tasks.GroupBy(x=>x.Project,StringComparer.Ordinal).Select(g=>new UsagePart(g.Key,ProjectName(g.Key),g.Sum(x=>x.Tokens.Total),g.Key+"\n"+g.Count()+" 次已结束任务")).OrderByDescending(x=>x.Total).ThenBy(x=>x.Id,StringComparer.Ordinal).ToList();
-    public static List<UsagePart> Compact(List<UsagePart> parts)=>parts.Count<=4?parts:parts.Take(3).Append(new("other",$"其他（{parts.Count-3} 项）",parts.Skip(3).Sum(x=>x.Total),"点击查看全部排名",true)).ToList();
+    public static List<UsagePart> Projects(IEnumerable<SettledTask> tasks)=>tasks.GroupBy(x=>x.Project,StringComparer.Ordinal).Select(g=>new UsagePart(g.Key,ProjectName(g.Key),g.Sum(x=>x.Tokens.Total),I18n.Plural("usage.project.finishedTasks",g.Count(),("path",g.Key),("n",g.Count())))).OrderByDescending(x=>x.Total).ThenBy(x=>x.Id,StringComparer.Ordinal).ToList();
+    public static List<UsagePart> Compact(List<UsagePart> parts)=>parts.Count<=4?parts:parts.Take(3).Append(new("other",I18n.Plural("usage.other",parts.Count-3,("n",parts.Count-3)),parts.Skip(3).Sum(x=>x.Total),I18n.T("usage.other.help"),true)).ToList();
 }

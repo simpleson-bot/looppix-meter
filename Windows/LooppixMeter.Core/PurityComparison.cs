@@ -24,10 +24,10 @@ public sealed record PurityComparisonItem(
     string MaskedIp,
     bool IsCleanest) {
     public string? CountryName=>PurityText.CountryName(CountryCode);
-    public string Country=>CountryName??"未知";
+    public string Country=>CountryName??I18n.T("common.unknown");
     public string? Place=>PurityText.Place(CountryCode,City,RegionName);
     public string? RegionText=>CountryName is not {} country?null:Place is {} place?$"{country} · {place}":country;
-    public string Region=>RegionText??"未知";
+    public string Region=>RegionText??I18n.T("common.unknown");
     public string DefaultName=>(RegionText,Provider) switch {
         (not null,not null)=>$"{RegionText} · {Provider}",
         (not null,null)=>RegionText,

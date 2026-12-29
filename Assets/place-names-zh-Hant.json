@@ -1,0 +1,509 @@
+{
+  "countries": {
+    "AE": "阿拉伯聯合酋長國",
+    "AG": "安提瓜和巴布達",
+    "AU": "澳洲",
+    "AZ": "阿塞拜疆",
+    "BA": "波斯尼亞和黑塞哥維那",
+    "BB": "巴巴多斯",
+    "BF": "布基納法索",
+    "BI": "布隆迪",
+    "BJ": "貝寧",
+    "BW": "博茨瓦納",
+    "BZ": "伯利茲",
+    "CI": "科特迪瓦",
+    "CN": "中國大陸",
+    "CR": "哥斯達黎加",
+    "CV": "佛得角",
+    "CY": "塞浦路斯",
+    "DJ": "吉布提",
+    "EC": "厄瓜多爾",
+    "ER": "厄立特里亞",
+    "ET": "埃塞俄比亞",
+    "GA": "加蓬",
+    "GD": "格林納達",
+    "GE": "格魯吉亞",
+    "GH": "加納",
+    "GM": "岡比亞",
+    "GT": "危地馬拉",
+    "GW": "幾內亞比紹",
+    "GY": "圭亞那",
+    "HK": "中國香港",
+    "HN": "洪都拉斯",
+    "HR": "克羅地亞",
+    "ID": "印尼",
+    "IT": "意大利",
+    "KE": "肯尼亞",
+    "KG": "吉爾吉斯斯坦",
+    "KN": "聖基茨和尼維斯",
+    "KP": "北韓",
+    "KR": "南韓",
+    "KZ": "哈薩克斯坦",
+    "LA": "老撾",
+    "LC": "聖盧西亞",
+    "LI": "列支敦士登",
+    "LR": "利比里亞",
+    "LS": "萊索托",
+    "ME": "黑山",
+    "ML": "馬里",
+    "MO": "中國澳門",
+    "MR": "毛里塔尼亞",
+    "MT": "馬耳他",
+    "MU": "毛里求斯",
+    "MV": "馬爾代夫",
+    "MW": "馬拉維",
+    "MZ": "莫桑比克",
+    "NE": "尼日爾",
+    "NG": "尼日利亞",
+    "NR": "瑙魯",
+    "NZ": "紐西蘭",
+    "PG": "巴布亞新畿內亞",
+    "PW": "帕勞",
+    "QA": "卡塔爾",
+    "RW": "盧旺達",
+    "SA": "沙特阿拉伯",
+    "SB": "所羅門群島",
+    "SC": "塞舌爾",
+    "SI": "斯洛文尼亞",
+    "SL": "塞拉利昂",
+    "SO": "索馬里",
+    "SR": "蘇里南",
+    "SZ": "斯威士蘭",
+    "TD": "乍得",
+    "TJ": "塔吉克斯坦",
+    "TM": "土庫曼斯坦",
+    "TN": "突尼斯",
+    "TO": "湯加",
+    "TT": "特立尼達和多巴哥",
+    "TV": "圖瓦盧",
+    "TW": "中國台灣",
+    "TZ": "坦桑尼亞",
+    "UZ": "烏茲別克斯坦",
+    "VC": "聖文森特和格林納丁斯",
+    "VU": "瓦努阿圖",
+    "YE": "也門",
+    "ZM": "贊比亞",
+    "ZW": "津巴布韋"
+  },
+  "cities": {
+    "AE": {
+      "Dubai": "杜拜",
+      "Abu Dhabi": "阿布扎比"
+    },
+    "AR": {
+      "Buenos Aires": "布宜諾斯艾利斯"
+    },
+    "AT": {
+      "Vienna": "維也納"
+    },
+    "AU": {
+      "Sydney": "悉尼",
+      "Melbourne": "墨爾本",
+      "Brisbane": "布里斯本",
+      "Perth": "珀斯",
+      "Adelaide": "阿德萊德",
+      "Canberra": "坎培拉"
+    },
+    "BE": {
+      "Brussels": "布魯塞爾"
+    },
+    "BG": {
+      "Sofia": "索菲亞"
+    },
+    "BR": {
+      "São Paulo": "聖保羅",
+      "Sao Paulo": "聖保羅",
+      "Rio de Janeiro": "里約熱內盧"
+    },
+    "CA": {
+      "Toronto": "多倫多",
+      "Montreal": "滿地可",
+      "Montréal": "滿地可",
+      "Vancouver": "溫哥華",
+      "Calgary": "卡加利",
+      "Ottawa": "渥太華",
+      "Edmonton": "愛民頓",
+      "Winnipeg": "溫尼伯"
+    },
+    "CH": {
+      "Zurich": "蘇黎世",
+      "Zürich": "蘇黎世",
+      "Geneva": "日內瓦",
+      "Bern": "伯爾尼"
+    },
+    "CL": {
+      "Santiago": "聖地亞哥"
+    },
+    "CN": {
+      "Beijing": "北京",
+      "Shanghai": "上海",
+      "Guangzhou": "廣州",
+      "Shenzhen": "深圳",
+      "Hangzhou": "杭州",
+      "Nanjing": "南京",
+      "Chengdu": "成都",
+      "Chongqing": "重慶",
+      "Wuhan": "武漢",
+      "Tianjin": "天津",
+      "Xi'an": "西安"
+    },
+    "CO": {
+      "Bogotá": "波哥大",
+      "Bogota": "波哥大"
+    },
+    "CZ": {
+      "Prague": "布拉格"
+    },
+    "DE": {
+      "Frankfurt am Main": "法蘭克福",
+      "Frankfurt": "法蘭克福",
+      "Berlin": "柏林",
+      "Munich": "慕尼黑",
+      "Hamburg": "漢堡",
+      "Düsseldorf": "杜塞爾多夫",
+      "Dusseldorf": "杜塞爾多夫",
+      "Nuremberg": "紐倫堡",
+      "Cologne": "科隆",
+      "Stuttgart": "斯圖加特"
+    },
+    "DK": {
+      "Copenhagen": "哥本哈根"
+    },
+    "EE": {
+      "Tallinn": "塔林"
+    },
+    "EG": {
+      "Cairo": "開羅"
+    },
+    "ES": {
+      "Madrid": "馬德里",
+      "Barcelona": "巴塞隆拿",
+      "Valencia": "華倫西亞"
+    },
+    "FI": {
+      "Helsinki": "赫爾辛基"
+    },
+    "FR": {
+      "Paris": "巴黎",
+      "Marseille": "馬賽",
+      "Lyon": "里昂",
+      "Strasbourg": "斯特拉斯堡"
+    },
+    "GB": {
+      "London": "倫敦",
+      "Manchester": "曼徹斯特",
+      "Birmingham": "伯明翰",
+      "Edinburgh": "愛丁堡",
+      "Glasgow": "格拉斯哥",
+      "Liverpool": "利物浦",
+      "Leeds": "列斯"
+    },
+    "GR": {
+      "Athens": "雅典"
+    },
+    "HK": {
+      "Hong Kong": "中國香港"
+    },
+    "HR": {
+      "Zagreb": "薩格勒布"
+    },
+    "HU": {
+      "Budapest": "布達佩斯"
+    },
+    "ID": {
+      "Jakarta": "雅加達"
+    },
+    "IE": {
+      "Dublin": "都柏林"
+    },
+    "IL": {
+      "Tel Aviv": "特拉維夫"
+    },
+    "IN": {
+      "Mumbai": "孟買",
+      "New Delhi": "新德里",
+      "Delhi": "德里",
+      "Bengaluru": "班加羅爾",
+      "Bangalore": "班加羅爾",
+      "Chennai": "清奈",
+      "Hyderabad": "海得拉巴",
+      "Kolkata": "加爾各答",
+      "Pune": "浦那"
+    },
+    "IS": {
+      "Reykjavik": "雷克雅未克",
+      "Reykjavík": "雷克雅未克"
+    },
+    "IT": {
+      "Milan": "米蘭",
+      "Rome": "羅馬",
+      "Turin": "都靈",
+      "Naples": "拿玻里"
+    },
+    "JP": {
+      "Tokyo": "東京",
+      "Osaka": "大阪",
+      "Yokohama": "橫濱",
+      "Nagoya": "名古屋",
+      "Fukuoka": "福岡",
+      "Sapporo": "札幌",
+      "Kyoto": "京都"
+    },
+    "KE": {
+      "Nairobi": "內羅畢"
+    },
+    "KH": {
+      "Phnom Penh": "金邊"
+    },
+    "KR": {
+      "Seoul": "首爾",
+      "Busan": "釜山",
+      "Incheon": "仁川"
+    },
+    "KZ": {
+      "Almaty": "阿拉木圖"
+    },
+    "LT": {
+      "Vilnius": "維爾紐斯"
+    },
+    "LU": {
+      "Luxembourg": "盧森堡"
+    },
+    "LV": {
+      "Riga": "里加"
+    },
+    "MD": {
+      "Chisinau": "基希訥烏",
+      "Chișinău": "基希訥烏"
+    },
+    "MO": {
+      "Macau": "中國澳門",
+      "Macao": "中國澳門"
+    },
+    "MX": {
+      "Mexico City": "墨西哥城"
+    },
+    "MY": {
+      "Kuala Lumpur": "吉隆坡",
+      "Johor Bahru": "新山"
+    },
+    "NG": {
+      "Lagos": "拉各斯"
+    },
+    "NL": {
+      "Amsterdam": "阿姆斯特丹",
+      "Rotterdam": "鹿特丹",
+      "The Hague": "海牙"
+    },
+    "NO": {
+      "Oslo": "奧斯陸"
+    },
+    "NZ": {
+      "Auckland": "奧克蘭",
+      "Wellington": "威靈頓"
+    },
+    "PE": {
+      "Lima": "利馬"
+    },
+    "PH": {
+      "Manila": "馬尼拉",
+      "Quezon City": "奎松市"
+    },
+    "PK": {
+      "Karachi": "卡拉奇"
+    },
+    "PL": {
+      "Warsaw": "華沙"
+    },
+    "PT": {
+      "Lisbon": "里斯本",
+      "Porto": "波圖"
+    },
+    "QA": {
+      "Doha": "多哈"
+    },
+    "RO": {
+      "Bucharest": "布加勒斯特"
+    },
+    "RS": {
+      "Belgrade": "貝爾格萊德"
+    },
+    "RU": {
+      "Moscow": "莫斯科",
+      "Saint Petersburg": "聖彼得堡",
+      "St Petersburg": "聖彼得堡"
+    },
+    "SA": {
+      "Riyadh": "利雅得"
+    },
+    "SE": {
+      "Stockholm": "斯德哥爾摩",
+      "Gothenburg": "哥德堡",
+      "Malmö": "馬爾默",
+      "Malmo": "馬爾默"
+    },
+    "SG": {
+      "Singapore": "新加坡"
+    },
+    "SK": {
+      "Bratislava": "布拉迪斯拉發"
+    },
+    "TH": {
+      "Bangkok": "曼谷"
+    },
+    "TR": {
+      "Istanbul": "伊斯坦布爾",
+      "Ankara": "安卡拉"
+    },
+    "TW": {
+      "Taipei": "台北",
+      "New Taipei": "新北",
+      "New Taipei City": "新北",
+      "Taichung": "台中",
+      "Tainan": "台南",
+      "Kaohsiung": "高雄",
+      "Hsinchu": "新竹",
+      "Taoyuan": "桃園"
+    },
+    "UA": {
+      "Kyiv": "基輔",
+      "Kiev": "基輔"
+    },
+    "US": {
+      "New York": "紐約",
+      "New York City": "紐約",
+      "Los Angeles": "洛杉磯",
+      "San Francisco": "三藩市",
+      "San Jose": "聖荷西",
+      "Santa Clara": "聖克拉拉",
+      "Palo Alto": "帕洛阿爾托",
+      "Fremont": "弗里蒙特",
+      "San Diego": "聖地牙哥",
+      "Sacramento": "薩克拉門托",
+      "Seattle": "西雅圖",
+      "Portland": "波特蘭",
+      "Las Vegas": "拉斯維加斯",
+      "Phoenix": "鳳凰城",
+      "Salt Lake City": "鹽湖城",
+      "Denver": "丹佛",
+      "Dallas": "達拉斯",
+      "Houston": "侯斯頓",
+      "Austin": "奧斯汀",
+      "San Antonio": "聖安東尼奧",
+      "Kansas City": "堪薩斯城",
+      "Chicago": "芝加哥",
+      "Detroit": "底特律",
+      "Minneapolis": "明尼阿波利斯",
+      "Atlanta": "阿特蘭大",
+      "Miami": "邁阿密",
+      "Tampa": "坦帕",
+      "Orlando": "奧蘭多",
+      "Charlotte": "夏洛特",
+      "Ashburn": "阿什本",
+      "Washington": "華盛頓",
+      "Baltimore": "巴爾的摩",
+      "Philadelphia": "費城",
+      "Pittsburgh": "匹茲堡",
+      "Newark": "紐瓦克",
+      "Boston": "波士頓",
+      "Buffalo": "水牛城",
+      "Honolulu": "檀香山"
+    },
+    "VN": {
+      "Hanoi": "河內",
+      "Ho Chi Minh City": "胡志明市",
+      "Da Nang": "峴港"
+    },
+    "ZA": {
+      "Johannesburg": "約翰內斯堡",
+      "Cape Town": "開普敦"
+    }
+  },
+  "regions": {
+    "AU": {
+      "New South Wales": "新南威爾士州",
+      "Victoria": "維多利亞州",
+      "Queensland": "昆士蘭州"
+    },
+    "CA": {
+      "Ontario": "安大略省",
+      "Quebec": "魁北克省",
+      "Québec": "魁北克省",
+      "British Columbia": "卑詩省",
+      "Alberta": "阿爾伯塔省"
+    },
+    "GB": {
+      "England": "英格蘭",
+      "Scotland": "蘇格蘭",
+      "Wales": "威爾士",
+      "Northern Ireland": "北愛爾蘭"
+    },
+    "HK": {
+      "Hong Kong": "中國香港"
+    },
+    "JP": {
+      "Tokyo": "東京都",
+      "Osaka": "大阪府"
+    },
+    "MO": {
+      "Macau": "中國澳門",
+      "Macao": "中國澳門"
+    },
+    "SG": {
+      "Singapore": "新加坡"
+    },
+    "US": {
+      "Alabama": "阿拉巴馬州",
+      "Alaska": "阿拉斯加州",
+      "Arizona": "亞利桑那州",
+      "Arkansas": "阿肯色州",
+      "California": "加利福尼亞州",
+      "Colorado": "科羅拉多州",
+      "Connecticut": "康涅狄格州",
+      "Delaware": "特拉華州",
+      "District of Columbia": "華盛頓哥倫比亞特區",
+      "Florida": "佛羅里達州",
+      "Georgia": "佐治亞州",
+      "Hawaii": "夏威夷州",
+      "Idaho": "愛達荷州",
+      "Illinois": "伊利諾伊州",
+      "Indiana": "印第安納州",
+      "Iowa": "艾奧瓦州",
+      "Kansas": "堪薩斯州",
+      "Kentucky": "肯塔基州",
+      "Louisiana": "路易斯安那州",
+      "Maine": "緬因州",
+      "Maryland": "馬里蘭州",
+      "Massachusetts": "馬薩諸塞州",
+      "Michigan": "密歇根州",
+      "Minnesota": "明尼蘇達州",
+      "Mississippi": "密西西比州",
+      "Missouri": "密蘇里州",
+      "Montana": "蒙大拿州",
+      "Nebraska": "內布拉斯加州",
+      "Nevada": "內華達州",
+      "New Hampshire": "新罕布什爾州",
+      "New Jersey": "新澤西州",
+      "New Mexico": "新墨西哥州",
+      "New York": "紐約州",
+      "North Carolina": "北卡羅來納州",
+      "North Dakota": "北達科他州",
+      "Ohio": "俄亥俄州",
+      "Oklahoma": "俄克拉何馬州",
+      "Oregon": "俄勒岡州",
+      "Pennsylvania": "賓夕法尼亞州",
+      "Rhode Island": "羅德島州",
+      "South Carolina": "南卡羅來納州",
+      "South Dakota": "南達科他州",
+      "Tennessee": "田納西州",
+      "Texas": "德克薩斯州",
+      "Utah": "猶他州",
+      "Vermont": "佛蒙特州",
+      "Virginia": "弗吉尼亞州",
+      "Washington": "華盛頓州",
+      "West Virginia": "西弗吉尼亞州",
+      "Wisconsin": "威斯康星州",
+      "Wyoming": "懷俄明州"
+    }
+  }
+}

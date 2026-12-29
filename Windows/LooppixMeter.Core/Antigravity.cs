@@ -131,8 +131,13 @@ public static class AntigravityQuotaParser {
 
 public static class AntigravityGroups {
     public static string DisplayName(string raw)=>raw.Trim().ToLowerInvariant() switch {
-        "gemini models"=>"Gemini 模型",
-        "claude and gpt models"=>"Claude 与 GPT 模型",
+        "gemini models"=>I18n.T("group.agy.gemini"),
+        "claude and gpt models"=>I18n.T("group.agy.3p"),
+        _=>raw
+    };
+    public static string TrayDisplayName(string raw)=>raw.Trim().ToLowerInvariant() switch {
+        "gemini models"=>I18n.T("tray.group.agy.gemini"),
+        "claude and gpt models"=>I18n.T("tray.group.agy.3p"),
         _=>raw
     };
     // Groups keep the order agy reported; windows inside a group run from short to long.
