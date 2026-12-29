@@ -321,7 +321,7 @@ private struct PurityFactsCard: View {
         .accessibilityLabel(PurityFactsCard.sentence(label, spoken ?? value))
     }
     private static func sentence(_ label: String, _ value: String) -> String {
-        label + I18n.t("purity.detail.deductionSep") + value + ((value.hasSuffix("。") || value.hasSuffix(".")) ? "" : "。")
+        label + I18n.t("purity.detail.deductionSep") + value + ((value.hasSuffix("。") || value.hasSuffix(".")) ? "" : I18n.t("mac.stop"))
     }
     private func name(_ label: String) -> some View {
         Text(label).font(.system(size: model.scaled(11))).foregroundStyle(MeterInk.secondary(scheme)).fixedSize()

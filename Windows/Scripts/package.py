@@ -35,11 +35,21 @@ def extraction_script(folder,output):
     output.write_text('\n'.join(lines)+'\n',encoding='utf-8-sig')
     return str(output)
 
+def copy_docs(folder):
+    # Keep Simplified Chinese filenames unchanged for older uninstallers/updaters; add zh-Hant & en alongside.
+    shutil.copy2(ROOT/'Windows/README.md',folder/'使用说明.md')
+    shutil.copy2(ROOT/'Windows/Docs/隐私说明.md',folder/'隐私说明.md')
+    shutil.copy2(ROOT/'Windows/README.zh-Hant.md',folder/'README.zh-Hant.md')
+    shutil.copy2(ROOT/'Windows/README.en.md',folder/'README.en.md')
+    shutil.copy2(ROOT/'Windows/Docs/Privacy.zh-Hant.md',folder/'Privacy.zh-Hant.md')
+    shutil.copy2(ROOT/'Windows/Docs/Privacy.en.md',folder/'Privacy.en.md')
+    shutil.copy2(ROOT/'LICENSE',folder/'LICENSE')
+    shutil.copy2(ROOT/'TRADEMARKS.md',folder/'TRADEMARKS.md')
+
 def package(arch):
     folder=ROOT/f'.build/windows-publish/win-{arch}'
     assert (folder/'LooppixMeter.exe').is_file()
-    shutil.copy2(ROOT/'Windows/README.md',folder/'使用说明.md')
-    shutil.copy2(ROOT/'Windows/Docs/隐私说明.md',folder/'隐私说明.md')
+    copy_docs(folder)
     shutil.copytree(ROOT/'Windows/Assets/Notices',folder/'Notices',dirs_exist_ok=True)
     inventory(folder)
     files=sorted(p for p in folder.rglob('*') if p.is_file())
@@ -74,8 +84,7 @@ def package_universal():
             assert struct.unpack_from('<H',data,offset+4)[0]==machine,(arch,name)
         if folder.exists():shutil.rmtree(folder)
         shutil.copytree(source,folder)
-        shutil.copy2(ROOT/'Windows/README.md',folder/'使用说明.md')
-        shutil.copy2(ROOT/'Windows/Docs/隐私说明.md',folder/'隐私说明.md')
+        copy_docs(folder)
         shutil.copytree(ROOT/'Windows/Assets/Notices',folder/'Notices',dirs_exist_ok=True)
         inventory(folder)
         stages[arch]=folder
@@ -100,7 +109,7 @@ def source_and_hashes(universal=True):
         for p in sorted((ROOT/'Windows').rglob('*')):
             rel=p.relative_to(ROOT)
             if p.is_file() and (p.name=='mark-paths.json' or p.suffix.lower() in {'.cs','.csproj','.props','.manifest','.ico','.png','.svg','.txt','.md','.py','.nsi','.nsh','.ps1','.sh'}) and not any(x in {'bin','obj','.DS_Store','__pycache__'} for x in rel.parts):z.write(p,rel)
-        for p in [ROOT/'Assets/looppix-mark.svg',ROOT/'Assets/mark-paths.json',ROOT/'Assets/place-names.json',ROOT/'Assets/place-names-zh-Hant.json',ROOT/'Assets/i18n/zh-Hans.json',ROOT/'Assets/i18n/zh-Hant.json',ROOT/'Assets/i18n/en.json',ROOT/'Windows/Assets/hosting-asns.bin']:z.write(p,p.relative_to(ROOT))
+        for p in [ROOT/'LICENSE',ROOT/'TRADEMARKS.md',ROOT/'Assets/looppix-mark.svg',ROOT/'Assets/mark-paths.json',ROOT/'Assets/place-names.json',ROOT/'Assets/place-names-zh-Hant.json',ROOT/'Assets/i18n/zh-Hans.json',ROOT/'Assets/i18n/zh-Hant.json',ROOT/'Assets/i18n/en.json',ROOT/'Windows/Assets/hosting-asns.bin']:z.write(p,p.relative_to(ROOT))
         checks=ROOT/'Windows/LooppixMeter.Checks/LooppixMeter.Checks.csproj'
         fixtures=ROOT/'Tests/MeterCoreTests/Fixtures'
         for item in ElementTree.parse(checks).iter('None'):
