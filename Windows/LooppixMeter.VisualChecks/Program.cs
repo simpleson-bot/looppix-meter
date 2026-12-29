@@ -44,9 +44,12 @@ if(args is ["--test-balloon" or "--simulate-balloon-click"]&&OperatingSystem.IsW
 }
 if(args is ["--test-clipboard"]&&OperatingSystem.IsWindows())return IsolatedClipboard.Run();
 AppBuilder.Configure<MeterApp>().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).UseSkia().SetupWithoutStarting();
-var app=(MeterApp)Application.Current!;app.PrepareVisualCheck();
 string? Option(string name){var at=Array.IndexOf(args,name);return at>=0&&at+1<args.Length?args[at+1]:null;}
-// --theme light|dark and --size small|standard|large|extraLarge render one part, so the parts can run side by side; --owner <folder> exports the review images only.
+var langArg=Option("--lang")??"zh-Hans";
+var runLang=I18n.ParseExplicit(langArg)??throw new ArgumentException("Unknown --lang "+langArg+" (expected zh-Hans, zh-Hant, or en)");
+I18n.SystemTagProvider=()=>langArg;I18n.Current=runLang;
+var app=(MeterApp)Application.Current!;app.PrepareVisualCheck();
+// --theme light|dark, --size small|standard|large|extraLarge and --lang zh-Hans|zh-Hant|en render one part, so the parts can run side by side; --owner <folder> exports the review images only.
 if(Option("--owner") is {} ownerFolder)return OwnerPreview.Export(app,Path.GetFullPath(ownerFolder));
 if(Option("--update-shots") is {} shotFolder)return OwnerPreview.ExportUpdates(app,Path.GetFullPath(shotFolder));
 if(Option("--claude-shots") is {} claudeFolder)return OwnerPreview.ExportClaude(app,Path.GetFullPath(claudeFolder));
@@ -55,11 +58,20 @@ if(Option("--scene-shots") is {} sceneFolder)return OwnerPreview.ExportScenes(ap
 if(Option("--usage-shots") is {} usageFolder)return OwnerPreview.ExportUsage(app,Path.GetFullPath(usageFolder));
 if(Option("--purity-shots") is {} purityFolder)return OwnerPreview.ExportPurity(app,Path.GetFullPath(purityFolder));
 var onlyTheme=Option("--theme");var onlySize=Option("--size");
-var folder=Path.GetFullPath(args.Length>0&&!args[0].StartsWith("--")?args[0]:"Windows/Docs/previews");Directory.CreateDirectory(folder);
+string? PositionalFolder(){
+ for(var i=0;i<args.Length;i++){
+  if(args[i].StartsWith("--")){if(args[i] is "--theme" or "--size" or "--lang" or "--only" or "--owner" or "--update-shots" or "--claude-shots" or "--page-shots" or "--scene-shots" or "--usage-shots" or "--purity-shots")i++;continue;}
+  return args[i];
+ }
+ return null;
+}
+var folder=Path.GetFullPath(PositionalFolder()??"Windows/Docs/previews");Directory.CreateDirectory(folder);
 var metrics=new Dictionary<string,object>();int checks=0;
 var current=@"C:\工具 目录\LooppixMeter.exe";
 var errors=new List<string>();
 void Check(bool ok,string name){checks++;if(!ok)errors.Add(name);}
+var service=app.Controller.Service;var sample=service.Snapshot;
+if(runLang==AppLanguage.ZhHans){
 ClaudeUsageControllerChecks.Run(Check);
 ClaudeUsageControllerChecks.PausePersistence(Check);
 Scenes.Claude(app,"ready");
@@ -69,7 +81,7 @@ Check(Startup.Matches("\""+current.ToUpperInvariant()+"\"",current),"quoted curr
 Check(!Startup.Matches(@"""D:\Old\LooppixMeter.exe""",current),"stale startup path");
 Check(!Startup.Matches("\""+current+"\" --preview",current),"startup extra arguments");
 Check(!Startup.Matches(null,current)&&!Startup.Matches("",current),"startup absent");
-var service=app.Controller.Service;var sample=service.Snapshot;
+service=app.Controller.Service;sample=service.Snapshot;
 Check(sample?.Tightest?.Remaining==72&&service.State==sample.State,"preview tray shares demo quota");
 Check(app.Controller.TrayTool?.Id==QuotaToolId.Antigravity&&app.Controller.TrayState==MeterState.Yellow&&app.TrayTip.Contains("Codex：72.0% 剩余")&&app.TrayTip.Contains("Antigravity：46.0% 剩余"),"tray follows lowest tool and lists both");
 app.Controller.Prefs.ShowPercentage=true;Check(app.TrayNumber==46,"tray number follows lowest tool");app.Controller.Prefs.ShowPercentage=false;
@@ -102,28 +114,39 @@ app.Controller.Prefs.ShowPercentage=true;Check(app.TrayNumber==46,"tray number f
 Check(TrayNotifications.Limit(new string('a',61)+"🌱ab",63)==new string('a',61)+"…","tray notice limit preserves UTF-16");
 Check(!app.SendNotice(new("测试","测试")),"no tray fails silently");
 Interactions();
+LanguageSwitching();
 if(errors.Count!=0){Console.Error.WriteLine("FAIL: "+string.Join(", ",errors));return 1;}
 if(!service.Refresh(opened:true).IsCompletedSuccessfully||!service.Refresh(manual:true).IsCompletedSuccessfully)throw new Exception("Preview queued a quota read");
 service.Network(false);service.Sleep();service.Network(true);service.Wake();service.Reconnect();
 if(service.Busy||!ReferenceEquals(sample,service.Snapshot)||service.State!=sample!.State)throw new Exception("Preview refresh escaped demo");
 checks++;
+}else{
+ NoticeLimits();
+}
 void Render(Window window,string name,Action<Window>? inspect=null){window.Show();Dispatcher.UIThread.RunJobs();if(window is SettingsWindow&&name.Contains("settings-tools")){window.GetVisualDescendants().OfType<ScrollViewer>().First().ScrollToEnd();Dispatcher.UIThread.RunJobs();}if(window is SettingsWindow&&name.Contains("settings-full"))Scenes.Stretch(window);AvaloniaHeadlessPlatform.ForceRenderTimerTick(5);Dispatcher.UIThread.RunJobs();using var bitmap=window.CaptureRenderedFrame()??throw new Exception("No render "+name);bitmap.Save(Path.Combine(folder,name+".png"),PngBitmapEncoderOptions.Default);var text=window.GetVisualDescendants().OfType<TextBlock>().ToArray();var bad=text.Where(x=>x.Text?.Length>0&&(!double.IsFinite(x.Bounds.Width)||!double.IsFinite(x.Bounds.Height))).Count();if(bad>0)throw new Exception("Invalid text bounds "+name);metrics[name]=new{window.Width,window.Height,ActualWidth=window.Bounds.Width,ActualHeight=window.Bounds.Height,text=text.Length};checks++;inspect?.Invoke(window);window.Close();Dispatcher.UIThread.RunJobs();}
 foreach(var amount in new[]{0d,34.9,35d,65d,65.1,100d}){if(Brand.TrayText(amount,"#199A61").Width>21)throw new Exception("Tray percentage clipped "+amount);checks++;}
 double? agyHeight=null;
 foreach(var theme in new[]{"light","dark"}.Where(x=>onlyTheme is null||x==onlyTheme)){
  app.Controller.Prefs.UsagePalette="green";app.Controller.Prefs.CustomColors=LooppixMeter.Core.Palette.GreenLight.ToArray();app.Controller.Prefs.Theme=theme;app.ApplyTheme();Dispatcher.UIThread.RunJobs();
  app.ShowPanel();Dispatcher.UIThread.RunJobs();var first=app.Panel;Check(first?.IsVisible==true,"panel opens");first!.Close();Dispatcher.UIThread.RunJobs();app.ShowPanel();Dispatcher.UIThread.RunJobs();Check(app.Panel is {IsVisible:true} second&&second!=first,"panel opens again after Alt+F4");app.Panel!.Close();Dispatcher.UIThread.RunJobs();
- foreach(var size in new[]{"small","standard","large","extraLarge"}.Where(x=>onlySize is null||x==onlySize)){app.Controller.Prefs.FontSize=size;app.Controller.Prefs.Background="solid";var panel=new MeterWindow(app);panel.Refresh();Render(panel,theme+"-main-"+size);if(Math.Abs(panel.Bounds.Width-340)>1)throw new Exception("Panel width changed");checks++;var analysis=new AnalysisWindow(app);analysis.Select(null,null);Render(analysis,theme+"-analysis-"+size);Render(new SettingsWindow(app),theme+"-settings-"+size);
+ foreach(var size in new[]{"small","standard","large","extraLarge"}.Where(x=>onlySize is null||x==onlySize)){app.Controller.Prefs.FontSize=size;app.Controller.Prefs.Background="solid";var panel=new MeterWindow(app);panel.Refresh();Render(panel,theme+"-main-"+size,w=>{foreach(var problem in Layout.Problems(w))errors.Add(theme+"-main-"+size+": "+problem);checks++;});if(Math.Abs(panel.Bounds.Width-340)>1)throw new Exception("Panel width changed");checks++;var analysis=new AnalysisWindow(app);analysis.Select(null,null);Render(analysis,theme+"-analysis-"+size,w=>{foreach(var problem in Layout.Problems(w))errors.Add(theme+"-analysis-"+size+": "+problem);checks++;});Render(new SettingsWindow(app),theme+"-settings-"+size,w=>{foreach(var problem in Layout.Problems(w))errors.Add(theme+"-settings-"+size+": "+problem);checks++;});
   foreach(var (name,open) in Scenes.All(app)){var window=open();Render(window,theme+"-"+name+"-"+size,w=>{
    // Five lines at the largest text are taller than the simulated screen: looked at from both ends. SmallScreen checks that all of it can be reached.
    var tall=name.StartsWith("purity-compare-");foreach(var problem in Layout.Problems(w,tall))errors.Add(theme+"-"+name+"-"+size+": "+problem);
    if(tall){w.GetVisualDescendants().OfType<ScrollViewer>().First().ScrollToEnd();Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);foreach(var problem in Layout.Problems(w,true))errors.Add(theme+"-"+name+"-"+size+" end: "+problem);checks++;}
-   checks++;if(name.StartsWith("purity-"))Score(w,theme+"-"+name+"-"+size);});if(name=="antigravity"&&Math.Abs(window.Bounds.Height-(agyHeight??=window.Bounds.Height))>1)errors.Add("Panel height changes with font size "+size);if(window is MeterWindow&&Math.Abs(window.Bounds.Width-340)>1)errors.Add("Panel width changed "+name);}
+   checks++;if(runLang==AppLanguage.ZhHans&&name.StartsWith("purity-"))Score(w,theme+"-"+name+"-"+size);});if(name=="antigravity"&&Math.Abs(window.Bounds.Height-(agyHeight??=window.Bounds.Height))>1)errors.Add("Panel height changes with font size "+size);if(window is MeterWindow&&Math.Abs(window.Bounds.Width-340)>1)errors.Add("Panel width changed "+name);}
   SmallScreen(theme+"-"+size);ThreeTools(theme+"-"+size);Heights(theme+"-"+size);Notice(theme+"-"+size);TopOfSettings(theme+"-"+size);
   if(size=="extraLarge")foreach(var background in new[]{"translucent","frosted"}){app.Controller.Prefs.Background=background;foreach(var name in new[]{"antigravity","purity-high","purity-mixed","settings-full"}){var tag=theme+"-"+name+"-"+background;Render(Scenes.All(app).First(x=>x.Name==name).Open(),tag,w=>{foreach(var problem in Layout.Problems(w))errors.Add(tag+": "+problem);checks++;});}app.Controller.Prefs.Background="solid";}
   Appearance(theme,size);}
- app.Controller.Prefs.FontSize="standard";var editorOwner=new SettingsWindow(app);Render(editorOwner.CreateColorEditor("Token 分布 · 第1项颜色",LooppixMeter.Core.Palette.Colors(app.Controller.Prefs,theme=="dark")[0],_=>{}),theme+"-color-editor");
+ app.Controller.Prefs.FontSize="standard";var editorOwner=new SettingsWindow(app);Render(editorOwner.CreateColorEditor(I18n.F("settings.appearance.tokenColorTitle",("n",1)),LooppixMeter.Core.Palette.Colors(app.Controller.Prefs,theme=="dark")[0],_=>{}),theme+"-color-editor");
  foreach(var palette in new[]{"green","colorful","custom"}){app.Controller.Prefs.UsagePalette=palette;app.Controller.Prefs.CustomColors=["#D8583B","#5278D4","#329C86","#C28A2F"];var panel=new MeterWindow(app);panel.Refresh();Render(panel,theme+"-palette-"+palette);var analysis=new AnalysisWindow(app);analysis.Select(null,"sample0");Render(analysis,theme+"-analysis-palette-"+palette);}
+ // Weekly card export layout check in the active language for both dark and light.
+ {var use=Demo.ClaudeUse("partial").Result!;var tasks=Demo.Weekly();
+  foreach(var (label,r) in new[]{("all",WeeklyReportBuilder.Build(use,tasks).Report!),("claude",WeeklyReportBuilder.Build(use,null).Report!),("codex",WeeklyReportBuilder.Build(null,tasks).Report!)}) {
+   var host=new Window{Width=1080,Height=1350,SizeToContent=SizeToContent.Manual,Content=WeeklyCard.Build(r with{CachedSharePercent=100},theme=="dark")};host.Show();Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();
+   foreach(var problem in Layout.Problems(host))errors.Add($"{theme}-weekly-card-{label}: {problem}");checks++;host.Close();Dispatcher.UIThread.RunJobs();
+  }
+ }
 }
 app.Controller.Prefs.FontSize="standard";var liveAnalysis=new AnalysisWindow(app);liveAnalysis.Select(null,null);liveAnalysis.Show();Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();liveAnalysis.RankScroll!.Offset=new Vector(0,100);Dispatcher.UIThread.RunJobs();var beforeOffset=liveAnalysis.RankScroll.Offset.Y;liveAnalysis.Refresh();Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();if(beforeOffset<90||Math.Abs(liveAnalysis.RankScroll!.Offset.Y-beforeOffset)>1)throw new Exception("Background refresh loses analysis scroll position");checks++;liveAnalysis.Close();
 // Last, because it shuts the simulated app down.
@@ -264,7 +287,7 @@ void SmallScreen(string tag){
   foreach(var t in w.GetVisualDescendants().OfType<Control>().Where(c=>c is TextBlock{Text.Length:>0} or Button&&c.IsEffectivelyVisible).ToArray()){
    View().Offset=new Vector(0,Math.Max(0,Box(t).Center.Y+View().Offset.Y-w.Bounds.Height/2));Settle();if(!screen.Contains(Box(t)))Expect(false,scene+" cannot reach "+(t as TextBlock)?.Text);}
   View().Offset=default;Settle();w.FocusById("purity-back");Press(Key.PageDown,PhysicalKey.PageDown);Expect(View().Offset.Y>100,scene+" page down");
-  Press(Key.End,PhysicalKey.End);var last=w.GetVisualDescendants().OfType<TextBlock>().Last(t=>t.IsEffectivelyVisible&&t.Text?.Length>0);Expect(screen.Contains(Box(last))&&last.Text!.StartsWith("结果仅供参考"),scene+" end key shows the last line");
+  Press(Key.End,PhysicalKey.End);var last=w.GetVisualDescendants().OfType<TextBlock>().Last(t=>t.IsEffectivelyVisible&&t.Text?.Length>0);var disclaimerHead=I18n.T("purity.disclaimer")[..Math.Min(6,I18n.T("purity.disclaimer").Length)];Expect(screen.Contains(Box(last))&&last.Text!.StartsWith(disclaimerHead),scene+" end key shows the last line");
   Press(Key.Home,PhysicalKey.Home);Expect(View().Offset.Y==0,scene+" home key");
   // Tab brings the eye into view; pressing it rebuilds the page in place.
   for(var i=0;i<20&&(w.FocusManager?.GetFocusedElement() is not Control f||AutomationProperties.GetAutomationId(f)!="purity-eye");i++)Press(Key.Tab,PhysicalKey.Tab);
@@ -298,7 +321,9 @@ void ThreeTools(string tag){
     Expect(name.Bounds.Width>=probe.DesiredSize.Width-.5&&Box(b).Contains(Box(name))&&Box(name).Right<=Box(b).Right-2&&name.Text==AutomationProperties.GetAutomationId(b)![5..],$"tab {name.Text} whole, {name.Bounds.Width:F1} of {probe.DesiredSize.Width:F1} in {b.Bounds.Width:F1}");
    }
    var forecast=w.GetVisualDescendants().OfType<TextBlock>().Where(t=>AutomationProperties.GetAutomationId(t)?.StartsWith("estimate-")==true).Select(t=>t.Text).ToArray();
-   Expect(forecast.Length==(minutes is null?0:1)&&forecast.All(t=>t==(minutes==40?"约 40 分钟后用完":"约 5 小时后用完")||t==(minutes==40?"约 40 分钟后用完":"约 5 小时后用完")+"，等不到重置"),$"{tool} forecast {string.Join(",",forecast)}");
+   var expectedBrief=minutes is {} mins?QuotaNotice.RunsOut(DateTimeOffset.Now.AddMinutes(mins),DateTimeOffset.Now):"";
+   var expectedFull=minutes is not null?I18n.F("forecast.beforeReset",("brief",expectedBrief)):"";
+   Expect(forecast.Length==(minutes is null?0:1)&&forecast.All(t=>t==expectedBrief||t==expectedFull),$"{tool} forecast {string.Join(",",forecast)}");
    foreach(var problem in Layout.Problems(w))errors.Add($"{tag} three tools {scene} {tool} {minutes}: {problem}");checks++;
   }
   Expect(heights.Max()-heights.Min()<=.5,"panel moves, "+string.Join(" ",heights.Select(h=>h.ToString("F1"))));Expect(Math.Abs(w.Bounds.Width-340)<=1,"panel width");
@@ -317,7 +342,7 @@ void Notice(string tag){
    Rect Box(Visual v)=>new Rect(v.Bounds.Size).TransformToAABB(v.TransformToVisual(w)!.Value);
    var places=string.Join('|',w.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsEffectivelyVisible).Select(t=>t.Text+Box(t).Position));
    var button=w.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetAutomationId(b)=="settings-open");var mark=w.GetVisualDescendants().OfType<Border>().FirstOrDefault(b=>AutomationProperties.GetAutomationId(b)=="update-dot");
-   Expect((mark is not null)==dot,scene+" dot");Expect(AutomationProperties.GetName(button)==(dot?"设置，有新版本":"设置"),scene+" spoken as "+AutomationProperties.GetName(button));
+   Expect((mark is not null)==dot,scene+" dot");Expect(AutomationProperties.GetName(button)==I18n.T(dot?"panel.settings.nameUpdate":"panel.settings.name"),scene+" spoken as "+AutomationProperties.GetName(button));
    if(mark is not null){
     using var shot=w.CaptureRenderedFrame()!;var at=Box(mark);if(tool=="codex")shot.Save(Path.Combine(folder,tag.Replace("-","-main-dot-")+".png"),PngBitmapEncoderOptions.Default);
     Expect(Layout.Contrast(Pixels.At(shot,at.Center.X,at.Center.Y),Pixels.At(shot,at.Right+5,at.Center.Y))>=3,"dot is visible");
@@ -337,7 +362,7 @@ void TopOfSettings(string tag){
  // The arrow stays in place while the page scrolls below it, and nothing covers it.
  {var p=new SettingsWindow(app);p.Show();void Settle(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}Settle();
   Rect Place(Visual v)=>new Rect(v.Bounds.Size).TransformToAABB(v.TransformToVisual(p)!.Value);var view=p.GetVisualDescendants().OfType<ScrollViewer>().First();var arrow=p.GetVisualDescendants().OfType<Button>().First(b=>AutomationProperties.GetAutomationId(b)=="settings-back");
-  var title=p.GetVisualDescendants().OfType<TextBlock>().First(t=>t.Text=="设置");var start=Place(arrow);
+  var title=p.GetVisualDescendants().OfType<TextBlock>().First(t=>t.Text==I18n.T("settings.heading"));var start=Place(arrow);
   foreach(var y in new[]{0,200,double.MaxValue}){
    view.Offset=new Vector(0,Math.Min(y,view.Extent.Height-view.Viewport.Height));Settle();var at=Place(arrow);
    checks++;if(at!=start||at.X<0||at.Y<0||at.Bottom>Place(view).Y+.5||Place(title).Bottom>Place(view).Y+.5||Place(title).X<at.Right||p.InputHitTest(at.Center) is not Visual hit||hit!=arrow&&!arrow.IsVisualAncestorOf(hit))errors.Add($"{tag}: settings arrow covered or moved at {y}, {at}");
@@ -347,7 +372,7 @@ void TopOfSettings(string tag){
  var w=new SettingsWindow(app);w.Show();Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();
  Control Id(string id)=>w.GetVisualDescendants().OfType<Control>().First(c=>AutomationProperties.GetAutomationId(c)==id);Rect Box(Control c)=>new Rect(c.Bounds.Size).TransformToAABB(c.TransformToVisual(w)!.Value);
  checks++;if(w.Bounds.Height!=620)errors.Add(tag+": settings height "+w.Bounds.Height);
- foreach(var id in new[]{"tray-percent","login-start","font-size","theme","accent-0","palette","token-color-1","background","transparency"}){checks++;if(Box(Id(id)).Bottom>w.Bounds.Height)errors.Add($"{tag}: {id} needs scrolling, ends at {Box(Id(id)).Bottom:F0}");}
+ foreach(var id in new[]{"tray-percent","login-start","language","font-size","theme","accent-0","palette","token-color-1","background","transparency"}){checks++;if(Box(Id(id)).Bottom>w.Bounds.Height)errors.Add($"{tag}: {id} needs scrolling, ends at {Box(Id(id)).Bottom:F0}");}
  // Checked box, chosen colour ring and button edges must be visible as rendered, not only by name.
  var box=(CheckBox)Id("tray-percent");box.IsChecked=true;Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(20);Dispatcher.UIThread.RunJobs();
  using var shot=w.CaptureRenderedFrame()!;var mark=Box(box);var card=Pixels.At(shot,mark.X-6,mark.Center.Y);var fill=Pixels.At(shot,mark.X+3,mark.Center.Y);
@@ -380,7 +405,7 @@ void Appearance(string theme,string size){
   foreach(var (part,x) in new[]{("knob",center.X),("track left of knob",box.X+box.Width*.2),("track right of knob",box.X+box.Width*.8)}){var ratio=Pixels.BestContrast(shot,x,center.Y,back);Expect(ratio>=3,$"slider {state} {part} contrast {ratio:F2}");}
   Expect(scroll.Extent.Width<=scroll.Viewport.Width+.5,"no sideways scrolling");
   foreach(var problem in Layout.Problems(w))errors.Add(tag+state+" "+problem);checks++;
-  var texts=w.GetVisualDescendants().OfType<TextBlock>().ToArray();var low=Box(texts.First(t=>t.Text?.StartsWith("更厚实")==true));var high=Box(texts.First(t=>t.Text?.EndsWith("更通透")==true));
+  var texts=w.GetVisualDescendants().OfType<TextBlock>().ToArray();var low=Box(texts.First(t=>t.Text?.StartsWith(I18n.T("settings.appearance.moreSolid"))==true));var high=Box(texts.First(t=>t.Text?.EndsWith(I18n.T("settings.appearance.moreClear"))==true));
   Expect(Math.Abs(low.X-box.X)<=1,$"left label starts {low.X-box.X:F1} from the slider");
   Expect(Math.Abs(high.Right-box.Right)<=1&&high.X>low.X+box.Width/2,$"right label spans {high.X-box.X:F0} to {high.Right-box.X:F0} of {box.Width:F0}, not at the right end");
   Expect(!texts.Any(t=>t.IsEffectivelyVisible&&t.Text?.Length>0&&Box(t).Intersect(box) is {Width:>1,Height:>1}),"slider focus frame stays clear of text");
@@ -389,6 +414,91 @@ void Appearance(string theme,string size){
   w.Close();Dispatcher.UIThread.RunJobs();
  }
  (prefs.Background,prefs.Transparency)=(oldBackground,oldValue);
+}
+
+void NoticeLimits(){
+ var at=(DateTimeOffset)DateTime.Today.AddHours(17);
+ QuotaAlert[] samples=[
+  new(QuotaToolId.Claude,new("claude:session","Claude","Claude",20,300,at.AddMinutes(130)),QuotaAlertKind.Low,new(at,at.AddMinutes(40),.5)),
+  new(QuotaToolId.Claude,new("claude:week:Model A","Model A","Model A",5,10080,at.AddDays(3)),QuotaAlertKind.Critical,null),
+  new(QuotaToolId.Antigravity,new("3p-weekly","Claude and GPT models","Claude and GPT models",20,10080,at.AddDays(4)),QuotaAlertKind.Low,new(at,at.AddMinutes(95),.2)),
+  new(QuotaToolId.Antigravity,new("3p-5h","Claude and GPT models","Claude and GPT models",100,300,at.AddHours(2)),QuotaAlertKind.Recovered,null),
+  new(QuotaToolId.Codex,new("codex:secondary","codex","Codex",5,10080,at.AddDays(5)),QuotaAlertKind.Critical,null)
+ ];
+ foreach(var one in samples){
+  var n=QuotaNotice.Format([one],at);
+  Check(n.Title.Length<=63&&n.Body.Length<=255,$"notice Win32 limit ({I18n.Current}) {one.Tool}/{one.Kind}: title={n.Title.Length}, body={n.Body.Length}");
+ }
+ var multi=QuotaNotice.Format([samples[0],samples[2],samples[4]],at);
+ Check(multi.Title.Length<=63&&multi.Body.Length<=255,$"multi notice Win32 limit ({I18n.Current}): title={multi.Title.Length}, body={multi.Body.Length}");
+}
+
+void LanguageSwitching(){
+ void Jobs(){Dispatcher.UIThread.RunJobs();AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);Dispatcher.UIThread.RunJobs();}
+ string[] Texts(Window w)=>w.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsEffectivelyVisible).Select(t=>t.Text??"").ToArray();
+ T By<T>(Window w,string id) where T:Control=>w.GetVisualDescendants().OfType<T>().First(x=>AutomationProperties.GetAutomationId(x)==id);
+ app.PrepareVisualCheck();
+ var c=app.Controller;
+ var purityCalls=0;
+ c.DemoCheck=()=>{purityCalls++;return Task.FromResult<(PurityState,PurityResult?)>((PurityState.Ready,Demo.Purity(PurityGrade.B)));};
+ // Seed state: Antigravity selected, purity check done, 2 comparisons (1 custom + 1 auto), 3-language update release notes.
+ c.ChooseTool(QuotaToolId.Antigravity);
+ _=c.CheckPurityAsync();
+ Scenes.Until(()=>!c.Purity.Busy);
+ var firstResult=c.PurityResult;
+ var secondResult=Demo.Purity(PurityGrade.APlus) with {Ip="203.0.113.25"};
+ c.Purity.Comparison.Record(secondResult);
+ var customItem=c.PurityComparisons.First(x=>x.Score==firstResult!.Score);
+ var autoItem=c.PurityComparisons.First(x=>x.Score==secondResult.Score);
+ c.RenamePurityComparison(customItem.Id,"我的主力节点");
+ var autoNameZh=c.PurityComparisons.Single(x=>x.Id==autoItem.Id).DisplayName;
+ var multiNotes="简体更新内容\n--- 繁體中文 ---\n繁體更新內容\n--- English ---\nEnglish release notes";
+ var pkg=new UpdatePackage(new("https://github.com/example/setup.exe"),51_312_172,new('0',64));
+ var rel=new UpdateRelease(1,"beta","1.0.0",MeterVersion.Build+1,DateTimeOffset.Now,multiNotes,new("https://github.com/example/release"),pkg,pkg);
+ c.Updates.Simulate(UpdateState.Available,release:rel,checkedAt:DateTimeOffset.Now,messageFunc:()=>I18n.F("update.msg.available",("version","1.0.0")));
+ // Open all four windows at once.
+ app.ShowPanel();Jobs();var panel=app.Panel!;panel.OpenPurity();Jobs();
+ app.ShowAnalysis();Jobs();var analysis=app.Analysis!;
+ app.ShowWeekly();Jobs();var weekly=app.Weekly!;
+ var weeklyPngZh=WeeklyCard.Png(weekly.Picture!);
+ app.ShowSettings();Jobs();var settings=app.Settings!;
+ // Re-show panel so it stays visible during the live language switch too.
+ panel.Show();Jobs();
+ var callsBeforeSwitch=purityCalls;
+ var picker=By<ComboBox>(settings,"language");
+ var itemsZh=((string[])picker.ItemsSource!).ToArray();
+ Check(itemsZh.SequenceEqual(["跟随系统","简体中文","繁體中文","English"]),"language picker items in zh-Hans");
+
+ // Switch to English live via Settings dropdown.
+ picker.SelectedIndex=3;Jobs();
+ Check(c.Prefs.Language=="en"&&I18n.Current==AppLanguage.En,"language switched to en");
+ Check(purityCalls==callsBeforeSwitch&&ReferenceEquals(c.PurityResult,firstResult),"live switch triggers no network check and keeps purity result");
+ Check(panel.Tool==QuotaToolId.Antigravity,"live switch keeps selected tool");
+ Check(c.PurityComparisons.Single(x=>x.Id==customItem.Id).DisplayName=="我的主力节点","live switch preserves custom comparison name");
+ var autoNameEn=c.PurityComparisons.Single(x=>x.Id==autoItem.Id).DisplayName;
+ Check(autoNameEn!=autoNameZh&&autoNameEn.Contains("Japan",StringComparison.Ordinal),"live switch updates auto comparison name to English");
+ Check(settings.Title=="Looppix Meter · Settings"&&analysis.Title=="Looppix Meter · Usage"&&weekly.Title=="Looppix Meter · Weekly report","all window titles switched to en");
+ var itemsEn=((string[])By<ComboBox>(settings,"language").ItemsSource!).ToArray();
+ Check(itemsEn.SequenceEqual(["Match system","简体中文","繁體中文","English"]),"language picker keeps native self-names in en");
+ Check(Texts(settings).Contains("English release notes")&&!Texts(settings).Contains("简体更新内容"),"update section shows only English release notes");
+ Check(Texts(analysis).Contains("Usage"),"analysis window switched to en");
+ Check(!WeeklyCard.Png(weekly.Picture!).SequenceEqual(weeklyPngZh),"weekly bitmap redrawn in en");
+ Check(app.TrayMenu().Items.OfType<NativeMenuItem>().First().Header=="Open panel"&&app.TrayTip.Contains("left"),"tray menu & tip switched to en");
+ NoticeLimits();
+
+ // Switch to Hong Kong Traditional Chinese live.
+ By<ComboBox>(settings,"language").SelectedIndex=2;Jobs();
+ Check(c.Prefs.Language=="zh-Hant"&&I18n.Current==AppLanguage.ZhHant,"language switched to zh-Hant");
+ Check(settings.FontFamily.FamilyNames.Contains("Microsoft JhengHei UI")&&panel.FontFamily.FamilyNames.Contains("Microsoft JhengHei UI"),"zh-Hant prioritizes Microsoft JhengHei UI");
+ Check(Texts(settings).Contains("繁體更新內容")&&!Texts(settings).Contains("English release notes"),"update section shows only zh-Hant release notes");
+ Check(c.PurityComparisons.Single(x=>x.Id==customItem.Id).DisplayName=="我的主力节点"&&panel.Tool==QuotaToolId.Antigravity&&purityCalls==callsBeforeSwitch,"zh-Hant switch keeps state without network reads");
+ NoticeLimits();
+
+ // Switch back to system (zh-Hans in this run).
+ By<ComboBox>(settings,"language").SelectedIndex=0;Jobs();
+ Check(c.Prefs.Language=="system"&&I18n.Current==runLang,"language restored to system");
+ settings.Close();weekly.Close();analysis.Close();panel.Close();Jobs();
+ app.PrepareVisualCheck();
 }
 
 // Behaviour that a still image cannot show. Everything runs on simulated data.
@@ -1477,7 +1587,7 @@ static class Scenes {
   ..Demo.ClaudeScenes.Select(scene=>("claude-"+scene,(Func<Window>)(()=>ClaudePanel(app,scene)))),
   ..Demo.ClaudeUseScenes.Where(x=>x!="ready").Select(scene=>("claude-tokens-"+scene,(Func<Window>)(()=>Tokens(app,scene)))),
   ..Demo.ClaudeUseScenes.Append("off").Select(scene=>("analysis-claude-"+scene,(Func<Window>)(()=>Analysis(app,scene)))),
-  ("analysis-claude-project",()=>Analysis(app,"ready",project:@"c:\示例\LOOPPIX METER")),
+  ("analysis-claude-project",()=>Analysis(app,"ready",project:$@"c:\{I18n.T("demo.folder")}\LOOPPIX METER")),
   ("analysis-codex",()=>Analysis(app,"ready",QuotaToolId.Codex)),
   ("analysis-codex-partial",()=>Analysis(app,"partial",QuotaToolId.Codex)),
   ("claude-estimate",()=>ClaudePanel(app,"ready",40)),
