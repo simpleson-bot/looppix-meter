@@ -63,9 +63,9 @@ Windows 版推荐 Windows 11。Windows 10 和 ARM64 还没有实机测试。Mac 
 
 完整说明：[Windows](Windows/Docs/隐私说明.md) · [Mac](Docs/隐私说明.md)
 
-## 权利说明
+## 许可证
 
-© 2026 Looppix Studio，保留所有权利。代码公开供查看和参与改进，**目前没有采用开源许可证**。你可以下载安装包使用；未经书面同意，不得把代码、Logo 或界面用于其他产品、重新发布或出售。GitHub 服务条款允许的查看和 Fork 不受影响。第三方组件按各自的许可证使用，见 [Windows/Assets/Notices](Windows/Assets/Notices)。
+代码采用 [MIT 许可证](LICENSE) 开源（© 2026 Looppix Studio）。Looppix、Looppix Meter 的名称、Logo 与图标不在 MIT 授权范围内，详见 [TRADEMARKS.md](TRADEMARKS.md)。第三方组件按各自的许可证使用，见 [Windows/Assets/Notices](Windows/Assets/Notices)。
 
 ## 更多文档
 

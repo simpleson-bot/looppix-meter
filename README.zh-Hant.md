@@ -63,9 +63,9 @@ Windows 版建議使用 Windows 11。Windows 10 與 ARM64 尚未實機測試。M
 
 完整說明：[Windows](Windows/Docs/Privacy.zh-Hant.md) · [Mac](Docs/Privacy.zh-Hant.md)
 
-## 權利說明
+## 許可證
 
-© 2026 Looppix Studio，保留所有權利。程式碼公開供查閱和參與改進，**目前沒有採用開源許可證**。你可以下載安裝程式使用；未經書面同意，不得把程式碼、Logo 或介面用於其他產品、重新發佈或出售。GitHub 服務條款允許的查閱和 Fork 不受影響。第三方組件按各自的許可證使用，見 [Windows/Assets/Notices](Windows/Assets/Notices)。
+程式碼採用 [MIT 許可證](LICENSE) 開源（© 2026 Looppix Studio）。Looppix、Looppix Meter 的名稱、Logo 與圖示不在 MIT 授權範圍內，詳見 [TRADEMARKS.md](TRADEMARKS.md)。第三方組件按各自的許可證使用，見 [Windows/Assets/Notices](Windows/Assets/Notices)。
 
 ## 更多文件
 

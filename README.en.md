@@ -63,9 +63,9 @@ Before using Looppix Meter, sign in locally to Codex or Antigravity (and Claude 
 
 Full privacy policies: [Windows](Windows/Docs/Privacy.en.md) · [Mac](Docs/Privacy.en.md)
 
-## Rights & Licensing
+## License
 
-© 2026 Looppix Studio. All rights reserved. Source code is published for inspection and contribution, **without an open-source license at this time**. You may download and use the installers; you may not reuse the code, logo, or UI in other products, redistribute, or sell them without written permission. Viewing and forking permitted under GitHub's Terms of Service are unaffected. Third-party components follow their respective licenses; see [Windows/Assets/Notices](Windows/Assets/Notices).
+Source code is licensed under the [MIT License](LICENSE) (© 2026 Looppix Studio). The Looppix and Looppix Meter names, logos, and icons are not covered by the MIT License — see [TRADEMARKS.md](TRADEMARKS.md). Third-party components follow their respective licenses; see [Windows/Assets/Notices](Windows/Assets/Notices).
 
 ## More docs
 

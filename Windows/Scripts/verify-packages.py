@@ -7,7 +7,7 @@ def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 def pe(p):
  data=p.read_bytes();assert data[:2]==b'MZ';offset=struct.unpack_from('<I',data,0x3c)[0];assert data[offset:offset+4]==b'PE\0\0';return struct.unpack_from('<H',data,offset+4)[0]
 
-BUNDLED_DOCS=['使用说明.md','隐私说明.md','README.zh-Hant.md','README.en.md','Privacy.zh-Hant.md','Privacy.en.md']
+BUNDLED_DOCS=['使用说明.md','隐私说明.md','README.zh-Hant.md','README.en.md','Privacy.zh-Hant.md','Privacy.en.md','LICENSE','TRADEMARKS.md']
 
 def verify_version(folder):
  manifest=f'<assemblyIdentity version="{VERSION}.{BUILD}" name="Looppix.Meter"/>'.encode()

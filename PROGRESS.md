@@ -47,7 +47,8 @@
 - 新增简体中文、香港繁体中文、英文三套界面与随包文档，词库位于 `Assets/i18n/{zh-Hans,zh-Hant,en}.json`（供 Windows 与后续 Mac 共用），香港繁体地名与国家覆写表位于 `Assets/place-names-zh-Hant.json`（保留 `Assets/place-names.json` 原样不变）。
 - 默认跟随系统显示语言（`zh-Hant` / `zh-TW` / `zh-HK` / `zh-MO` → 繁体，其余中文 → 简体，其余全部 → 英文），也可在设置「外观」首行随时切换，立即生效、不重启，不丢失纯净度结果、自定义对比名与当前工具，也不触发网络或额度读取。繁体界面与周报图片优先使用微软正黑体（`Microsoft JhengHei UI`）。
 - 去掉了拿中文字符串当逻辑判断的代码；旧索引里的 `"Orca 任务"`、`"补充："`、`"[已隐藏]"` 保留原存储格式，仅在显示时按当前语言翻译。更新说明支持用独立行 `--- 繁體中文 ---` / `--- English ---` 分段并自动回退简体。
-- `Windows/Scripts/installer.nsi` 支持按 `GetUserDefaultUILanguage` 自动切换简／繁（香港用词）／英，不弹语言选择框，升级和卸载清理三语卸载快捷方式，随包保留原简体 `使用说明.md` / `隐私说明.md` 并附带 `README.zh-Hant.md` / `README.en.md` / `Privacy.zh-Hant.md` / `Privacy.en.md`。
+- `Windows/Scripts/installer.nsi` 支持按 `GetUserDefaultUILanguage` 自动切换简／繁（香港用词）／英，不弹语言选择框，升级和卸载清理三语卸载快捷方式，随包保留原简体 `使用说明.md` / `隐私说明.md` 并附带 `README.zh-Hant.md` / `README.en.md` / `Privacy.zh-Hant.md` / `Privacy.en.md`、`LICENSE` 与 `TRADEMARKS.md`。
+- 0.10.0 起代码改用 MIT 许可证开源（`LICENSE`），名称与 Logo 不在 MIT 授权内（`TRADEMARKS.md`）。
 - 核心检查新增 `I18nChecks.cs`（词库一致性、繁体用词黑名单、地名对齐、语言映射、旧设置兼容、固定文化数字日期边界、更新说明分段、三语逻辑一致性、Win32 托盘与通知字符上限及源码中文字面量扫描）；`VisualChecks` 新增 `--lang zh-Hans|zh-Hant|en` 与实时切换语言交互检查。项目主人已在实机试用第 2 步构建，反馈正常。
 
 ### 0.9.9 额度底层（构建号 23）

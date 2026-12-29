@@ -336,6 +336,8 @@ extract:
   File /oname=README.en.md "..\README.en.md"
   File /oname=Privacy.zh-Hant.md "..\Docs\Privacy.zh-Hant.md"
   File /oname=Privacy.en.md "..\Docs\Privacy.en.md"
+  File /oname=LICENSE "..\..\LICENSE"
+  File /oname=TRADEMARKS.md "..\..\TRADEMARKS.md"
   ${If} ${Silent}
     ReadEnvStr $0 "METER_UPDATE_SESSION"
     ${If} $0 != ""

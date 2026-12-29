@@ -43,6 +43,8 @@ def package(root,build):
     script=script.replace(r'..\README.md',str(ROOT/'Windows/README.md'))
     script=script.replace(r'..\README.zh-Hant.md',str(ROOT/'Windows/README.zh-Hant.md'))
     script=script.replace(r'..\README.en.md',str(ROOT/'Windows/README.en.md'))
+    script=script.replace(r'..\..\LICENSE',str(ROOT/'LICENSE'))
+    script=script.replace(r'..\..\TRADEMARKS.md',str(ROOT/'TRADEMARKS.md'))
     script='\n'.join(f'OutFile "{setup}"' if line.startswith('OutFile ') else line for line in script.splitlines())
     for forbidden in ('LooppixMeter','Looppix Meter',r'Software\Looppix',r'CurrentVersion\Run','$SMPROGRAMS','$LOCALAPPDATA'):
         if forbidden in script:raise RuntimeError('Isolation check failed')
