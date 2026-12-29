@@ -4,15 +4,15 @@
 
 **AI 額度還剩多少，看一眼就知道。**
 
-Looppix Meter 是一款桌面小工具，常駐 Windows 右下角系統匣或 Mac 選單列。不用開啟網頁，就能查看 Claude、Antigravity 和 Codex 的剩餘額度，還能隨手檢查目前網絡的純淨度。Windows 0.10.0 起支援简体中文、繁體中文和 English，Mac 版多語言隨下一版提供。
+Looppix Meter 是一款桌面小工具，常駐 Windows 右下角系統匣或 Mac 選單列。不用開啟網頁，就能查看 Claude、Antigravity 和 Codex 的剩餘額度，還能隨手檢查目前網絡的純淨度。Windows 0.10.0 起支援简体中文、繁體中文和 English，Mac 版即將推出。
 
-> 可下載：Windows 與 Mac 0.9.9 測試版 · Looppix Studio 出品 · 非 OpenAI、Anthropic、Google 官方產品
+> 可下載：Windows 0.10.0、Mac 0.9.9 測試版 · Looppix Studio 出品 · 非 OpenAI、Anthropic、Google 官方產品
 
-<img src="Design/readme/demo.gif" width="900" alt="示範：點擊系統匣圖示開啟面板，切換 Claude、Antigravity 和 Codex 查看剩餘額度，檢測網絡純淨度，產生一週用量圖片">
+<img src="Design/readme/zh-Hant/demo.gif" width="900" alt="示範：點擊系統匣圖示開啟面板，切換 Claude、Antigravity 和 Codex 查看剩餘額度，檢測網絡純淨度，產生一週用量圖片">
 
 | Claude 額度 | Antigravity 額度 | Codex 額度 | 網絡純淨度 |
 |:---:|:---:|:---:|:---:|
-| <img src="Design/readme/claude.png" width="200" alt="Claude 額度頁：剩餘 38%，提示約 40 分鐘後用完，下方為 Token 分佈"> | <img src="Design/readme/antigravity.png" width="200" alt="Antigravity 額度頁：最低剩餘 46%，按模型分組列出 5 小時與每週額度"> | <img src="Design/readme/codex.png" width="200" alt="Codex 額度頁：剩餘 72%，列出 5 小時與每週額度、重設機會和 Token 分佈"> | <img src="Design/readme/purity.png" width="200" alt="網絡純淨度頁：A+，96 分，沒有發現問題，家庭寬頻，出口在日本東京，6 個 AI 網站出口一致"> |
+| <img src="Design/readme/zh-Hant/claude.png" width="200" alt="Claude 額度頁：剩餘 38%，提示約 40 分鐘後用完，下方為 Token 分佈"> | <img src="Design/readme/zh-Hant/antigravity.png" width="200" alt="Antigravity 額度頁：最低剩餘 46%，按模型分組列出 5 小時與每週額度"> | <img src="Design/readme/zh-Hant/codex.png" width="200" alt="Codex 額度頁：剩餘 72%，列出 5 小時與每週額度、重設機會和 Token 分佈"> | <img src="Design/readme/zh-Hant/purity.png" width="200" alt="網絡純淨度頁：A+，96 分，沒有發現問題，家庭寬頻，出口在日本東京，6 個 AI 網站出口一致"> |
 
 <sub>動圖和截圖來自 Windows 版，全部為模擬資料。0.9.9 起兩邊的內容與評分規則相同。</sub>
 
@@ -23,7 +23,7 @@ Looppix Meter 是一款桌面小工具，常駐 Windows 右下角系統匣或 Ma
 - **分享週報**（0.9.9 起）：把近 7 天的 Claude、Codex 用量合成一張圖片，也可以只看其中一個，複製或儲存後自行分享。項目名稱預設隱藏。
 - **檢查網絡純淨度**：比較六個網站看到的出口，從 96 分起扣，分為 A+、A、B、C、D、F 六檔，出口地區顯示國家與城市，城市只供參考。分數越高越乾淨，屬於參考值，不代表 AI 平台的判斷。0.9.9 起採用新的評分規則（機房和 VPN 扣得更多，無法確認是家庭寬頻時最高 88 分），兩個系統相同，與較早版本的分數不能直接比較。0.9.9 還可把最近 5 條線路放在一起對比。
 - **新版本提醒**：自動檢查新版本，有新版本時在「設定」旁顯示小圓點。Windows 點擊後才下載安裝，Mac 點擊後用瀏覽器開啟下載頁。
-- **按個人習慣顯示**：深淺模式、四檔文字大小、配色與背景透明度都可調整。Windows 0.10.0 起還可在設定中切換简体中文、繁體中文與 English，無需重啟；Mac 版隨下一版提供。
+- **按個人習慣顯示**：深淺模式、四檔文字大小、配色與背景透明度都可調整。Windows 0.10.0 起還可在設定中切換简体中文、繁體中文與 English，無需重啟。
 
 ## 支援情況
 
@@ -38,7 +38,7 @@ Looppix Meter 是一款桌面小工具，常駐 Windows 右下角系統匣或 Ma
 | 網絡純淨度 | ✓ | ✓ 未實測真實網絡 |
 | 線路對比 | ✓ | ✓ |
 | 軟件內更新 | ✓ | 只提醒，不下載安裝。0.9.8 已真實安裝，聯網檢查更新正常 |
-| 多語言介面（簡／繁／英） | ✓ 0.10.0 起 | 隨下一版提供 |
+| 多語言介面（簡／繁／英） | ✓ 0.10.0 起 | 即將提供 |
 | 可下載的安裝程式 | ✓ 測試版 | 測試版，自 0.9.8 起提供 |
 
 Windows 版建議使用 Windows 11。Windows 10 與 ARM64 尚未實機測試。Mac 版的 Antigravity 額度只用模擬資料檢查過，尚未在安裝了 Antigravity 的 Mac 上實測。
@@ -54,10 +54,10 @@ Windows 版建議使用 Windows 11。Windows 10 與 ARM64 尚未實機測試。M
 
 ## 私隱
 
-- 不讀取密碼和登入憑據，不上傳對話。額度透過本機已登入的 Codex 和 Antigravity 命令列程式讀取。
+- 不讀取密碼和登入憑證，不上載對話。額度透過本機已登入的 Codex 和 Antigravity 命令列程式讀取。
 - 0.9.9 起會執行本機 Claude Code 的 `/usage` 指令讀取 Claude 額度，不讀登入資料。實際計費由 Claude Code 決定，無法保證每次查詢都不消耗額度。報告對話輪次或費用時會暫停自動讀取。
 - Token 統計只在本機處理。
-- 0.9.9 的週報圖片在本機產生，軟件不會上傳，發給誰由你決定。
+- 0.9.9 的週報圖片在本機產生，軟件不會上載，發給誰由你決定。
 - 啟動後與每天各檢查一次新版本，會存取 GitHub，可以關閉。GitHub 能看到你的 IP 地址，請求不帶帳戶或裝置標識。
 - 網絡純淨度只在你按「檢測」時聯網，結果不儲存，線路對比也只留到退出軟件。軟件同時存取 `api.anthropic.com`、`claude.ai`、`platform.claude.com`、`anthropic.auth0.com`、`challenges.cloudflare.com`、`chatgpt.com`，把最常出現的公網 IPv4 或 IPv6 傳給 `proxycheck.io`。六站都沒有有效出口時跳過查詢。兩端均已停用 ipify.org。0.9.9 還使用內建的機房網絡編號名單在本機核對，不聯網，也不多傳資料。名單取自 [ipverse/as-metadata](https://github.com/ipverse/as-metadata)（CC0 1.0）。
 
@@ -79,7 +79,7 @@ Windows 版建議使用 Windows 11。Windows 10 與 ARM64 尚未實機測試。M
 
 # Mac 版說明
 
-> 可下載的是 0.9.9 測試版，適用於 Apple 晶片。Mac 版多語言隨下一版提供。
+> 可下載的是 0.9.9 測試版，適用於 Apple 晶片。
 
 ## 立即使用
 

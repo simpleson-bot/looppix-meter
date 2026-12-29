@@ -2,7 +2,7 @@
 
 # Looppix Meter · Windows 测试版
 
-右下角托盘 Looppix 图标显示额度状态；点击展开 340 点宽面板。支持 Intel/AMD 64 位（x64）和 Windows ARM64，推荐 Windows 11；Windows 10 的材质和系统支持需单独验证。0.10.0 起界面与安装程序支持简体中文、繁體中文和 English，默认跟随系统语言，可在设置“外观”首行随时切换、立即生效；Mac 版多语言随下一版提供。
+右下角托盘 Looppix 图标显示额度状态；点击展开 340 点宽面板。支持 Intel/AMD 64 位（x64）和 Windows ARM64，推荐 Windows 11；Windows 10 的材质和系统支持需单独验证。0.10.0 起界面与安装程序支持简体中文、繁體中文和 English，默认跟随系统语言，可在设置“外观”首行随时切换、立即生效。Mac 版即将提供。
 
 标明“0.9.9 起”的功能，Mac 0.9.9 也有。Mac 不同的地方见 [Mac 版说明](../README.md#mac-版说明)。
 

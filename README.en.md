@@ -4,15 +4,15 @@
 
 **See your remaining AI limits at a glance.**
 
-Looppix Meter is a lightweight desktop utility for the Windows system tray and macOS menu bar. Check your Claude, Antigravity, and Codex limits without opening a browser, and inspect your current connection's network purity whenever you need. Windows supports Simplified Chinese, Hong Kong Traditional Chinese, and English starting in 0.10.0; multi-language support for Mac is coming in the next release.
+Looppix Meter is a lightweight desktop utility for the Windows system tray and macOS menu bar. Check your Claude, Antigravity, and Codex limits without opening a browser, and inspect your current connection's network purity whenever you need. The Windows app is available in English, Traditional Chinese (Hong Kong), and Simplified Chinese since 0.10.0; Mac is coming soon.
 
-> Download: Windows & Mac 0.9.9 beta · By Looppix Studio · Not an official OpenAI, Anthropic, or Google product
+> Download: Windows 0.10.0 and Mac 0.9.9 beta · By Looppix Studio · Not an official OpenAI, Anthropic, or Google product
 
-<img src="Design/readme/demo.gif" width="900" alt="Demo: click the tray icon to open the panel, switch between Claude, Antigravity, and Codex limits, check network purity, and create a weekly report image">
+<img src="Design/readme/en/demo.gif" width="900" alt="Demo: click the tray icon to open the panel, switch between Claude, Antigravity, and Codex limits, check network purity, and create a weekly report image">
 
 | Claude limits | Antigravity limits | Codex limits | Network purity |
 |:---:|:---:|:---:|:---:|
-| <img src="Design/readme/claude.png" width="200" alt="Claude limits panel: 38% left, runs out in about 40 min, with token usage below"> | <img src="Design/readme/antigravity.png" width="200" alt="Antigravity limits panel: 46% lowest remaining, showing 5-hour and weekly limits by model group"> | <img src="Design/readme/codex.png" width="200" alt="Codex limits panel: 72% left, showing 5-hour and weekly limits, resets available, and token usage"> | <img src="Design/readme/purity.png" width="200" alt="Network purity panel: grade A+, score 96, no issues found, home broadband in Tokyo, Japan, all 6 AI sites on the same exit"> |
+| <img src="Design/readme/en/claude.png" width="200" alt="Claude limits panel: 38% left, runs out in about 40 min, with token usage below"> | <img src="Design/readme/en/antigravity.png" width="200" alt="Antigravity limits panel: 46% lowest remaining, showing 5-hour and weekly limits by model group"> | <img src="Design/readme/en/codex.png" width="200" alt="Codex limits panel: 72% left, showing 5-hour and weekly limits, resets available, and token usage"> | <img src="Design/readme/en/purity.png" width="200" alt="Network purity panel: grade A+, score 96, no issues found, home broadband in Tokyo, Japan, all 6 AI sites on the same exit"> |
 
 <sub>GIF and screenshots are from the Windows app using simulated data. Since 0.9.9, Windows and Mac share the same features and scoring rules.</sub>
 
@@ -23,7 +23,7 @@ Looppix Meter is a lightweight desktop utility for the Windows system tray and m
 - **Weekly report** (since 0.9.9): Turn the last 7 days of Claude and/or Codex usage into a single shareable image you can copy or save. Project names are hidden by default.
 - **Network purity**: Compares the exit IP seen by six AI-related sites and scores from 96 down into grades A+, A, B, C, D, and F, with exit country and city (city is for reference only). Higher means cleaner; scores are reference-only and do not reflect how AI platforms judge your connection. Since 0.9.9, both platforms share updated scoring rules (higher penalties for data centers and VPNs, capped at 88 when home broadband cannot be confirmed — not directly comparable with earlier versions) and let you compare up to 5 recent exits side by side.
 - **Update alerts**: Automatically checks for updates and shows a small dot beside "Settings" when a new release is ready. Windows downloads and installs only when you click update; Mac opens the release page in your browser.
-- **Make it yours**: Light/dark themes, four text sizes, custom colors, and background transparency. Starting in 0.10.0 on Windows, you can switch between Simplified Chinese, Traditional Chinese, and English right in Settings without restarting (Mac coming in the next release).
+- **Make it yours**: Light/dark themes, four text sizes, custom colors, and background transparency. Since 0.10.0 on Windows, you can switch between English, Traditional Chinese, and Simplified Chinese in Settings without restarting.
 
 ## Platform support
 
@@ -38,7 +38,7 @@ Looppix Meter is a lightweight desktop utility for the Windows system tray and m
 | Network purity | ✓ | ✓ Untested on live networks |
 | Compare checks | ✓ | ✓ |
 | In-app updates | ✓ | Notify only (opens release page). Verified on Mac in 0.9.8 |
-| Multi-language UI (zh-Hans / zh-Hant / en) | ✓ Since 0.10.0 | Coming in the next release |
+| Multi-language UI (zh-Hans / zh-Hant / en) | ✓ Since 0.10.0 | Coming soon |
 | Prebuilt installers | ✓ Beta | Beta, since 0.9.8 |
 
 Windows 11 is recommended for Windows; Windows 10 and ARM64 have not been tested on real hardware yet. Mac Antigravity limits have only been tested with simulated data.
@@ -79,7 +79,7 @@ Source code is licensed under the [MIT License](LICENSE) (© 2026 Looppix Studio
 
 # Mac version
 
-> Current download is the 0.9.9 beta for Apple Silicon. Multi-language support for Mac is coming in the next release.
+> Current download is the 0.9.9 beta for Apple Silicon.
 
 ## Getting started
 

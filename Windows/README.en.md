@@ -2,7 +2,7 @@
 
 # Looppix Meter · Windows Beta
 
-The Looppix icon in the bottom-right system tray shows your limit status; click it to open the 340 px panel. Supports 64-bit Intel/AMD (x64) and Windows ARM64, with Windows 11 recommended (Windows 10 transparency and platform behavior still need separate verification). Starting in 0.10.0, both the app and installer support Simplified Chinese, Hong Kong Traditional Chinese, and English — matching your Windows display language by default, or switchable instantly at the top of Settings → Appearance (Mac multi-language is coming in the next release).
+The Looppix icon in the bottom-right system tray shows your limit status; click it to open the 340 px panel. Supports 64-bit Intel/AMD (x64) and Windows ARM64, with Windows 11 recommended (Windows 10 transparency and platform behavior still need separate verification). Starting in 0.10.0, both the app and installer support Simplified Chinese, Hong Kong Traditional Chinese, and English — matching your Windows display language by default, or switchable instantly at the top of Settings → Appearance (coming soon to Mac).
 
 Features marked "since 0.9.9" are also in Mac 0.9.9. For Mac-specific differences, see [Mac version](../README.en.md#mac-version).
 
