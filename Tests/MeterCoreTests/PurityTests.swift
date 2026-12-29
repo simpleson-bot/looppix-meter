@@ -18,10 +18,10 @@ private func sample(_ code: String? = nil, network: String? = nil, proxy: Bool? 
 
 private func site(_ kind: Character) -> PuritySite {
     switch kind {
-    case "S": return PuritySite(name: "站", latencyMs: 10, countryCode: "JP", status: "一致", sameExit: true)
-    case "D": return PuritySite(name: "站", latencyMs: 10, countryCode: "JP", status: "出口不同", sameExit: false)
-    case "U", "X": return PuritySite(name: "站", latencyMs: 10, countryCode: "HK", status: "不支持地区", sameExit: kind == "U")
-    default: return PuritySite(name: "站", latencyMs: nil, countryCode: nil, status: "无响应")
+    case "S": return PuritySite(name: "站", latencyMs: 10, countryCode: "JP", status: .same, sameExit: true)
+    case "D": return PuritySite(name: "站", latencyMs: 10, countryCode: "JP", status: .different, sameExit: false)
+    case "U", "X": return PuritySite(name: "站", latencyMs: 10, countryCode: "HK", status: .unsupported, sameExit: kind == "U")
+    default: return PuritySite(name: "站", latencyMs: nil, countryCode: nil, status: .silent)
     }
 }
 
@@ -152,7 +152,7 @@ extension QuotaTests {
             XCTAssertEqual(PurityText.siteValue(site(kind)), value)
             XCTAssertEqual(PurityText.siteSpoken(site(kind)), spoken)
         }
-        let missing = PuritySite(name: "站", latencyMs: 9, countryCode: nil, status: "一致", sameExit: true)
+        let missing = PuritySite(name: "站", latencyMs: 9, countryCode: nil, status: .same, sameExit: true)
         XCTAssertEqual(PurityText.siteValue(missing), "没查到")
         XCTAssertTrue(sample("JP", sites: [missing, site("S")]).mainExitCountryMatchesProxy)
         XCTAssertFalse(sample("JP", sites: [missing]).mainExitCountryMatchesProxy)
@@ -737,7 +737,7 @@ extension QuotaTests {
         XCTAssertFalse(String(describing: list.items).contains(v4))
         XCTAssertFalse(String(describing: list.items).contains(v6))
         XCTAssertEqual(PurityComparison.cleanCustomName(String(repeating: "👩‍💻", count: 18))?.count, 16)
-        XCTAssertEqual(PurityComparison.medianLatency([site("S"), site("-"), PuritySite(name: "", latencyMs: 11, countryCode: nil, status: "", sameExit: false)]), 11)
+        XCTAssertEqual(PurityComparison.medianLatency([site("S"), site("-"), PuritySite(name: "", latencyMs: 11, countryCode: nil, status: .different, sameExit: false)]), 11)
         for n in 1...5 { list.record(result("192.0.2.\(n)")) }
         XCTAssertEqual(list.items.count, 5)
         XCTAssertFalse(list.remove(id))

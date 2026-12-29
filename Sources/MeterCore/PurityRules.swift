@@ -24,20 +24,34 @@ public struct PurityDeduction: Equatable, Sendable {
     public let short: String
 }
 
+public enum PuritySiteStatus: Sendable {
+    case silent, unsupported, same, different
+
+    public var text: String {
+        switch self {
+        case .silent: return "无响应"
+        case .unsupported: return "不支持地区"
+        case .same: return "一致"
+        case .different: return "出口不同"
+        }
+    }
+}
+
 public struct PuritySite: Equatable, Sendable {
     public let name: String
     public let latencyMs: Int?
     public let countryCode: String?
-    public let status: String
+    public let state: PuritySiteStatus
+    public var status: String { state.text }
     // Unsupported regions take precedence in status, but still count towards matching exits.
     public let sameExit: Bool?
     public var country: String { PurityText.chineseCountry(countryCode) }
 
-    public init(name: String, latencyMs: Int?, countryCode: String?, status: String, sameExit: Bool? = nil) {
+    public init(name: String, latencyMs: Int?, countryCode: String?, status: PuritySiteStatus, sameExit: Bool? = nil) {
         self.name = name
         self.latencyMs = latencyMs
         self.countryCode = PurityParser.countryCode(countryCode)
-        self.status = status
+        self.state = status
         self.sameExit = sameExit
     }
 }
@@ -353,14 +367,26 @@ public enum PurityText {
         }
     }
 
+    private enum LineKind { case rotating, home, datacenter, business, unknown, other }
     public static func lineType(_ r: PurityResult) -> String {
-        if r.exitCount > 1 { return "多个出口轮换" }
+        switch lineKind(r) {
+        case .rotating: return "多个出口轮换"
+        case .home: return "家庭宽带"
+        case .datacenter: return "机房线路"
+        case .business: return "商业宽带"
+        case .unknown: return notFound
+        case .other: return "其他线路"
+        }
+    }
+
+    private static func lineKind(_ r: PurityResult) -> LineKind {
+        if r.exitCount > 1 { return .rotating }
         let kind = r.networkType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
-        if kind == "residential" || kind == "wireless" { return "家庭宽带" }
-        if r.datacenter { return "机房线路" }
-        if kind == "business" && r.hosting == false { return "商业宽带" }
-        if kind.isEmpty || kind == "business" { return notFound }
-        return "其他线路"
+        if kind == "residential" || kind == "wireless" { return .home }
+        if r.datacenter { return .datacenter }
+        if kind == "business" && r.hosting == false { return .business }
+        if kind.isEmpty || kind == "business" { return .unknown }
+        return .other
     }
 
     public static func chineseCountry(_ code: String?) -> String {
@@ -444,7 +470,7 @@ public enum PurityText {
         case .silent: return "无响应"
         case .answered:
             let name = chineseCountry(s.countryCode)
-            return name == "未知" ? notFound : name
+            return s.countryCode == nil ? notFound : name
         }
     }
 
@@ -454,21 +480,25 @@ public enum PurityText {
     }
 
     public static func line(_ r: PurityResult) -> String {
-        r.datacenter && r.lineType != "机房线路" ? r.lineType + " · 识别为机房线路" : r.lineType
+        r.datacenter && lineKind(r) != .datacenter ? r.lineType + " · 识别为机房线路" : r.lineType
     }
 
     // City, else state or province, for reference only. Nil when unknown or when it only repeats the country.
     public static func place(_ r: PurityResult) -> String? {
-        guard r.country != "未知" else { return nil }
-        let name = PlaceNames.city(r.countryCode, r.city) ?? PlaceNames.region(r.countryCode, r.region)
-        return name == r.country ? nil : name
+        guard r.countryCode != nil else { return nil }
+        return place(r.countryCode, city: r.city, region: r.region)
+    }
+
+    static func place(_ code: String?, city: String?, region: String?) -> String? {
+        let name = PlaceNames.city(code, city) ?? PlaceNames.region(code, region)
+        return name == chineseCountry(code) ? nil : name
     }
 
     public static func region(_ r: PurityResult) -> String { region(r, place: place(r)) }
 
     // The panel passes a shortened place when the full one does not fit.
     public static func region(_ r: PurityResult, place: String?) -> String {
-        guard r.country != "未知" else { return notFound }
+        guard r.countryCode != nil else { return notFound }
         let middle = place.map { " · " + $0 } ?? ""
         return r.country + middle + (r.supported == false ? " · 不支持" : " · 支持")
     }
@@ -498,23 +528,27 @@ public enum PurityText {
         return warp ? "已开启" : "未开启"
     }
 
+    public static func matchingExits(_ r: PurityResult) -> Bool {
+        !r.sites.isEmpty && r.exitCount == 1 && silent(r) == 0
+    }
+
     public static func siteSummary(_ r: PurityResult) -> String {
         let same = r.sites.filter { $0.sameExit == true }.count
         let n = silent(r)
         if n == r.sites.count { return "无响应" }
-        if r.exitCount == 1 && n == 0 { return "出口一致" }
+        if matchingExits(r) { return "出口一致" }
         let part = same > 1 ? "\(same) 个一致" : (r.exitCount > 1 ? "\(r.exitCount) 个不同出口" : "1 个有响应")
         return n == 0 ? part : "\(part)，\(n) 个无响应"
     }
 
     public static func siteValue(_ s: PuritySite) -> String {
-        guard s.status == "一致" else { return s.status }
-        return s.country == "未知" ? notFound : s.country
+        guard s.state == .same else { return s.status }
+        return s.countryCode == nil ? notFound : s.country
     }
 
     public static func siteSpoken(_ s: PuritySite) -> String {
         guard let same = s.sameExit, let ms = s.latencyMs else { return "\(s.name)，无响应。" }
-        let place = s.country == "未知" ? "地区没查到" : "地区" + s.country + (s.status == "不支持地区" ? "，不支持" : "")
+        let place = s.countryCode == nil ? "地区没查到" : "地区" + s.country + (s.state == .unsupported ? "，不支持" : "")
         return "\(s.name)，延迟 \(ms) 毫秒，\(place)，\(same ? "出口一致" : "出口不同")。"
     }
 

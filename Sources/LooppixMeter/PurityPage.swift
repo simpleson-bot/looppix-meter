@@ -395,12 +395,12 @@ private struct PuritySitesCard: View {
         case .result(let result, let previous):
             let name = previous ? "6 个 AI 网站 · 上次" : "6 个 AI 网站"
             let summary = PurityText.siteSummary(result)
-            heading(name, summary, ink: summaryInk(result, summary, previous), weight: .semibold, spoken: name + "，" + summary + "。")
+            heading(name, summary, ink: summaryInk(result, previous), weight: .semibold, spoken: name + "，" + summary + "。")
         }
     }
-    private func summaryInk(_ result: PurityResult, _ summary: String, _ previous: Bool) -> Color {
+    private func summaryInk(_ result: PurityResult, _ previous: Bool) -> Color {
         if previous { return secondary }
-        if summary == "出口一致" { return color(.aPlus) }
+        if PurityText.matchingExits(result) { return color(.aPlus) }
         return color(result.exitCount == 0 ? .f : .b)
     }
     private func heading(_ name: String, _ value: String, ink: Color, weight: Font.Weight, spoken: String) -> some View {
@@ -433,8 +433,8 @@ private struct PuritySitesCard: View {
     private func resultRow(_ index: Int, _ site: PuritySite, _ previous: Bool) -> Row {
         let ink: Color
         if previous { ink = secondary }
-        else if site.status == "不支持地区" { ink = color(.f) }
-        else if site.status == "一致" { ink = Color.primary }
+        else if site.state == .unsupported { ink = color(.f) }
+        else if site.state == .same { ink = Color.primary }
         else { ink = color(.b) }
         let spoken = (previous ? "上次，" : "") + PurityText.siteSpoken(site)
         return Row(id: index, name: site.name, delay: PuritySitesCard.delay(site.latencyMs), place: PurityText.siteValue(site), ink: ink, spoken: spoken)

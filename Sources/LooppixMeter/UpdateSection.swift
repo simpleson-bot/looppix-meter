@@ -45,7 +45,7 @@ extension MeterModel {
         let last: String? = updates.lastChecked.map { UpdateFormat.when($0) }
         // An automatic check keeps the previous state, so ask for the running work itself.
         if updates.busy { return "正在检查更新…" }
-        let message = updates.message.hasSuffix("。") ? String(updates.message.dropLast()) : updates.message
+        let message = (updates.message.hasSuffix("。") || updates.message.hasSuffix(".")) ? String(updates.message.dropLast()) : updates.message
         switch updates.state {
         case .disabled, .cancelled:
             return message

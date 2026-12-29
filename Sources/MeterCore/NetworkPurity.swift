@@ -570,10 +570,10 @@ public final class PurityClient: Sendable {
         }
         func site(main: String?) -> PuritySite {
             let same = ip.map { $0 == main }
-            let status: String
-            if same == nil { status = "无响应" }
-            else if PurityEvaluator.supported(countryCode) == false { status = "不支持地区" }
-            else { status = same == true ? "一致" : "出口不同" }
+            let status: PuritySiteStatus
+            if same == nil { status = .silent }
+            else if PurityEvaluator.supported(countryCode) == false { status = .unsupported }
+            else { status = same == true ? .same : .different }
             return PuritySite(name: description, latencyMs: latencyMs, countryCode: countryCode, status: status, sameExit: same)
         }
     }

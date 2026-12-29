@@ -52,7 +52,7 @@ enum CompareText {
         }
         return text + (open ? "，已展开" : "，已收起")
     }
-    static func place(_ item: PurityComparisonItem) -> String { item.region == "未知" ? "地区未知" : item.region }
+    static func place(_ item: PurityComparisonItem) -> String { item.countryCode == nil ? "地区未知" : item.region }
     static func sites(_ item: PurityComparisonItem) -> String { "\(item.totalSites) 个网站里有 \(item.answeredSites) 个连得通" }
     static func result(_ item: PurityComparisonItem) -> String {
         guard let score = item.score else { return PurityText.gradeTitle(.unknown) }

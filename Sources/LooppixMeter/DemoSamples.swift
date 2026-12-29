@@ -75,10 +75,10 @@ extension PurityResult {
     // Sites listed in silent never answered; seen replaces the country they report. Follows the rules of a real check.
     func withSites(silent: Set<Int> = [], seen: String? = nil) -> PurityResult {
         let code = seen ?? countryCode
-        let status = PurityEvaluator.supported(code) == false ? "不支持地区" : "一致"
+        let status: PuritySiteStatus = PurityEvaluator.supported(code) == false ? .unsupported : .same
         var filled = self
         filled.sites = PurityClient.targets.enumerated().map { index, target in
-            if silent.contains(index) { return PuritySite(name: target.name, latencyMs: nil, countryCode: nil, status: "无响应") }
+            if silent.contains(index) { return PuritySite(name: target.name, latencyMs: nil, countryCode: nil, status: .silent) }
             return PuritySite(name: target.name, latencyMs: 65 + index * 10, countryCode: code, status: status, sameExit: true)
         }
         return PurityEvaluator.checkPlace(filled)

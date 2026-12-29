@@ -3,11 +3,19 @@ import CryptoKit
 
 public struct PurityComparisonItem: Identifiable, Equatable, Sendable {
     public let id: String
-    public let defaultName: String
+    public let countryCode: String?
+    fileprivate let city: String?
+    fileprivate let province: String?
+    fileprivate let provider: String?
+    fileprivate let sequence: Int
     public fileprivate(set) var customName: String?
-    public let country: String
-    public let place: String?
-    public let region: String
+    public var country: String { PurityText.chineseCountry(countryCode) }
+    public var place: String? { PurityText.place(countryCode, city: city, region: province) }
+    public var region: String { country + (place.map { " · " + $0 } ?? "") }
+    public var defaultName: String {
+        let parts = [countryCode == nil ? nil : region, provider].compactMap { $0 }
+        return parts.isEmpty ? "线路 \(sequence)" : parts.joined(separator: " · ")
+    }
     public let answeredSites: Int
     public let totalSites: Int
     public let supported: Bool?
@@ -48,12 +56,9 @@ public final class PurityComparison {
         if slots.count >= Self.maxEntries { slots.removeFirst() }
         sequence += 1
         let verified = PurityEvaluator.checkPlace(r)
-        let place = PurityText.place(verified)
-        let region = r.country + (place.map { " · " + $0 } ?? "")
-        let parts = [r.country == "未知" ? nil : region, r.provider].compactMap { $0 }
         let id = old?.id ?? "cmp-\(sequence)"
-        let item = PurityComparisonItem(id: id, defaultName: parts.isEmpty ? "线路 \(sequence)" : parts.joined(separator: " · "),
-            customName: old?.customName, country: r.country, place: place, region: region,
+        let item = PurityComparisonItem(id: id, countryCode: r.countryCode, city: verified.city,
+            province: verified.region, provider: r.provider, sequence: sequence, customName: old?.customName,
             answeredSites: r.sites.filter { $0.sameExit != nil }.count,
             totalSites: r.sites.isEmpty ? PurityClient.targets.count : r.sites.count,
             supported: r.supported, medianLatencyMs: Self.medianLatency(r.sites),
